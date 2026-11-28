@@ -221,12 +221,16 @@ object ImageGen {
         val f = File(app.filesDir, "images_descriptions.json")
         if (!f.isFile) return@runCatching emptyList<File>()
         val j = JSONObject(f.readText())
-        j.keys().asSequence().filter { !it.startsWith("sha256:") && it !in exclues }
+        // Jamais les fiches de personnages ni les designs proposés : ils n'ont rien à faire dans une autre vidéo.
+        j.keys().asSequence().filter { !it.startsWith("sha256:") && it !in exclues && !it.startsWith("perso_") && !estFichePersonnage(j.optString(it)) }
             .mapNotNull { nom -> File(dossier, nom).takeIf { it.isFile && it.length() > 10_000 }?.let { it to score(requete, j.optString(nom)) } }
             .filter { it.second >= minimum }
             .sortedWith(compareByDescending<Pair<File, Int>> { it.second }.thenByDescending { it.first.lastModified() })
             .map { it.first }.toList()
     }.getOrDefault(emptyList())
+
+    /** Image dessinée comme fiche de personnage (créateur de personnages) d'après son prompt. */
+    internal fun estFichePersonnage(prompt: String) = prompt.startsWith("Character design of ONE original character") || prompt.startsWith("Character reference sheet")
 
     /** Garde la description (prompt) de chaque image générée, pour la retrouver plus tard par son sujet. */
     @Synchronized

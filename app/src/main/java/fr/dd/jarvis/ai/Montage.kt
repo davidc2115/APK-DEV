@@ -97,7 +97,13 @@ object Montage {
          * Personnages récurrents à faire apparaître : ceux que TU as nommés dans ta demande (jamais repris d'office dans
          * les autres vidéos). null : ceux que nomment le sujet ou le script.
          */
-        val personnages: List<String>? = null
+        val personnages: List<String>? = null,
+        /** Ta phrase exacte (prioritaire sur le sujet rédigé par l'IA, la niche et la signature de la chaîne). */
+        val demande: String = "",
+        /** Ta demande parle de ta chaîne (niche, phénix, « mon style »…) : signature, bandeau et symboles de la chaîne appliqués. */
+        val suitLaChaine: Boolean = true,
+        /** Format narratif de cette vidéo (voir [MontageCreatif.FORMATS]). */
+        val formatCreatif: String = ""
     )
 
     /** Personnages enregistrés à utiliser pour ce montage (voir [Demande.personnages]). */
@@ -203,11 +209,17 @@ object Montage {
         if (d.tiktok) {
             if (TikTokAuto.possible(app) && TikTokAuto.aRafraichir(app)) { progres("🔍 Analyse de ta chaîne TikTok…"); TikTokAuto.siBesoin(app) }
             val niche = app.store.tiktokNiche.value.trim()
+            // Ta demande parle-t-elle de ta chaîne ? Sinon : ni signature, ni bandeau habituel, ni phénix imposés — ta demande seule.
+            val suit = MontageCreatif.lieeALaChaine(d.demande.ifBlank { d.sujet + " " + d.script }, niche)
             d = d.copy(
-                style = d.style.ifBlank { app.store.tiktokStyle.value.trim() },
+                style = if (suit) d.style.ifBlank { app.store.tiktokStyle.value.trim() } else "",
+                signature = if (suit) d.signature else "",
+                suitLaChaine = suit,
                 sujet = if (niche.isNotBlank() && Regex("(?i)\\bniche\\b").containsMatchIn(d.sujet) && !d.sujet.contains(niche)) d.sujet + " — niche du compte : $niche" else d.sujet
             )
         }
+        // Un format narratif différent des dernières vidéos (sauf variantes d'une même série : chacune le sien).
+        if (d.formatCreatif.isBlank()) d = d.copy(formatCreatif = MontageCreatif.choisirFormat(MontageCreatif.historique(app).map { it.format }))
         // 1. Scénario : plans (visuel + texte à l'écran), voix off, musique, paroles, légende.
         progres("✍️ Écriture du scénario…")
         val existants = resoudreSources(app, d.sources, travail)
@@ -267,13 +279,13 @@ object Montage {
         var imagesIaEpuisees = !cfOk
         // Images modèles : miniatures de tes vidéos les plus vues (même phénix, mêmes couleurs, même ambiance) et la
         // première image de ce montage (le même sujet d'un plan à l'autre).
-        val modelesChaine = if (d.tiktok) TikTokAuto.references(app).take(3) else emptyList()
+        val modelesChaine = if (d.tiktok && d.suitLaChaine) TikTokAuto.references(app).take(3) else emptyList()
         var modeleMontage: File? = null
         // Personnages récurrents enregistrés que ta demande nomme, et si le scénario les a bien placés dans des plans.
         val personnagesDemande = personnagesDe(app, d)
         val personnagesNommes = sb.plans.any { Personnages.cites(personnagesDemande, it.visuel).isNotEmpty() }
         // Sujet récurrent de la chaîne (le phénix tricolore…) imposé aux plans qui n'en montrent aucun symbole.
-        val ancre = if (!d.tiktok) "" else app.store.tiktokStyle.value.trim().takeIf { it.isNotBlank() && it.length <= 220 && Regex("(?i)[a-z]").containsMatchIn(it) }
+        val ancre = if (!d.tiktok || !d.suitLaChaine) "" else app.store.tiktokStyle.value.trim().takeIf { it.isNotBlank() && it.length <= 220 && Regex("(?i)[a-z]").containsMatchIn(it) }
             ?: if (Regex("(?i)ph[ée]nix|phoenix").containsMatchIn(d.sujet + " " + d.style)) ANCRE_PHENIX else ""
         suspend fun image(rang: Int, p: Plan): File? = imagesParPlan[rang] ?: if (imagesIaEpuisees) null else runCatching {
             // Personnages récurrents nommés dans ce plan (ou, si le scénario ne les a nommés nulle part, ceux de la demande) :
@@ -294,6 +306,14 @@ object Montage {
             if (raisonImages.isBlank()) raisonImages = it.message?.take(220).orEmpty()
             if (Regex("(?i)quota|épuisé|allocation|aucun compte|jeton").containsMatchIn(it.message.orEmpty())) imagesIaEpuisees = true
         }.getOrNull()?.also { imagesParPlan[rang] = it }
+        // Personnage demandé mais pas de nouvelle image possible (quota du jour) : son image enregistrée, plutôt qu'une image
+        // de la banque où il n'est pas.
+        var personnageFige = 0
+        fun imagePersonnage(rang: Int, p: Plan): File? {
+            if (personnagesDemande.isEmpty()) return null
+            val perso = Personnages.cites(personnagesDemande, p.visuel).ifEmpty { if (personnagesNommes) emptyList() else personnagesDemande }.firstOrNull() ?: return null
+            return File(perso.image).takeIf { it.isFile }?.also { imagesParPlan[rang] = it; personnageFige++ }
+        }
         // Image IA déjà faite par JARVIS sur le même sujet (jamais deux fois la même dans une vidéo).
         fun banque(rang: Int, p: Plan): File? = imagesParPlan[rang] ?: ImageGen.banque(app, p.visuel, banqueUtilisee).firstOrNull()?.also {
             banqueUtilisee += it.name; imagesParPlan[rang] = it; depuisBanque++
@@ -333,16 +353,18 @@ object Montage {
                 // image IA → banque JARVIS → photo libre de droits → plan vidéo libre de droits.
                 val m = if (img) {
                     imagesVoulues++
-                    (image(rang, p) ?: banque(rang, p))?.let { Media(i, it, true, p.texte) }
+                    (image(rang, p) ?: imagePersonnage(rang, p) ?: banque(rang, p))?.let { Media(i, it, true, p.texte) }
                         ?: (photo(i, p)?.let { Media(i, it, true, p.texte) }
                             ?: (if (Stock.disponible(app) && modePlans != "images") reel(i, p)?.let { Media(i, it, false, p.texte) } else null))
                             ?.also { horsSujet++ }
                 } else (if (Stock.disponible(app)) reel(i, p)?.let { Media(i, it, false, p.texte) } else null)
-                    ?: (if (modePlans != "stock") (image(rang, p) ?: banque(rang, p) ?: photo(i, p))?.let { Media(i, it, true, p.texte) } else null)
+                    ?: (if (modePlans != "stock") (image(rang, p) ?: imagePersonnage(rang, p) ?: banque(rang, p) ?: photo(i, p))?.let { Media(i, it, true, p.texte) } else null)
                 // TikTok : rien de pertinent pour ce plan → une image déjà retenue de CE montage (autre mouvement), jamais un plan hors sujet.
                 val retenu = m ?: if (d.tiktok && img) medias.filter { it.image }.let { l -> l.getOrNull(i % maxOf(1, l.size)) }?.let { Media(i, it.fichier, true, p.texte) } else null
                 if (retenu != null) medias += retenu
             }
+            if (personnageFige > 0) echecs += "${personnagesDemande.joinToString(" et ") { it.nom }} : pas de nouvelle pose possible (images IA indisponibles), " +
+                "son image enregistrée est reprise telle quelle dans $personnageFige plan${if (personnageFige > 1) "s" else ""} — réessaie après minuit UTC (1 h en hiver) pour des poses variées"
             if (raisonImages.isNotBlank()) echecs += "images IA indisponibles (" + raisonImages + ")" +
                 (if (depuisBanque > 0) " : $depuisBanque reprise${if (depuisBanque > 1) "s" else ""} de ta banque d'images JARVIS sur le même sujet" else "")
             if (medias.isEmpty()) echecs += "aucune image ni aucun plan libre de droits obtenu"
@@ -584,7 +606,7 @@ object Montage {
             val r = runCatching {
                 exporter(app, segments, if (avecSon) voix else emptyList(), if (avecSon) musique else null, avecTexte, d.garderSon && avecSon, l, h, avecParoles, sortie,
                     if (avecTexte && avecSon) reperes else emptyList(), tiktok = d.tiktok,
-                    bandeau = if ((avecTexte || texteDansImages) && d.tiktok) app.store.tiktokBandeau.value.trim().ifBlank { sb.bandeau } else "",
+                    bandeau = if ((avecTexte || texteDansImages) && d.tiktok) sb.bandeau.ifBlank { if (d.suitLaChaine) app.store.tiktokBandeau.value.trim() else "" } else "",
                     logiciel = logiciel, portrait = portrait, texteDansImages = texteDansImages, hevc = hevc)
             }
             if (r.isFailure) {
@@ -686,7 +708,10 @@ object Montage {
     // ------------------------------------------------------------------ scénario
 
     private suspend fun storyboard(app: JarvisApp, d: Demande, nbPlans: Int, k: Int, n: Int, progres: (String) -> Unit = {}): Storyboard {
+        val historique = MontageCreatif.historique(app)
         val user = buildString {
+            // Ta phrase exacte d'abord : le sujet ci-dessous est un résumé rédigé par l'IA.
+            if (d.demande.isNotBlank()) append("DEMANDE EXACTE DE L'UTILISATEUR (prioritaire sur tout le reste) : ${d.demande.take(600)}\n")
             append("Sujet : ${d.sujet.ifBlank { "(voir script)" }}\n")
             if (d.script.isNotBlank()) append("Script fourni (prioritaire) :\n${d.script}\n")
             append("Durée totale : ${d.dureeS} secondes\nNombre de plans : $nbPlans\n")
@@ -698,26 +723,34 @@ object Montage {
             if (n > 1) append("C'est la variante $k sur $n : choisis un angle, une accroche et des visuels DIFFÉRENTS des autres variantes.\n")
             if (d.style.isNotBlank()) append("Signature et ton de la chaîne (à respecter dans chaque plan, la voix off et l'image « signature ») : ${d.style}\n")
             append(Personnages.consigneScenario(personnagesDe(app, d)))
+            if (d.formatCreatif.isNotBlank()) append("FORMAT CRÉATIF DE CETTE VIDÉO (sauf si la demande en impose un autre) : ${d.formatCreatif} — adapte-le à la demande.\n")
             if (d.tiktok) {
-                // Ressembler aux vidéos de la chaîne : même sujet récurrent d'un plan à l'autre, textes courts et forts.
-                append("Fidélité à la chaîne : garde LE MÊME sujet principal (même apparence, mêmes couleurs) dans tous les plans, " +
-                    "décors et ambiance cohérents ; textes à l'écran de 1 à 4 mots, percutants, dans le ton de la chaîne.\n" +
-                    "Chaque plan montre ce sujet principal OU un symbole évident de la niche (pour une niche patriotique française : drapeau tricolore, " +
-                    "coq gaulois, Marianne, monuments français, pompiers, agriculteurs, paysages de France). JAMAIS de personnage inventé sans rapport, " +
-                    "de masque, de portail magique, de rue ou d'objet quelconque, ni de texte écrit DANS l'image (vêtements, panneaux).\n" +
-                    "Personnages protégés par le droit d'auteur (Astérix, Obélix, héros de BD, de films ou de jeux) : jamais ; à la place, des guerriers gaulois " +
+                if (d.suitLaChaine) {
+                    // Demande dans la niche : ressembler aux vidéos de la chaîne, sans en recopier les textes.
+                    append("Univers de la chaîne : garde LE MÊME sujet principal (même apparence, mêmes couleurs) d'un plan à l'autre ; chaque plan sert " +
+                        "la demande et peut montrer un symbole de la niche quand c'est pertinent. Ni masque, ni portail magique, ni rue ou objet quelconque, " +
+                        "ni texte écrit DANS l'image (vêtements, panneaux).\n")
+                    app.store.tiktokBandeau.value.takeIf { it.isNotBlank() }?.let { append("Bandeau habituel (inspire-t'en, mais écris un bandeau PROPRE à cette vidéo) : $it\n") }
+                } else {
+                    append("Cette demande sort de la niche habituelle de la chaîne : suis UNIQUEMENT la demande. N'ajoute ni phénix, ni drapeau, ni symbole " +
+                        "patriotique, ni ton de la chaîne qui n'y sont pas demandés ; invente librement autour de ce qui est demandé.\n")
+                }
+                append("Personnages protégés par le droit d'auteur (Astérix, Obélix, héros de BD, de films ou de jeux) : jamais ; à la place, des personnages " +
                     "ORIGINAUX, sans reprendre leur apparence.\n" +
-                    "ACCROCHE ET ENGAGEMENT (obligatoires) : le texte du 1er plan et la 1re phrase de la voix off sont une accroche percutante (question ou affirmation " +
-                    "choc, 6 mots au plus) ; le DERNIER plan et la fin de la voix off invitent à réagir : une question qui appelle une réponse en commentaire, " +
-                    "puis « like » et « partage » (ex. texte « TU EN PENSES QUOI ? 🇫🇷 », voix : « Dis-moi en commentaire… et partage si tu es fier d'être Français ») ; " +
-                    "la légende reprend cette question.\n")
-                app.store.tiktokBandeau.value.takeIf { it.isNotBlank() }?.let { append("Bandeau habituel en haut des vidéos : $it\n") }
+                    "ORIGINALITÉ (obligatoire) : cette vidéo doit être UNIQUE — titre, accroche, textes à l'écran (1 à 5 mots, percutants), voix off et appel " +
+                    "à l'action NEUFS, propres à CE sujet. Interdit : les formules passe-partout (« Tu en penses quoi ? », « Dis-moi en commentaire », " +
+                    "« Partage si tu es fier », « Histoire de France », « Fierté éternelle », « Renaissance », « Héritage vivant »…).\n" +
+                    "ACCROCHE ET ENGAGEMENT (obligatoires) : le texte du 1er plan et la 1re phrase de la voix off accrochent tout de suite (question, " +
+                    "affirmation surprenante, mystère — 6 mots au plus) ; le DERNIER plan et la fin de la voix off posent une question PRÉCISE sur ce sujet, " +
+                    "à laquelle on a envie de répondre en commentaire, puis invitent à liker et partager avec des mots à toi ; la légende reprend cette question.\n" +
+                    "« bandeau » : 2 à 4 mots propres à CETTE vidéo (ou vide).\n")
             }
+            append(MontageCreatif.consigneHistorique(historique))
         }
 
         // Passe 1 : comprendre le brief, les contraintes, le public et l'intention avant de rédiger les prompts.
         progres("🧠 Analyse de ta demande…")
-        val analyseBrute = runCatching { app.llm.agent(Prompts.MONTAGE_ANALYSE, user) }.getOrDefault("")
+        val analyseBrute = runCatching { app.llm.agent(Prompts.MONTAGE_ANALYSE, user, temperature = 0.8) }.getOrDefault("")
         val analyseJson = runCatching {
             JSONObject(analyseBrute.substring(analyseBrute.indexOf('{'), analyseBrute.lastIndexOf('}') + 1))
         }.getOrNull()
@@ -739,8 +772,17 @@ object Montage {
             append(user)
             if (analyse.isNotBlank()) append("\nANALYSE PRÉALABLE À RESPECTER :\n$analyse\n")
         }
-        val brut = runCatching { app.llm.agent(Prompts.MONTAGE, contexte) }.getOrDefault("")
-        val j = runCatching { JSONObject(brut.substring(brut.indexOf('{'), brut.lastIndexOf('}') + 1)) }.getOrNull()
+        // Écriture créative (température haute) ; réécrite une fois si elle reprend les textes des dernières vidéos.
+        fun lire(b: String) = runCatching { JSONObject(b.substring(b.indexOf('{'), b.lastIndexOf('}') + 1)) }.getOrNull()
+        fun textes(x: JSONObject?) = x?.optJSONArray("plans")?.let { a -> (0 until a.length()).map { a.optJSONObject(it)?.optString("texte").orEmpty() } }.orEmpty()
+        val premier = lire(runCatching { app.llm.agent(Prompts.MONTAGE, contexte, temperature = 0.95, maxTokens = 4096) }.getOrDefault(""))
+        val j = if (premier != null && MontageCreatif.tropRepetitif(textes(premier), premier.optString("voix_off"), historique)) {
+            progres("✍️ Scénario trop proche des vidéos précédentes : réécriture…")
+            val repris = MontageCreatif.repetitions(textes(premier), premier.optString("voix_off"), historique)
+            lire(runCatching { app.llm.agent(Prompts.MONTAGE, contexte + "\nTON PREMIER JET REPRENAIT DES TEXTES DES VIDÉOS PRÉCÉDENTES (" +
+                repris.joinToString(" / ") { it.take(50) } + ") : réécris TOUT avec un angle, des textes et une voix off entièrement neufs.\n", temperature = 1.0, maxTokens = 4096) }
+                .getOrDefault("")) ?: premier
+        } else premier
         val plans = j?.optJSONArray("plans")?.let { a ->
             (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map {
                 Plan(it.optString("visuel").ifBlank { d.sujet }, it.optString("texte").trim(), it.optString("recherche").trim(), it.optString("source").trim().lowercase())
@@ -749,6 +791,8 @@ object Montage {
             runCatching { app.llm.agent(Prompts.TIKTOK_PLANS, contexte) }.getOrDefault(d.sujet)
                 .lines().map { it.trim().removePrefix("-").trim() }.filter { it.isNotBlank() }.map { Plan(it, "") }
         }.ifEmpty { listOf(Plan(d.sujet, "")) }
+        MontageCreatif.memoriser(app, MontageCreatif.Trace(j?.optString("titre").orEmpty().ifBlank { d.sujet.take(60) }, d.formatCreatif,
+            plans.map { it.texte }, j?.optString("voix_off").orEmpty(), j?.optString("bandeau").orEmpty().trim(), j?.optString("legende").orEmpty()))
         return Storyboard(
             titre = j?.optString("titre").orEmpty().ifBlank { d.sujet.take(60) },
             analyse = analyse,

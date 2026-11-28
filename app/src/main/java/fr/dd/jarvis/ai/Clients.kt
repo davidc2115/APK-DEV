@@ -698,12 +698,13 @@ class GeminiClient(private val ring: KeyRing, private val model: () -> String) {
             }
         } }
 
-    suspend fun generate(system: String, user: String): String =
+    /** [temperature] : 0,3 par défaut (réponses fiables) ; plus haut pour l'écriture créative (scénarios variés). */
+    suspend fun generate(system: String, user: String, temperature: Double = 0.3, maxTokens: Int = 2048): String =
         ring.run { key -> withContext(Dispatchers.IO) {
             val principal = GeminiModeles.pour(key, model())
-            try { call(key, system, user, 2048, m = principal) } catch (e: ApiException) {
+            try { call(key, system, user, maxTokens, m = principal, plafond = maxOf(2048, maxTokens), temperature = temperature) } catch (e: ApiException) {
                 if (!GeminiModeles.modeleInaccessible(e.code, e.message.orEmpty())) throw e
-                call(key, system, user, 2048, m = GeminiModeles.secours(key, principal) ?: throw e)
+                call(key, system, user, maxTokens, m = GeminiModeles.secours(key, principal) ?: throw e, plafond = maxOf(2048, maxTokens), temperature = temperature)
             }
         } }
 
@@ -856,8 +857,8 @@ class GeminiClient(private val ring: KeyRing, private val model: () -> String) {
     }
 
     private fun call(key: String, system: String, user: String, maxTokens: Int, thinkingOff: Boolean = true, m: String = model(),
-                     plafond: Int = 2048, client: okhttp3.OkHttpClient = Http.fast): String {
-        val gen = JSONObject().put("temperature", 0.3).put("maxOutputTokens", maxTokens.coerceIn(8, plafond))
+                     plafond: Int = 2048, client: okhttp3.OkHttpClient = Http.fast, temperature: Double = 0.3): String {
+        val gen = JSONObject().put("temperature", temperature).put("maxOutputTokens", maxTokens.coerceIn(8, plafond))
         if (thinkingOff) {
             when {
                 m.contains("2.5") -> gen.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))

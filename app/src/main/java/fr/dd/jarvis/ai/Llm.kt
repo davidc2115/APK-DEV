@@ -71,12 +71,13 @@ class Llm(private val store: Store) {
         return agent(system, user)
     }
 
-    suspend fun agent(system: String, user: String): String {
+    /** [temperature] (Gemini) : 0,3 par défaut ; plus haut pour l'écriture créative (scénarios, idées). */
+    suspend fun agent(system: String, user: String, temperature: Double = 0.3, maxTokens: Int = 2048): String {
         val errors = mutableListOf<String>()
         if (geminiRing.count() > 0) {
             try {
                 return try {
-                    gemini.generate(system, user)
+                    gemini.generate(system, user, temperature, maxTokens)
                 } catch (e: ApiException) {
                     // Le modèle choisi dans les Réglages n'est plus remplacé d'office : le repli se fait appel par appel.
                     throw e

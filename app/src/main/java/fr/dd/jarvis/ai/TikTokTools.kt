@@ -287,7 +287,9 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                     style = if (name == "tiktok_video") a.optString("style").trim().also { if (it.isNotBlank()) app.store.tiktokStyle.set(it) }.ifBlank { app.store.tiktokStyle.value.trim() } else "",
                     signature = if (name == "tiktok_video") app.store.tiktokSignature.value.trim() else "",
                     // Personnages récurrents : seulement ceux que TU nommes dans ta demande (jamais ajoutés d'office).
-                    personnages = derniereDemande().let { phrase -> if (phrase.isBlank()) null else Personnages.cites(app, phrase).map { it.nom } }
+                    personnages = derniereDemande().let { phrase -> if (phrase.isBlank()) null else Personnages.cites(app, phrase).map { it.nom } },
+                    // Ta phrase exacte : elle prime sur le sujet résumé par l'IA, et décide si la chaîne (niche, phénix…) s'applique.
+                    demande = derniereDemande()
                 )
                 // Personnage protégé demandé (Astérix…) : dit clairement, au lieu de le remplacer en silence.
                 val avis = Personnages.refusProteges(Personnages.proteges(brut + " " + script + " " + derniereDemande()))

@@ -208,8 +208,8 @@ Réponds UNIQUEMENT par un objet JSON valide, sans Markdown ni texte autour :
       "recherche": "2 à 3 mots EN ANGLAIS désignant ce qu'on VOIT réellement, tel qu'on le chercherait dans une banque de vidéos (noms concrets : « firefighters fire truck », « farmer tractor field », « french flag waving », « notre dame paris »), jamais une idée abstraite (« resilience », « spirit ») ni un être imaginaire"
     }
   ],
-  "bandeau": "pour TikTok : courte devise ou slogan affiché en petit en haut pendant toute la vidéo s'il sert la chaîne (ex. « LIBERTÉ · ÉGALITÉ · FRATERNITÉ »), sinon chaîne vide",
-  "signature": "si une signature visuelle de la chaîne est donnée (ex. phénix aux flammes bleu blanc rouge) : PROMPT EN ANGLAIS d'une image fixe épique de cette signature, portrait 9:16, sans texte ; sinon chaîne vide",
+  "bandeau": "pour TikTok : 2 à 4 mots propres à CETTE vidéo, affichés en petit en haut pendant toute la vidéo (jamais le même d'une vidéo à l'autre), sinon chaîne vide",
+  "signature": "si une signature visuelle de la chaîne est donnée : PROMPT EN ANGLAIS d'une image fixe d'ouverture/fin qui mêle cette signature au sujet de CETTE vidéo, portrait 9:16, sans texte ; sinon chaîne vide",
   "voix_off": "narration française naturelle, adaptée à la durée totale, accroche dès le début et conclusion pertinente",
   "musique": "description EN ANGLAIS du genre, tempo, ambiance et instruments, cohérente avec la demande",
   "paroles": "paroles françaises uniquement si une chanson est explicitement demandée, sinon chaîne vide",
@@ -229,9 +229,10 @@ Règles de réalisation :
 - Musique, paroles et appel à l'action ne doivent être ajoutés que s'ils correspondent à la demande et aux paramètres fournis.
 - Si une chanson est demandée, les paroles doivent être originales et cohérentes avec le sujet ; sinon « paroles » reste vide.
 - Si un détail manque, choisis la solution visuelle la plus simple et la plus proche du brief. Ne transforme jamais une hypothèse en fait.
-- Si une niche ou une signature de chaîne est fournie, CHAQUE plan la sert concrètement (ses métiers, lieux, symboles, couleurs) et la voix off adopte son ton ; aucun plan hors sujet.
+- La DEMANDE EXACTE de l'utilisateur prime sur tout : si elle sort de la niche de la chaîne, suis-la sans y ramener la niche. Si une niche ou une signature est fournie ET que la demande s'y rattache, sers-la concrètement (métiers, lieux, symboles, couleurs, ton).
+- Chaque vidéo est UNIQUE : angle, accroche, textes, voix off et appel à l'action inventés pour CE sujet ; jamais de formule passe-partout ni de texte d'une vidéo précédente. Sois inventif, surprenant, imagé.
 - La voix off est TOUJOURS remplie (sauf si l'utilisateur n'en veut pas) : phrases courtes, à dire en environ 2,5 mots par seconde.
-- Pour TikTok, « texte » est une phrase-choc courte en MAJUSCULES (« LA FRANCE SE RELÈVE », « POUR NOS ENFANTS ») ; pour un plan « image », « visuel » décrit une illustration fixe spectaculaire et cohérente d'un plan à l'autre (même symbole, mêmes couleurs, même lieu).
+- Pour TikTok, « texte » est une phrase-choc courte en MAJUSCULES, propre à ce plan et à ce sujet ; pour un plan « image », « visuel » décrit une illustration fixe spectaculaire et cohérente d'un plan à l'autre (mêmes personnages, mêmes couleurs, même univers), avec des cadrages et des actions variés.
 """.trimIndent()
 
     val CONTACT_CARD = """

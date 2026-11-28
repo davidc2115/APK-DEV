@@ -368,8 +368,10 @@ Réponds UNIQUEMENT en JSON : {"trop_proches":[numéros], "hors_demande":[numér
 
     /** Consigne du scénario : personnages enregistrés que la demande nomme (ils doivent apparaître, sous ce nom exact). */
     fun consigneScenario(liste: List<Personnage>): String = if (liste.isEmpty()) "" else
-        "Personnages récurrents à faire apparaître (écris leur NOM EXACT dans « visuel » de chaque plan où ils sont visibles ; leur apparence est fixée par une image de référence) :\n" +
-            liste.joinToString("\n") { "- ${it.nom} : ${it.description.take(200)}" } + "\n"
+        "PERSONNAGE${if (liste.size > 1) "S" else ""} DEMANDÉ${if (liste.size > 1) "S" else ""} — ${if (liste.size > 1) "ce sont les HÉROS" else "c'est le HÉROS"} de la vidéo : " +
+            "${if (liste.size > 1) "ils apparaissent" else "il apparaît"} dans au moins les deux tiers des plans, en action (pas seulement posé), et " +
+            "son NOM EXACT est écrit dans « visuel » de chaque plan où il est visible (son apparence est fixée par une image de référence, ne la redécris pas autrement) ; " +
+            "l'histoire tourne autour de lui :\n" + liste.joinToString("\n") { "- ${it.nom} : ${it.resume.ifBlank { it.description }.take(200)}" } + "\n"
 
     fun ligne(p: Personnage) = "- **${p.nom}** (${p.origine}) — ${p.resume.ifBlank { p.description }.take(120)}" + (if (p.credit.isNotBlank()) "\n  _${p.credit.take(160)}_" else "")
 }
