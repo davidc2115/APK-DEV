@@ -73,8 +73,28 @@ class PersonnagesTest {
           {"nom":"Toto","resume":"trop vague","description":"court"}
         ]} Bonne création !"""
         val d = Personnages.lireDesigns(brut, 4)
-        assertEquals(listOf("Brennos", "Sella"), d.map { it.first })
+        assertEquals(listOf("Brennos", "Sella"), d.map { it.nom })
         assertEquals(1, Personnages.lireDesigns(brut, 1).size)
         assertTrue(Personnages.lireDesigns("pas de JSON", 4).isEmpty())
+    }
+
+    @Test fun demandePreciseToujoursRespectee() {
+        // Ce que la demande impose (phénix tricolore, bonnet de Noël) est dans CHAQUE design, et le décor est gardé à part.
+        val brut = """{"imposes":"a majestic phoenix bird with blue, white and red plumage like the French flag, wearing a red Santa Claus hat",
+          "scene":"flying above Santa Claus's sleigh in a snowy night sky",
+          "personnages":[{"nom":"Flamboël","resume":"Phénix fier et protecteur","description":"3D animation style, wings wide open, proud expression"},
+                         {"nom":"Tricolis","resume":"Phénix espiègle","description":"painted storybook illustration, playful wink"}]}"""
+        val d = Personnages.lireDesigns(brut, 4)
+        assertEquals(2, d.size)
+        assertTrue(d.all { it.description.startsWith("a majestic phoenix bird with blue, white and red plumage") && it.description.contains("Santa Claus hat") })
+        assertEquals("flying above Santa Claus's sleigh in a snowy night sky", d[0].scene)
+        val p = Personnages.prompt(d[0].nom, d[0].description, d[0].scene)
+        assertTrue(p, p.contains("phoenix") && p.contains("above Santa Claus's sleigh") && !p.contains("standing") && !p.contains("costume"))
+        assertTrue(Personnages.prompt("X", "a fox").contains("plain light neutral background"))
+    }
+
+    @Test fun controleDesDesigns() {
+        assertEquals(setOf(1, 3), Personnages.lireControle("""{"trop_proches":[1],"hors_demande":[3]}"""))
+        assertTrue(Personnages.lireControle("rien").isEmpty())
     }
 }

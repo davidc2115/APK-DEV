@@ -174,54 +174,99 @@ object Personnages {
     }
 
     /** Prompt de la fiche de référence d'un personnage original. */
-    private fun prompt(nom: String, description: String) = "Character reference sheet of ONE original character named ${nom.trim()}: ${description.trim()}. " +
-        "Full body, front view, standing, plain light neutral background, consistent design, detailed costume, original design that does not " +
-        "resemble any existing cartoon, comic, film or video game character, no text, no letters, no logo, no watermark"
+    /** Fiche de référence : le personnage ENTIER bien visible (créature, animal ou humain), dans le décor demandé ou sur fond neutre. */
+    internal fun prompt(nom: String, description: String, scene: String = "") = "Character design of ONE original character named ${nom.trim()}: ${description.trim()}. " +
+        "The whole character is clearly visible and centered, " + (if (scene.isNotBlank()) "${scene.trim().trimEnd('.')}, " else "plain light neutral background, ") +
+        "consistent design, original design that does not resemble any existing cartoon, comic, film or video game character, no text, no letters, no logo, no watermark"
 
     // ------------------------------------------------------------------ créateur : plusieurs designs au choix
 
     /** Design proposé (pas encore enregistré) : tu choisis, JARVIS l'enregistre. */
     data class Proposition(val numero: Int, val nom: String, val resume: String, val description: String, val image: String)
 
-    private const val CREATEUR = """Tu es directeur artistique et créateur de personnages pour une chaîne TikTok française. On te donne l'esprit voulu.
-Invente des personnages ORIGINAUX, vraiment différents les uns des autres (silhouette, âge, palette de couleurs, costume, accessoires, attitude, style de dessin).
-Règle absolue : aucun ne doit ressembler à un personnage existant (BD, dessin animé, film, série, jeu vidéo, manga, mascotte de marque) — ni par
-son nom, ni par la combinaison de traits qui rend un personnage connu reconnaissable. Pas de nom d'œuvre ou de franchise existante.
-Réponds UNIQUEMENT en JSON : {"personnages":[{"nom":"nom court et original, facile à dire","resume":"une phrase en français : qui il est, son caractère",
-"description":"apparence visuelle précise en anglais pour un générateur d'images (âge, corpulence, visage, cheveux, costume, couleurs, accessoires, style)"}]}"""
+    /** Design écrit par l'IA : [description] contient tout ce que ta demande impose + la variante ; [scene] : décor demandé. */
+    internal data class Design(val nom: String, val resume: String, val description: String, val scene: String)
+
+    private const val CREATEUR = """Tu es directeur artistique et créateur de personnages pour une chaîne TikTok française.
+ÉTAPE 1 — Lis la DEMANDE EXACTE de l'utilisateur et relève tout ce qu'elle IMPOSE : nature du personnage (animal, créature, humain, objet…), couleurs,
+accessoires, vêtements, attitude, et le décor ou la scène s'il en décrit un.
+ÉTAPE 2 — Propose des variantes :
+- Demande PRÉCISE (ex. « un phénix tricolore avec un bonnet de Noël ») : TOUTES les propositions sont CE personnage-là, avec TOUT ce qui est imposé
+  (même nature, mêmes couleurs, mêmes accessoires). Elles ne varient que sur ce que la demande laisse libre : style de dessin (animation 3D, illustration
+  peinte, réaliste, dessin animé 2D, aquarelle…), pose, expression, détails, caractère. Ne remplace JAMAIS une créature ou un animal par un humain, ne
+  change JAMAIS une couleur ou un accessoire imposés, n'invente pas d'autres personnages.
+- Demande OUVERTE (ex. « un duo de Gaulois drôles ») : varie librement (silhouette, âge, couleurs, costume, style).
+- La niche de la chaîne n'est qu'un contexte : elle ne remplace jamais ce que la demande impose.
+ORIGINALITÉ (règle absolue) : aucun design ne doit ressembler à un personnage existant (BD, dessin animé, film, série, jeu vidéo, manga, mascotte de
+marque) — ni par son nom, ni par une combinaison de traits qui le rendrait reconnaissable ; évite les clichés visuels associés à un personnage célèbre.
+Aucun nom d'œuvre ou de franchise existante.
+Réponds UNIQUEMENT en JSON :
+{"imposes":"en anglais : tout ce que la demande impose au personnage (nature, couleurs, accessoires) ; vide si la demande est ouverte",
+ "scene":"en anglais : le décor ou la scène demandés (ex. flying above Santa Claus's sleigh in a snowy night sky) ; vide si aucun",
+ "personnages":[{"nom":"nom court et original, facile à dire","resume":"une phrase en français : qui il est, son caractère",
+ "description":"en anglais, pour un générateur d'images : la variante (style de dessin, pose, expression, détails) ; pour une demande ouverte, l'apparence complète"}]}"""
+
+    private const val VERIFICATION = """Tu contrôles des designs de personnages avant leur publication sur TikTok. On te donne la demande de l'utilisateur et les designs numérotés.
+Pour chacun, dis s'il RESSEMBLE TROP à un personnage existant protégé (BD, dessin animé, film, série, jeu vidéo, manga, mascotte de marque) au point
+d'être reconnaissable, et s'il NE RESPECTE PAS la demande (autre nature de personnage, couleur ou accessoire imposés absents ou changés).
+Réponds UNIQUEMENT en JSON : {"trop_proches":[numéros], "hors_demande":[numéros]}"""
 
     private fun dossierPropositions(app: JarvisApp) = File(app.filesDir, "personnages_propositions").apply { mkdirs() }
 
     /** Lecture tolérante des designs écrits par l'IA ; ceux qui citent un personnage protégé sont écartés. */
-    internal fun lireDesigns(brut: String, max: Int): List<Triple<String, String, String>> = runCatching {
+    internal fun lireDesigns(brut: String, max: Int): List<Design> = runCatching {
         val j = JSONObject(brut.substring(brut.indexOf('{'), brut.lastIndexOf('}') + 1))
+        val imposes = j.optString("imposes").trim().trimEnd('.')
+        val scene = j.optString("scene").trim()
+        if (proteges("$imposes $scene").isNotEmpty()) return@runCatching emptyList()
         val a = j.optJSONArray("personnages") ?: return@runCatching emptyList()
-        (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { Triple(it.optString("nom").trim(), it.optString("resume").trim(), it.optString("description").trim()) }
-            .filter { (n, r, d) -> n.isNotBlank() && d.length >= 20 && proteges("$n $r $d").isEmpty() }
-            .distinctBy { slug(it.first) }.take(max)
+        (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { o ->
+            val variante = o.optString("description").trim()
+            // Ce que la demande impose est TOUJOURS dans la description (et donc dans l'image), quelle que soit la variante.
+            Design(o.optString("nom").trim(), o.optString("resume").trim(), listOf(imposes, variante).filter { it.isNotBlank() }.joinToString(". "), scene)
+        }.filter { d -> d.nom.isNotBlank() && d.description.length >= 20 && proteges("${d.nom} ${d.resume} ${d.description}").isEmpty() }
+            .distinctBy { slug(it.nom) }.take(max)
     }.getOrDefault(emptyList())
 
+    /** Numéros (1…) à écarter d'après le contrôle : trop proches d'un personnage existant, ou hors de la demande. */
+    internal fun lireControle(brut: String): Set<Int> = runCatching {
+        val j = JSONObject(brut.substring(brut.indexOf('{'), brut.lastIndexOf('}') + 1))
+        listOf("trop_proches", "hors_demande").flatMap { k -> j.optJSONArray(k)?.let { a -> (0 until a.length()).map { a.optInt(it) } }.orEmpty() }.toSet()
+    }.getOrDefault(emptySet())
+
     /**
-     * Propose [nombre] designs originaux pour [idee] (« un duo de Gaulois drôles », « une petite créature à collectionner ») :
-     * chacun avec son image. Rien n'est enregistré avant ton choix ([choisir]). Renvoie les propositions et les échecs.
+     * Propose [nombre] designs pour [idee] : fidèles à ce que la demande impose (une demande précise donne des variantes du
+     * MÊME personnage), originaux, contrôlés par une seconde lecture de l'IA, chacun avec son image. Rien n'est enregistré
+     * avant ton choix ([choisir]). Renvoie les propositions et les échecs.
      */
     suspend fun proposer(app: JarvisApp, idee: String, nombre: Int = 4): Pair<List<Proposition>, List<String>> {
         val n = nombre.coerceIn(2, 4)
         // Nom d'un personnage protégé dans l'idée : retiré (on ne part pas de lui), seul l'esprit est gardé.
         val brief = remplacerProteges(idee).replace("original ancient Gaulish warriors of our own design", "des Gaulois").replace("original characters of our own design", "des personnages")
-        val brut = app.llm.agent(CREATEUR, "Esprit voulu : $brief\nNombre de personnages à proposer : $n" +
-            (app.store.tiktokNiche.value.takeIf { it.isNotBlank() }?.let { "\nNiche de la chaîne : $it" } ?: ""))
-        val designs = lireDesigns(brut, n)
-        if (designs.isEmpty()) throw IllegalStateException("l'IA n'a pas proposé de design exploitable : réessaie en décrivant un peu plus l'esprit voulu")
+        val contexte = "DEMANDE EXACTE DE L'UTILISATEUR : $brief\nNombre de propositions : $n" +
+            (app.store.tiktokNiche.value.takeIf { it.isNotBlank() }?.let { "\nNiche de la chaîne (simple contexte) : $it" } ?: "")
+        var designs = emptyList<Design>()
+        for (essai in 1..2) {
+            val brut = app.llm.agent(CREATEUR, contexte + if (essai > 1) "\nATTENTION : les propositions précédentes ne respectaient pas la demande ou rappelaient un personnage " +
+                "existant. Respecte STRICTEMENT ce que la demande impose et reste 100 % original." else "")
+            val lus = lireDesigns(brut, n)
+            if (lus.isEmpty()) continue
+            // Seconde lecture : écarte ce qui rappelle un personnage existant ou s'éloigne de la demande.
+            val ecartes = runCatching {
+                lireControle(app.llm.agent(VERIFICATION, "Demande : $brief\n\n" + lus.mapIndexed { i, d -> "${i + 1}. ${d.nom} — ${d.resume} — ${d.description}" }.joinToString("\n")))
+            }.getOrDefault(emptySet())
+            designs = lus.filterIndexed { i, _ -> (i + 1) !in ecartes }
+            if (designs.isNotEmpty()) break
+        }
+        if (designs.isEmpty()) throw IllegalStateException("aucun design fidèle à ta demande et original n'a été trouvé : réessaie en précisant ce que tu veux voir")
         val dossier = dossierPropositions(app)
         dossier.listFiles()?.forEach { it.delete() }
         val erreurs = mutableListOf<String>()
         val faites = mutableListOf<Proposition>()
         for ((k, d) in designs.withIndex()) {
-            val (nom, resume, description) = d
-            runCatching { ImageGen.generate(app, prompt(nom, description), "flux-2-klein-4b", 768, 1024, huggingFace = true, coffre = false).first }
-                .onSuccess { f -> faites += Proposition(k + 1, nom, resume, description, f.absolutePath) }
-                .onFailure { erreurs += "$nom : ${it.message?.take(140)}" }
+            runCatching { ImageGen.generate(app, prompt(d.nom, d.description, d.scene), "flux-2-klein-4b", 768, 1024, huggingFace = true, coffre = false).first }
+                .onSuccess { f -> faites += Proposition(k + 1, d.nom, d.resume, d.description, f.absolutePath) }
+                .onFailure { erreurs += "${d.nom} : ${it.message?.take(140)}" }
         }
         File(dossier, "propositions.json").writeText(JSONArray().apply {
             faites.forEach { put(JSONObject().put("numero", it.numero).put("nom", it.nom).put("resume", it.resume).put("description", it.description).put("image", it.image)) }

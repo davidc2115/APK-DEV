@@ -117,7 +117,7 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
         tool("tiktok_idees_concurrents", "TikTok : repère les vidéos des concurrents qui SURPERFORMENT (bien au-dessus des vues habituelles de leur compte), regarde en entier le contenu des meilleures, en tire les mécanismes qui marchent (accroches, formats, durées, sons…) et propose des idées ORIGINALES adaptées à la niche et au style de l'utilisateur (jamais de copie). Pour « prends des idées chez mes concurrents », « qu'est-ce qui marche chez eux ».",
             mapOf("comptes" to prop("Pseudos ou liens des concurrents, séparés par des virgules (optionnel : ceux enregistrés, ou détectés automatiquement)."),
                 "approfondir" to prop("Nombre de vidéos regardées en entier, 0 à 3 (défaut 2)."))),
-        tool("personnage_proposer", "Vidéos : CRÉATEUR DE PERSONNAGES — propose 2 à 4 designs ORIGINAUX et vraiment différents (chacun avec son image) pour l'esprit voulu (« un duo de Gaulois drôles », « une petite créature mignonne à collectionner »). Rien n'est enregistré : l'utilisateur choisit ensuite (personnage_choisir). Les designs ne ressemblent à aucun personnage existant ; si l'utilisateur cite un personnage protégé, seul l'esprit est gardé.",
+        tool("personnage_proposer", "Vidéos : CRÉATEUR DE PERSONNAGES — propose 2 à 4 designs ORIGINAUX (chacun avec son image). Demande précise (« un phénix tricolore avec un bonnet de Noël au-dessus du traîneau du Père Noël ») : variantes du MÊME personnage, avec tout ce qui est imposé ; demande ouverte (« un duo de Gaulois drôles ») : designs vraiment différents. Passe la demande COMPLÈTE de l'utilisateur dans « idee », sans la résumer. Rien n'est enregistré : l'utilisateur choisit ensuite (personnage_choisir). Les designs ne ressemblent à aucun personnage existant ; si l'utilisateur cite un personnage protégé, seul l'esprit est gardé.",
             mapOf("idee" to prop("Esprit, rôle, ambiance voulus."), "nombre" to prop("Nombre de designs, 2 à 4 (défaut 4).")), listOf("idee")),
         tool("personnage_choisir", "Vidéos : enregistre comme personnage récurrent le design n° X proposé par personnage_proposer (éventuellement sous un autre nom).",
             mapOf("numero" to prop("Numéro du design choisi."), "nom" to prop("Nouveau nom (optionnel, sinon celui proposé).")), listOf("numero")),
@@ -421,7 +421,10 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                 val idee = a.optString("idee").trim()
                 if (idee.isBlank()) return ToolResult("Quel esprit pour ces personnages ? (ex. « un duo de Gaulois drôles et attachants »)")
                 val avis = Personnages.refusProteges(Personnages.proteges(idee))
-                val (l, erreurs) = Personnages.proposer(app, idee, a.optString("nombre").filter { it.isDigit() }.toIntOrNull() ?: 4)
+                // TES mots exacts (l'IA qui appelle l'outil résume parfois la demande et en perd des détails).
+                val phrase = derniereDemande()
+                val brief = if (phrase.isNotBlank() && !idee.contains(phrase.take(60), ignoreCase = true)) "$idee\n(mots exacts de l'utilisateur : $phrase)" else idee
+                val (l, erreurs) = Personnages.proposer(app, brief, a.optString("nombre").filter { it.isDigit() }.toIntOrNull() ?: 4)
                 if (l.isEmpty()) return ToolResult("❌ Aucun design n'a pu être dessiné : ${erreurs.joinToString(" ; ").take(300)}", direct = true)
                 ToolResult((if (avis.isNotBlank()) "ℹ️ Designs 100 % originaux : je ne pars d'aucun personnage existant.\n\n" else "") +
                     "# 🎨 Personnages proposés — « ${idee.take(60)} »\n\n" + l.joinToString("\n\n") { p ->
