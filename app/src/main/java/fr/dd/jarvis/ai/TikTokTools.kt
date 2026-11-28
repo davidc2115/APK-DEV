@@ -33,7 +33,7 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
         val NAMES = setOf("tiktok_connexion", "tiktok_deconnexion", "tiktok_profil", "tiktok_mes_videos", "tiktok_analyse", "tiktok_script", "tiktok_video", "video_montage",
             "tiktok_tendances", "tiktok_niche", "tiktok_concurrents", "tiktok_propositions", "tiktok_brouillon", "tiktok_auto",
             "tiktok_video_recuperer", "tiktok_video_analyser", "tiktok_horaires", "tiktok_idees_concurrents",
-            "personnage_creer", "personnage_chercher", "personnages_liste", "personnage_supprimer")
+            "personnage_creer", "personnage_chercher", "personnages_liste", "personnage_supprimer", "personnage_proposer", "personnage_choisir")
     }
 
     private fun prop(d: String) = JSONObject().put("type", "string").put("description", d)
@@ -117,7 +117,11 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
         tool("tiktok_idees_concurrents", "TikTok : repère les vidéos des concurrents qui SURPERFORMENT (bien au-dessus des vues habituelles de leur compte), regarde en entier le contenu des meilleures, en tire les mécanismes qui marchent (accroches, formats, durées, sons…) et propose des idées ORIGINALES adaptées à la niche et au style de l'utilisateur (jamais de copie). Pour « prends des idées chez mes concurrents », « qu'est-ce qui marche chez eux ».",
             mapOf("comptes" to prop("Pseudos ou liens des concurrents, séparés par des virgules (optionnel : ceux enregistrés, ou détectés automatiquement)."),
                 "approfondir" to prop("Nombre de vidéos regardées en entier, 0 à 3 (défaut 2)."))),
-        tool("personnage_creer", "Vidéos : enregistre un PERSONNAGE RÉCURRENT (nom + apparence + image de référence) qui gardera la même apparence dans toutes les vidéos où son nom est cité. « depuis » vide : personnage ORIGINAL dessiné par JARVIS d'après la description (invente une apparence qui ne ressemble à AUCUN personnage existant de BD, dessin animé, film ou jeu) ; « recherche » : personnage historique ou œuvre ancienne du DOMAINE PUBLIC (Vercingétorix, Jeanne d'Arc, Marianne…) trouvé sur Wikimedia Commons ; un nom de fichier : l'image fournie par l'utilisateur. Les personnages protégés par le droit d'auteur (Astérix, Obélix, Tintin, Mickey, Pikachu…) sont refusés.",
+        tool("personnage_proposer", "Vidéos : CRÉATEUR DE PERSONNAGES — propose 2 à 4 designs ORIGINAUX et vraiment différents (chacun avec son image) pour l'esprit voulu (« un duo de Gaulois drôles », « une petite créature mignonne à collectionner »). Rien n'est enregistré : l'utilisateur choisit ensuite (personnage_choisir). Les designs ne ressemblent à aucun personnage existant ; si l'utilisateur cite un personnage protégé, seul l'esprit est gardé.",
+            mapOf("idee" to prop("Esprit, rôle, ambiance voulus."), "nombre" to prop("Nombre de designs, 2 à 4 (défaut 4).")), listOf("idee")),
+        tool("personnage_choisir", "Vidéos : enregistre comme personnage récurrent le design n° X proposé par personnage_proposer (éventuellement sous un autre nom).",
+            mapOf("numero" to prop("Numéro du design choisi."), "nom" to prop("Nouveau nom (optionnel, sinon celui proposé).")), listOf("numero")),
+        tool("personnage_creer", "Vidéos : enregistre un PERSONNAGE RÉCURRENT (nom + apparence + image de référence) ; il n'apparaît dans une vidéo QUE si l'utilisateur le demande en citant son nom, et garde alors exactement la même apparence. « depuis » vide : personnage ORIGINAL dessiné par JARVIS d'après la description (invente une apparence qui ne ressemble à AUCUN personnage existant de BD, dessin animé, film ou jeu) ; « recherche » : personnage historique ou œuvre ancienne du DOMAINE PUBLIC (Vercingétorix, Jeanne d'Arc, Marianne…) trouvé sur Wikimedia Commons ; un nom de fichier : l'image fournie par l'utilisateur. Les personnages protégés par le droit d'auteur (Astérix, Obélix, Tintin, Mickey, Pikachu…) sont refusés.",
             mapOf("nom" to prop("Nom du personnage (celui que l'utilisateur dira dans ses demandes de vidéo)."),
                 "description" to prop("Apparence précise, en anglais de préférence (âge, allure, visage, vêtements, couleurs, accessoires) — obligatoire pour un personnage original."),
                 "depuis" to prop("Vide = original dessiné ; « recherche » ou « recherche:N » (N-ième image trouvée par personnage_chercher) = domaine public ; sinon nom ou chemin de l'image de l'utilisateur.")),
@@ -281,7 +285,9 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                     brouillon = name == "tiktok_video" && app.store.tiktokPublication.value && TikTok.envoiAutorise(app),
                     // Signature de la chaîne (TikTok) : celle donnée maintenant est retenue pour les prochaines vidéos.
                     style = if (name == "tiktok_video") a.optString("style").trim().also { if (it.isNotBlank()) app.store.tiktokStyle.set(it) }.ifBlank { app.store.tiktokStyle.value.trim() } else "",
-                    signature = if (name == "tiktok_video") app.store.tiktokSignature.value.trim() else ""
+                    signature = if (name == "tiktok_video") app.store.tiktokSignature.value.trim() else "",
+                    // Personnages récurrents : seulement ceux que TU nommes dans ta demande (jamais ajoutés d'office).
+                    personnages = derniereDemande().let { phrase -> if (phrase.isBlank()) null else Personnages.cites(app, phrase).map { it.nom } }
                 )
                 // Personnage protégé demandé (Astérix…) : dit clairement, au lieu de le remplacer en silence.
                 val avis = Personnages.refusProteges(Personnages.proteges(brut + " " + script + " " + derniereDemande()))
@@ -382,17 +388,17 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                         val (p, c) = Personnages.depuisDomainePublic(app, nom, description, r.groupValues[1].toIntOrNull() ?: 1)
                         ToolResult("🧑‍🎨 Personnage « ${p.nom} » enregistré depuis une image du domaine public :\n« ${c.titre} »" +
                             (if (c.auteur.isNotBlank()) " — ${c.auteur}" else "") + " (${c.licence}, ${c.page})\n![${p.nom}](jarvis-img:${Personnages.apercu(p)})\n\n" +
-                            "Il sera repris tel quel dans chaque vidéo où tu le nommes (ex. « fais une vidéo TikTok avec ${p.nom} »).", direct = true)
+                            "Il n'apparaîtra que dans les vidéos où tu le demandes, avec cette apparence (ex. « fais une vidéo TikTok avec ${p.nom} »).", direct = true)
                     }
                     depuis.isNotBlank() -> {
                         val p = Personnages.depuisImage(app, nom, description, depuis)
-                        ToolResult("🧑‍🎨 Personnage « ${p.nom} » enregistré depuis ton image.\n![${p.nom}](jarvis-img:${Personnages.apercu(p)})\n\nIl sera repris dans chaque vidéo où tu le nommes.", direct = true)
+                        ToolResult("🧑‍🎨 Personnage « ${p.nom} » enregistré depuis ton image.\n![${p.nom}](jarvis-img:${Personnages.apercu(p)})\n\nIl n'apparaîtra que dans les vidéos où tu le demandes.", direct = true)
                     }
                     else -> {
                         if (description.isBlank()) return ToolResult("Décris l'apparence du personnage (âge, allure, vêtements, couleurs) pour que je le dessine.")
                         val p = Personnages.creerOriginal(app, nom, description)
                         ToolResult("🧑‍🎨 Personnage original « ${p.nom} » créé :\n![${p.nom}](jarvis-img:${Personnages.apercu(p)})\n\n" +
-                            "Il gardera cette apparence dans chaque vidéo où tu le nommes. Pas satisfait ? Demande « recrée ${p.nom} avec … ».", direct = true)
+                            "Il n'apparaîtra que dans les vidéos où tu le demandes, avec cette apparence. Pas satisfait ? Demande « recrée ${p.nom} avec … ».", direct = true)
                     }
                 }
             }
@@ -410,6 +416,25 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                 ToolResult(if (l.isEmpty()) "Aucun personnage récurrent enregistré. Exemple : « crée le personnage Brennos, un vieux chef gaulois à la barbe grise ».\n" +
                     "Personnage historique : « cherche le personnage Vercingétorix »."
                     else "# 🧑‍🎨 Tes personnages récurrents\n" + l.joinToString("\n") { Personnages.ligne(it) }, direct = true)
+            }
+            "personnage_proposer" -> {
+                val idee = a.optString("idee").trim()
+                if (idee.isBlank()) return ToolResult("Quel esprit pour ces personnages ? (ex. « un duo de Gaulois drôles et attachants »)")
+                val avis = Personnages.refusProteges(Personnages.proteges(idee))
+                val (l, erreurs) = Personnages.proposer(app, idee, a.optString("nombre").filter { it.isDigit() }.toIntOrNull() ?: 4)
+                if (l.isEmpty()) return ToolResult("❌ Aucun design n'a pu être dessiné : ${erreurs.joinToString(" ; ").take(300)}", direct = true)
+                ToolResult((if (avis.isNotBlank()) "ℹ️ Designs 100 % originaux : je ne pars d'aucun personnage existant.\n\n" else "") +
+                    "# 🎨 Personnages proposés — « ${idee.take(60)} »\n\n" + l.joinToString("\n\n") { p ->
+                        "**${p.numero}. ${p.nom}** — ${p.resume}\n![${p.nom}](jarvis-img:${java.io.File(p.image).name})"
+                    } + (if (erreurs.isNotEmpty()) "\n\n⚠️ ${erreurs.size} design(s) non dessiné(s) : ${erreurs.joinToString(" ; ").take(200)}" else "") +
+                    "\n\n➡️ Dis « je garde le 2 » (ou « garde le 2 et appelle-le … »). Rien n'est enregistré avant ton choix ; " +
+                    "ensuite il n'apparaîtra que dans les vidéos où tu le demandes.", direct = true)
+            }
+            "personnage_choisir" -> {
+                val numero = a.optString("numero").filter { it.isDigit() }.toIntOrNull() ?: return ToolResult("Quel numéro gardes-tu ?")
+                val p = Personnages.choisir(app, numero, a.optString("nom"))
+                ToolResult("🧑‍🎨 Personnage « ${p.nom} » enregistré.\n![${p.nom}](jarvis-img:${Personnages.apercu(p)})\n\n" +
+                    "Il n'apparaîtra que quand tu le demandes, avec exactement cette apparence : « fais une vidéo TikTok avec ${p.nom} … ».", direct = true)
             }
             "personnage_supprimer" -> ToolResult(if (Personnages.supprimer(app, a.optString("nom"))) "🗑️ Personnage « ${a.optString("nom").trim()} » supprimé." else "Aucun personnage « ${a.optString("nom").trim()} ».", direct = true)
             "tiktok_horaires" -> ToolResult(TikTokEtude.horaires(app), direct = true)

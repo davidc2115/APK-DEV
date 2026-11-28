@@ -92,8 +92,18 @@ object Montage {
         /** Signature et ton de la chaîne (« phénix bleu blanc rouge en ouverture et en fin, ton engagé »). */
         val style: String = "",
         /** Images / vidéos de signature existantes pour l'ouverture et la fin (sinon image générée d'après [style]). */
-        val signature: String = ""
+        val signature: String = "",
+        /**
+         * Personnages récurrents à faire apparaître : ceux que TU as nommés dans ta demande (jamais repris d'office dans
+         * les autres vidéos). null : ceux que nomment le sujet ou le script.
+         */
+        val personnages: List<String>? = null
     )
+
+    /** Personnages enregistrés à utiliser pour ce montage (voir [Demande.personnages]). */
+    private fun personnagesDe(app: JarvisApp, d: Demande): List<Personnages.Personnage> = d.personnages?.let { noms ->
+        Personnages.tous(app).filter { p -> noms.any { Personnages.slug(it) == Personnages.slug(p.nom) } }
+    } ?: Personnages.cites(app, d.sujet + " " + d.script)
 
     private data class Plan(val visuel: String, val texte: String, val recherche: String = "", val source: String = "")
     /** Un plan prêt : image (animée au montage) ou vidéo ; [i] = rang dans le scénario. */
@@ -260,7 +270,7 @@ object Montage {
         val modelesChaine = if (d.tiktok) TikTokAuto.references(app).take(3) else emptyList()
         var modeleMontage: File? = null
         // Personnages récurrents enregistrés que ta demande nomme, et si le scénario les a bien placés dans des plans.
-        val personnagesDemande = Personnages.cites(app, d.sujet + " " + d.script)
+        val personnagesDemande = personnagesDe(app, d)
         val personnagesNommes = sb.plans.any { Personnages.cites(personnagesDemande, it.visuel).isNotEmpty() }
         // Sujet récurrent de la chaîne (le phénix tricolore…) imposé aux plans qui n'en montrent aucun symbole.
         val ancre = if (!d.tiktok) "" else app.store.tiktokStyle.value.trim().takeIf { it.isNotBlank() && it.length <= 220 && Regex("(?i)[a-z]").containsMatchIn(it) }
@@ -687,7 +697,7 @@ object Montage {
             if (d.voixOff.isNotBlank() && d.voixOff.lowercase() !in setOf("auto", "aucune", "oui", "non")) append("Voix off imposée : ${d.voixOff}\n")
             if (n > 1) append("C'est la variante $k sur $n : choisis un angle, une accroche et des visuels DIFFÉRENTS des autres variantes.\n")
             if (d.style.isNotBlank()) append("Signature et ton de la chaîne (à respecter dans chaque plan, la voix off et l'image « signature ») : ${d.style}\n")
-            append(Personnages.consigneScenario(Personnages.cites(app, d.sujet + " " + d.script)))
+            append(Personnages.consigneScenario(personnagesDe(app, d)))
             if (d.tiktok) {
                 // Ressembler aux vidéos de la chaîne : même sujet récurrent d'un plan à l'autre, textes courts et forts.
                 append("Fidélité à la chaîne : garde LE MÊME sujet principal (même apparence, mêmes couleurs) dans tous les plans, " +

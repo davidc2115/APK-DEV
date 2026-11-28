@@ -63,4 +63,18 @@ class PersonnagesTest {
         assertFalse(Montage.interdits("Brennos (an old Gaulish chief) raises his sword", avecPersonnages = true).contains("no people"))
         assertFalse(Montage.interdits("original ancient Gaulish warriors of our own design beside a phoenix").contains("no people"))
     }
+
+    @Test fun designsDuCreateur() {
+        val brut = """Voici : {"personnages":[
+          {"nom":"Brennos","resume":"Vieux chef bougon au grand cœur","description":"an old stocky Gaulish chief with a long grey beard, bear-fur cloak, bronze torc"},
+          {"nom":"Pikachu bis","resume":"copie","description":"a yellow electric mouse creature exactly like a famous one"},
+          {"nom":"Sella","resume":"Jeune archère rusée","description":"a slim young Gaulish archer with auburn hair in a single plait, green wool tunic"},
+          {"nom":"brennos","resume":"doublon","description":"another design with the same name as the first one"},
+          {"nom":"Toto","resume":"trop vague","description":"court"}
+        ]} Bonne création !"""
+        val d = Personnages.lireDesigns(brut, 4)
+        assertEquals(listOf("Brennos", "Sella"), d.map { it.first })
+        assertEquals(1, Personnages.lireDesigns(brut, 1).size)
+        assertTrue(Personnages.lireDesigns("pas de JSON", 4).isEmpty())
+    }
 }

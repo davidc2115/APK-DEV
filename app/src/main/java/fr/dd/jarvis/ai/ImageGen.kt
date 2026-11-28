@@ -117,8 +117,9 @@ object ImageGen {
     /** Génère une image, la garde dans l'appli et dans Obsidian. Retourne (fichier, emplacement Obsidian). */
     /** [largeur] × [hauteur] : format demandé (modèles FLUX.2 seulement, ex. 768 × 1344 pour un TikTok vertical). */
     /** [huggingFace] = false : pas de secours sur Hugging Face (son petit quota gratuit est gardé pour animer les images). */
+    /** [coffre] = false : image gardée dans l'appli seulement (brouillons, propositions), pas copiée dans le coffre Obsidian. */
     suspend fun generate(app: JarvisApp, prompt: String, modele: String = "", largeur: Int = 0, hauteur: Int = 0, huggingFace: Boolean = true,
-                         references: List<File> = emptyList()): Pair<File, String> = withContext(Dispatchers.IO) {
+                         references: List<File> = emptyList(), coffre: Boolean = true): Pair<File, String> = withContext(Dispatchers.IO) {
         val list = comptes(app)
         val hfOk = HfJetons.configure(app)
         if (list.isEmpty() && !hfOk) throw IllegalStateException("Aucun compte Cloudflare : ajoute « idCompte:jeton » dans Réglages › IA › Images & vidéo (ou ton jeton Hugging Face gratuit).")
@@ -138,7 +139,7 @@ object ImageGen {
                     else if (model != MODELES[0]) genere(compte, MODELES[0], prompt) else throw e
                 }
                 next = (i + 1) % list.size
-                return@withContext enregistrer(app, prompt, bytes)
+                return@withContext enregistrer(app, prompt, bytes, coffre)
             } catch (e: ApiException) {
                 last = e
                 if (quotaJour(e.code, e.message.orEmpty())) epuises[compte] = minuitUtc(System.currentTimeMillis())
@@ -158,7 +159,7 @@ object ImageGen {
         val octets = try { HfJetons.avec(app) { t -> HfImage.image(t, prompt, largeur, hauteur) } } catch (e: Exception) {
             throw IllegalStateException("$raisonCf ; Hugging Face : ${e.message?.take(160)}")
         }
-        enregistrer(app, prompt, enPng(octets))
+        enregistrer(app, prompt, enPng(octets), coffre)
     }
 
     /** Copie réduite de [src] (moins de 512 px de côté) pour servir d'image modèle à FLUX.2 ; null si illisible. */
@@ -179,7 +180,7 @@ object ImageGen {
     }.getOrDefault(octets)
 
     /** Garde l'image dans l'appli et dans Obsidian, sous un nom daté qui reprend son sujet. */
-    private fun enregistrer(app: JarvisApp, prompt: String, bytes: ByteArray): Pair<File, String> {
+    private fun enregistrer(app: JarvisApp, prompt: String, bytes: ByteArray, coffre: Boolean = true): Pair<File, String> {
         // Nom daté + quelques mots de la description : l'image se retrouve aussi par son sujet (dans Obsidian comme par JARVIS).
         val sujet = java.text.Normalizer.normalize(prompt.lowercase(), java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")
             .replace(Regex("[^a-z0-9]+"), " ").trim().split(' ').filter { it.length > 2 && it !in setOf("the", "and", "with", "for", "style", "detailed", "high", "quality") }
@@ -190,7 +191,7 @@ object ImageGen {
         val f = File(dossierImages, name)
         f.writeBytes(bytes)
         memoriserDescription(dossierImages, name, prompt, bytes)
-        val loc = app.obsidian.saveBytes("JARVIS/Images", name, bytes, "image/png")
+        val loc = if (coffre) app.obsidian.saveBytes("JARVIS/Images", name, bytes, "image/png") else ""
         return f to loc
     }
 

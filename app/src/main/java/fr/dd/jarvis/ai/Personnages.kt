@@ -140,7 +140,7 @@ object Personnages {
             app.obsidian.saveBytes("JARVIS/Personnages", nomImage, original.readBytes(), if (ext == "png") "image/png" else "image/jpeg")
             app.obsidian.saveIn("JARVIS/Personnages", nom.trim(), "---\njarvis: personnage\norigine: $origine\n---\n# ${nom.trim()}\n\n![[JARVIS/Personnages/$nomImage]]\n\n" +
                 "$description\n" + (if (credit.isNotBlank()) "\n_Source : ${credit}_\n" else "") +
-                "\nRéutilisé automatiquement dans les vidéos quand son nom est cité.\n")
+                "\nRepris dans une vidéo seulement quand tu le demandes (en citant son nom).\n")
         }
         return p
     }
@@ -162,11 +162,81 @@ object Personnages {
     /** Personnage ORIGINAL dessiné d'après [description] : fiche de référence en pied, fond neutre. */
     suspend fun creerOriginal(app: JarvisApp, nom: String, description: String): Personnage {
         if (description.isBlank()) throw IllegalStateException("décris le personnage (âge, allure, vêtements, couleurs, caractère)")
-        val prompt = "Character reference sheet of ONE original character named ${nom.trim()}: ${description.trim()}. Full body, front view, standing, " +
-            "plain light neutral background, consistent design, detailed costume, original design that does not resemble any existing cartoon, comic, " +
-            "film or video game character, no text, no letters, no logo, no watermark"
-        val (f, _) = ImageGen.generate(app, prompt, "flux-2-klein-4b", 768, 1024, huggingFace = true)
+        val (f, _) = ImageGen.generate(app, prompt(nom, description), "flux-2-klein-4b", 768, 1024, huggingFace = true, coffre = false)
         return garder(app, nom, description, "original", "", f)
+    }
+
+    /** Prompt de la fiche de référence d'un personnage original. */
+    private fun prompt(nom: String, description: String) = "Character reference sheet of ONE original character named ${nom.trim()}: ${description.trim()}. " +
+        "Full body, front view, standing, plain light neutral background, consistent design, detailed costume, original design that does not " +
+        "resemble any existing cartoon, comic, film or video game character, no text, no letters, no logo, no watermark"
+
+    // ------------------------------------------------------------------ créateur : plusieurs designs au choix
+
+    /** Design proposé (pas encore enregistré) : tu choisis, JARVIS l'enregistre. */
+    data class Proposition(val numero: Int, val nom: String, val resume: String, val description: String, val image: String)
+
+    private const val CREATEUR = """Tu es directeur artistique et créateur de personnages pour une chaîne TikTok française. On te donne l'esprit voulu.
+Invente des personnages ORIGINAUX, vraiment différents les uns des autres (silhouette, âge, palette de couleurs, costume, accessoires, attitude, style de dessin).
+Règle absolue : aucun ne doit ressembler à un personnage existant (BD, dessin animé, film, série, jeu vidéo, manga, mascotte de marque) — ni par
+son nom, ni par la combinaison de traits qui rend un personnage connu reconnaissable. Pas de nom d'œuvre ou de franchise existante.
+Réponds UNIQUEMENT en JSON : {"personnages":[{"nom":"nom court et original, facile à dire","resume":"une phrase en français : qui il est, son caractère",
+"description":"apparence visuelle précise en anglais pour un générateur d'images (âge, corpulence, visage, cheveux, costume, couleurs, accessoires, style)"}]}"""
+
+    private fun dossierPropositions(app: JarvisApp) = File(app.filesDir, "personnages_propositions").apply { mkdirs() }
+
+    /** Lecture tolérante des designs écrits par l'IA ; ceux qui citent un personnage protégé sont écartés. */
+    internal fun lireDesigns(brut: String, max: Int): List<Triple<String, String, String>> = runCatching {
+        val j = JSONObject(brut.substring(brut.indexOf('{'), brut.lastIndexOf('}') + 1))
+        val a = j.optJSONArray("personnages") ?: return@runCatching emptyList()
+        (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { Triple(it.optString("nom").trim(), it.optString("resume").trim(), it.optString("description").trim()) }
+            .filter { (n, r, d) -> n.isNotBlank() && d.length >= 20 && proteges("$n $r $d").isEmpty() }
+            .distinctBy { slug(it.first) }.take(max)
+    }.getOrDefault(emptyList())
+
+    /**
+     * Propose [nombre] designs originaux pour [idee] (« un duo de Gaulois drôles », « une petite créature à collectionner ») :
+     * chacun avec son image. Rien n'est enregistré avant ton choix ([choisir]). Renvoie les propositions et les échecs.
+     */
+    suspend fun proposer(app: JarvisApp, idee: String, nombre: Int = 4): Pair<List<Proposition>, List<String>> {
+        val n = nombre.coerceIn(2, 4)
+        // Nom d'un personnage protégé dans l'idée : retiré (on ne part pas de lui), seul l'esprit est gardé.
+        val brief = remplacerProteges(idee).replace("original ancient Gaulish warriors of our own design", "des Gaulois").replace("original characters of our own design", "des personnages")
+        val brut = app.llm.agent(CREATEUR, "Esprit voulu : $brief\nNombre de personnages à proposer : $n" +
+            (app.store.tiktokNiche.value.takeIf { it.isNotBlank() }?.let { "\nNiche de la chaîne : $it" } ?: ""))
+        val designs = lireDesigns(brut, n)
+        if (designs.isEmpty()) throw IllegalStateException("l'IA n'a pas proposé de design exploitable : réessaie en décrivant un peu plus l'esprit voulu")
+        val dossier = dossierPropositions(app)
+        dossier.listFiles()?.forEach { it.delete() }
+        val erreurs = mutableListOf<String>()
+        val faites = mutableListOf<Proposition>()
+        for ((k, d) in designs.withIndex()) {
+            val (nom, resume, description) = d
+            runCatching { ImageGen.generate(app, prompt(nom, description), "flux-2-klein-4b", 768, 1024, huggingFace = true, coffre = false).first }
+                .onSuccess { f -> faites += Proposition(k + 1, nom, resume, description, f.absolutePath) }
+                .onFailure { erreurs += "$nom : ${it.message?.take(140)}" }
+        }
+        File(dossier, "propositions.json").writeText(JSONArray().apply {
+            faites.forEach { put(JSONObject().put("numero", it.numero).put("nom", it.nom).put("resume", it.resume).put("description", it.description).put("image", it.image)) }
+        }.toString())
+        return faites to erreurs
+    }
+
+    /** Dernières propositions (avant ton choix). */
+    fun propositions(app: JarvisApp): List<Proposition> = runCatching {
+        val a = JSONArray(File(dossierPropositions(app), "propositions.json").readText())
+        (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { Proposition(it.optInt("numero"), it.optString("nom"), it.optString("resume"), it.optString("description"), it.optString("image")) }
+            .filter { File(it.image).isFile }
+    }.getOrDefault(emptyList())
+
+    /** Enregistre la proposition n° [numero] (sous [nom] si tu le renommes) comme personnage récurrent. */
+    fun choisir(app: JarvisApp, numero: Int, nom: String = ""): Personnage {
+        val l = propositions(app)
+        if (l.isEmpty()) throw IllegalStateException("aucune proposition en cours : demande d'abord « propose-moi des personnages … »")
+        val p = l.firstOrNull { it.numero == numero } ?: throw IllegalStateException("pas de proposition n° $numero (choix : ${l.joinToString { "${it.numero}" }})")
+        val final = nom.trim().ifBlank { p.nom }
+        if (proteges(final).isNotEmpty()) throw IllegalStateException(refusProteges(proteges(final)))
+        return garder(app, final, p.description, "original", "", File(p.image))
     }
 
     /** Ton personnage, depuis une image (pièce jointe, image JARVIS, chemin du téléphone ou du coffre). */
