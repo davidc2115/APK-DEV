@@ -26,10 +26,12 @@ import java.util.concurrent.TimeUnit
 object Personnages {
     data class Personnage(
         val nom: String, val description: String, val origine: String, val credit: String = "",
-        val image: String, val reference: String, val creeLe: Long = System.currentTimeMillis()
+        val image: String, val reference: String, val creeLe: Long = System.currentTimeMillis(),
+        /** Qui il est, en une phrase en français (la description, elle, sert au dessin). */
+        val resume: String = ""
     ) {
         fun json() = JSONObject().put("nom", nom).put("description", description).put("origine", origine).put("credit", credit)
-            .put("image", image).put("reference", reference).put("creeLe", creeLe)
+            .put("image", image).put("reference", reference).put("creeLe", creeLe).put("resume", resume)
     }
 
     data class Candidat(val titre: String, val url: String, val page: String, val licence: String, val auteur: String, val largeur: Int, val hauteur: Int)
@@ -97,7 +99,7 @@ object Personnages {
         val a = JSONArray(fichierListe(app).takeIf { it.isFile }?.readText() ?: "[]")
         (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { o ->
             Personnage(o.optString("nom"), o.optString("description"), o.optString("origine"), o.optString("credit"),
-                o.optString("image"), o.optString("reference"), o.optLong("creeLe"))
+                o.optString("image"), o.optString("reference"), o.optLong("creeLe"), o.optString("resume"))
         }.filter { it.nom.isNotBlank() && File(it.reference).isFile }
     }.getOrDefault(emptyList())
 
@@ -125,21 +127,21 @@ object Personnages {
         if (r.containsMatchIn(v)) r.replaceFirst(v, "${p.nom} (${p.description.take(220)})") else "$v, with ${p.nom} (${p.description.take(220)})"
     }
 
-    private fun garder(app: JarvisApp, nom: String, description: String, origine: String, credit: String, image: File): Personnage {
+    private fun garder(app: JarvisApp, nom: String, description: String, origine: String, credit: String, image: File, resume: String = ""): Personnage {
         val d = File(dossier(app), slug(nom)).apply { mkdirs() }
         val ext = image.extension.lowercase().ifBlank { "jpg" }
         val original = File(d, "image.$ext").also { if (it.absolutePath != image.absolutePath) image.copyTo(it, overwrite = true) }
         val ref = ImageGen.reference(original, File(d, "reference.jpg")) ?: throw IllegalStateException("image illisible")
         // Copie dans les images de JARVIS : affichable dans le chat (jarvis-img:) et ouverte dans la visionneuse.
         runCatching { original.copyTo(File(File(app.filesDir, "images").apply { mkdirs() }, apercu(nom, ext)), overwrite = true) }
-        val p = Personnage(nom.trim(), description.trim(), origine, credit, original.absolutePath, ref.absolutePath)
+        val p = Personnage(nom.trim(), description.trim(), origine, credit, original.absolutePath, ref.absolutePath, resume = resume.trim())
         ecrire(app, tous(app).filterNot { slug(it.nom) == slug(nom) } + p)
         // Fiche dans le coffre (image intégrée : elle est reliée dans le graphe).
         runCatching {
             val nomImage = "${nom.trim()}.${ext}"
             app.obsidian.saveBytes("JARVIS/Personnages", nomImage, original.readBytes(), if (ext == "png") "image/png" else "image/jpeg")
             app.obsidian.saveIn("JARVIS/Personnages", nom.trim(), "---\njarvis: personnage\norigine: $origine\n---\n# ${nom.trim()}\n\n![[JARVIS/Personnages/$nomImage]]\n\n" +
-                "$description\n" + (if (credit.isNotBlank()) "\n_Source : ${credit}_\n" else "") +
+                (if (resume.isNotBlank()) "$resume\n\n" else "") + "$description\n" + (if (credit.isNotBlank()) "\n_Source : ${credit}_\n" else "") +
                 "\nRepris dans une vidéo seulement quand tu le demandes (en citant son nom).\n")
         }
         return p
@@ -149,11 +151,16 @@ object Personnages {
     fun apercu(nom: String, ext: String) = "perso_${slug(nom)}.$ext"
     fun apercu(p: Personnage) = apercu(p.nom, File(p.image).extension.lowercase().ifBlank { "jpg" })
 
+    /** Supprime le personnage (et sa fiche dans le coffre). À appeler hors du fil principal. */
     fun supprimer(app: JarvisApp, nom: String): Boolean {
         val p = trouver(app, nom) ?: return false
         ecrire(app, tous(app).filterNot { slug(it.nom) == slug(nom) })
         File(dossier(app), slug(p.nom)).deleteRecursively()
         File(File(app.filesDir, "images"), apercu(p)).delete()
+        runCatching {
+            app.obsidian.supprimerFichier("JARVIS/Personnages", "${p.nom}.${File(p.image).extension.lowercase().ifBlank { "jpg" }}")
+            app.obsidian.supprimer("JARVIS/Personnages", p.nom)
+        }
         return true
     }
 
@@ -236,7 +243,7 @@ Réponds UNIQUEMENT en JSON : {"personnages":[{"nom":"nom court et original, fac
         val p = l.firstOrNull { it.numero == numero } ?: throw IllegalStateException("pas de proposition n° $numero (choix : ${l.joinToString { "${it.numero}" }})")
         val final = nom.trim().ifBlank { p.nom }
         if (proteges(final).isNotEmpty()) throw IllegalStateException(refusProteges(proteges(final)))
-        return garder(app, final, p.description, "original", "", File(p.image))
+        return garder(app, final, p.description, "original", "", File(p.image), resume = p.resume)
     }
 
     /** Ton personnage, depuis une image (pièce jointe, image JARVIS, chemin du téléphone ou du coffre). */
@@ -319,5 +326,5 @@ Réponds UNIQUEMENT en JSON : {"personnages":[{"nom":"nom court et original, fac
         "Personnages récurrents à faire apparaître (écris leur NOM EXACT dans « visuel » de chaque plan où ils sont visibles ; leur apparence est fixée par une image de référence) :\n" +
             liste.joinToString("\n") { "- ${it.nom} : ${it.description.take(200)}" } + "\n"
 
-    fun ligne(p: Personnage) = "- **${p.nom}** (${p.origine}) — ${p.description.take(120)}" + (if (p.credit.isNotBlank()) "\n  _${p.credit.take(160)}_" else "")
+    fun ligne(p: Personnage) = "- **${p.nom}** (${p.origine}) — ${p.resume.ifBlank { p.description }.take(120)}" + (if (p.credit.isNotBlank()) "\n  _${p.credit.take(160)}_" else "")
 }

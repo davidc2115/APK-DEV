@@ -388,17 +388,17 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                         val (p, c) = Personnages.depuisDomainePublic(app, nom, description, r.groupValues[1].toIntOrNull() ?: 1)
                         ToolResult("🧑‍🎨 Personnage « ${p.nom} » enregistré depuis une image du domaine public :\n« ${c.titre} »" +
                             (if (c.auteur.isNotBlank()) " — ${c.auteur}" else "") + " (${c.licence}, ${c.page})\n![${p.nom}](jarvis-img:${Personnages.apercu(p)})\n\n" +
-                            "Il n'apparaîtra que dans les vidéos où tu le demandes, avec cette apparence (ex. « fais une vidéo TikTok avec ${p.nom} »).", direct = true)
+                            "Il n'apparaîtra que dans les vidéos où tu le demandes, avec cette apparence (ex. « fais une vidéo TikTok avec ${p.nom} »)." + "\n\n[🧑‍🎨 Voir mes personnages](jarvis://ecran/personnages)", direct = true)
                     }
                     depuis.isNotBlank() -> {
                         val p = Personnages.depuisImage(app, nom, description, depuis)
-                        ToolResult("🧑‍🎨 Personnage « ${p.nom} » enregistré depuis ton image.\n![${p.nom}](jarvis-img:${Personnages.apercu(p)})\n\nIl n'apparaîtra que dans les vidéos où tu le demandes.", direct = true)
+                        ToolResult("🧑‍🎨 Personnage « ${p.nom} » enregistré depuis ton image.\n![${p.nom}](jarvis-img:${Personnages.apercu(p)})\n\nIl n'apparaîtra que dans les vidéos où tu le demandes." + "\n\n[🧑‍🎨 Voir mes personnages](jarvis://ecran/personnages)", direct = true)
                     }
                     else -> {
                         if (description.isBlank()) return ToolResult("Décris l'apparence du personnage (âge, allure, vêtements, couleurs) pour que je le dessine.")
                         val p = Personnages.creerOriginal(app, nom, description)
                         ToolResult("🧑‍🎨 Personnage original « ${p.nom} » créé :\n![${p.nom}](jarvis-img:${Personnages.apercu(p)})\n\n" +
-                            "Il n'apparaîtra que dans les vidéos où tu le demandes, avec cette apparence. Pas satisfait ? Demande « recrée ${p.nom} avec … ».", direct = true)
+                            "Il n'apparaîtra que dans les vidéos où tu le demandes, avec cette apparence. Pas satisfait ? Demande « recrée ${p.nom} avec … »." + "\n\n[🧑‍🎨 Voir mes personnages](jarvis://ecran/personnages)", direct = true)
                     }
                 }
             }
@@ -415,7 +415,7 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                 val l = Personnages.tous(app)
                 ToolResult(if (l.isEmpty()) "Aucun personnage récurrent enregistré. Exemple : « crée le personnage Brennos, un vieux chef gaulois à la barbe grise ».\n" +
                     "Personnage historique : « cherche le personnage Vercingétorix »."
-                    else "# 🧑‍🎨 Tes personnages récurrents\n" + l.joinToString("\n") { Personnages.ligne(it) }, direct = true)
+                    else "# 🧑‍🎨 Tes personnages récurrents\n" + l.joinToString("\n") { Personnages.ligne(it) } + "\n\n[🧑‍🎨 Voir mes personnages](jarvis://ecran/personnages)", direct = true)
             }
             "personnage_proposer" -> {
                 val idee = a.optString("idee").trim()
@@ -434,7 +434,7 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                 val numero = a.optString("numero").filter { it.isDigit() }.toIntOrNull() ?: return ToolResult("Quel numéro gardes-tu ?")
                 val p = Personnages.choisir(app, numero, a.optString("nom"))
                 ToolResult("🧑‍🎨 Personnage « ${p.nom} » enregistré.\n![${p.nom}](jarvis-img:${Personnages.apercu(p)})\n\n" +
-                    "Il n'apparaîtra que quand tu le demandes, avec exactement cette apparence : « fais une vidéo TikTok avec ${p.nom} … ».", direct = true)
+                    "Il n'apparaîtra que quand tu le demandes, avec exactement cette apparence : « fais une vidéo TikTok avec ${p.nom} … »." + "\n\n[🧑‍🎨 Voir mes personnages](jarvis://ecran/personnages)", direct = true)
             }
             "personnage_supprimer" -> ToolResult(if (Personnages.supprimer(app, a.optString("nom"))) "🗑️ Personnage « ${a.optString("nom").trim()} » supprimé." else "Aucun personnage « ${a.optString("nom").trim()} ».", direct = true)
             "tiktok_horaires" -> ToolResult(TikTokEtude.horaires(app), direct = true)
