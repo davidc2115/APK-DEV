@@ -106,6 +106,19 @@ object Montage {
         val formatCreatif: String = ""
     )
 
+    /** Allongement (ms) pour que la voix off finisse 0,6 s avant la fin de la vidéo ; 0 si elle tient déjà, 12 s au plus. */
+    internal fun allongement(dureeVoixMs: Long, dureeVideoMs: Long): Long =
+        if (dureeVoixMs <= 0 || dureeVoixMs + 600 <= dureeVideoMs) 0L else min(dureeVoixMs + 600 - dureeVideoMs, 12_000L)
+
+    /** Ajoute [enPlusMs] à la fin : la dernière image est tenue plus longtemps, sinon la dernière image du montage est reprise. */
+    private fun allonger(segments: MutableList<Segment>, enPlusMs: Long) {
+        if (segments.isEmpty() || enPlusMs <= 0) return
+        val dernier = segments.last()
+        if (dernier.image) { segments[segments.lastIndex] = dernier.copy(dureeMs = dernier.dureeMs + enPlusMs); return }
+        val image = segments.lastOrNull { it.image }
+        segments += image?.copy(dureeMs = enPlusMs) ?: dernier.copy(dureeMs = min(enPlusMs, dernier.dureeMs), debutMs = 0)
+    }
+
     /** Personnages enregistrés à utiliser pour ce montage (voir [Demande.personnages]). */
     private fun personnagesDe(app: JarvisApp, d: Demande): List<Personnages.Personnage> = d.personnages?.let { noms ->
         Personnages.tous(app).filter { p -> noms.any { Personnages.slug(it) == Personnages.slug(p.nom) } }
@@ -237,8 +250,26 @@ object Montage {
         val dureeExistants = existants.sumOf { (f, image) -> if (image) 3500L else dureeMs(f) ?: 0L }
         val manqueTotal = (ms - dureeExistants).coerceAtLeast(0)
         val echecs = mutableListOf<String>()
+        // Personnages récurrents enregistrés que ta demande nomme, et si le scénario les a placés dans des plans (par leur
+        // nom ou leur espèce : « the phoenix… » désigne le phénix demandé).
+        val personnagesDemande = personnagesDe(app, d)
+        val personnagesNommes = sb.plans.any { Personnages.duPlan(personnagesDemande, it.visuel).isNotEmpty() }
+        val heros = personnagesDemande.firstOrNull()
         // 1b. Signature de la chaîne (ouverture et fin) : tes images / vidéos, sinon une image générée (Cloudflare, gratuit).
+        // Personnage demandé : c'est LUI en ouverture et en fin (jamais un autre phénix de la chaîne).
         val signature: List<Pair<File, Boolean>> = when {
+            heros != null && (d.signature.isNotBlank() || (d.style.isNotBlank() && sb.signature.isNotBlank())) -> {
+                progres("🎨 Ouverture et fin avec ${heros.nom}…")
+                val ref = File(heros.reference).takeIf { it.isFile }
+                val prompt = "Use the character from the reference image: ${heros.nom} must look EXACTLY the same (same species, body shape, face, colours, " +
+                    "clothes and accessories). " + Personnages.decrire(sansPersonnagesProteges(sb.signature.ifBlank { "${heros.nom} in an epic heroic pose" }), listOf(heros)) +
+                    ", epic, highly detailed, ${if (vertical) "vertical portrait 9:16" else "horizontal 16:9"} composition, no text, no letters"
+                val genere = if (ref != null && ImageGen.disponible(app)) runCatching {
+                    ImageGen.generate(app, prompt, "flux-2-klein-4b", if (vertical) 768 else 1344, if (vertical) 1344 else 768, huggingFace = false,
+                        references = listOf(ref), referencesObligatoires = true).first
+                }.getOrNull() else null
+                listOfNotNull((genere ?: File(heros.image).takeIf { it.isFile })?.let { it to true })
+            }
             d.signature.isNotBlank() -> resoudreSources(app, d.signature, travail).take(2)
                 .also { if (it.isEmpty()) echecs += "signature : rien trouvé dans « ${d.signature.take(60)} »" }
             d.style.isNotBlank() && sb.signature.isNotBlank() && ImageGen.disponible(app) -> {
@@ -281,27 +312,28 @@ object Montage {
         // première image de ce montage (le même sujet d'un plan à l'autre).
         val modelesChaine = if (d.tiktok && d.suitLaChaine) TikTokAuto.references(app).take(3) else emptyList()
         var modeleMontage: File? = null
-        // Personnages récurrents enregistrés que ta demande nomme, et si le scénario les a bien placés dans des plans.
-        val personnagesDemande = personnagesDe(app, d)
-        val personnagesNommes = sb.plans.any { Personnages.cites(personnagesDemande, it.visuel).isNotEmpty() }
         // Sujet récurrent de la chaîne (le phénix tricolore…) imposé aux plans qui n'en montrent aucun symbole.
         val ancre = if (!d.tiktok || !d.suitLaChaine) "" else app.store.tiktokStyle.value.trim().takeIf { it.isNotBlank() && it.length <= 220 && Regex("(?i)[a-z]").containsMatchIn(it) }
             ?: if (Regex("(?i)ph[ée]nix|phoenix").containsMatchIn(d.sujet + " " + d.style)) ANCRE_PHENIX else ""
         suspend fun image(rang: Int, p: Plan): File? = imagesParPlan[rang] ?: if (imagesIaEpuisees) null else runCatching {
             // Personnages récurrents nommés dans ce plan (ou, si le scénario ne les a nommés nulle part, ceux de la demande) :
             // leur image de référence passe en premier, pour qu'ils aient la même apparence dans chaque plan et chaque vidéo.
-            val perso = Personnages.cites(personnagesDemande, p.visuel).ifEmpty { if (personnagesNommes) emptyList() else personnagesDemande }.take(2)
+            val perso = Personnages.duPlan(personnagesDemande, p.visuel).ifEmpty { if (personnagesNommes) emptyList() else personnagesDemande }.take(2)
             val refsPerso = perso.map { File(it.reference) }.filter { it.isFile }
-            val modeles = (refsPerso + modelesChaine + listOfNotNull(modeleMontage)).take(4)
+            // Plan avec le personnage : SA fiche est le seul modèle (les miniatures de la chaîne, d'autres phénix, le
+            // déformaient) ; plan sans lui : palette de la chaîne et de ce montage.
+            val modeles = if (refsPerso.isNotEmpty()) refsPerso else (modelesChaine + listOfNotNull(modeleMontage)).take(4)
             val visuel = Personnages.decrire(sansPersonnagesProteges(p.visuel), perso)
-            val prompt = (if (refsPerso.isNotEmpty()) "${perso.joinToString(" and ") { it.nom }} must look exactly like in the first reference image" +
-                    "${if (refsPerso.size > 1) "s" else ""} (same face, body, clothes and colours), in a new pose and composition. " else "") +
-                (if (modeles.size > refsPerso.size) "Keep the same color palette, lighting and mood as the other reference images. " else "") +
+            val prompt = (if (refsPerso.isNotEmpty()) "Use the character${if (refsPerso.size > 1) "s" else ""} from the reference image${if (refsPerso.size > 1) "s" else ""}: " +
+                    "${perso.joinToString(" and ") { it.nom }} must look EXACTLY the same (same species, body shape, face, colours, clothes and accessories); " +
+                    "only the pose, action, camera angle and setting change. " else "") +
+                (if (refsPerso.isEmpty() && modeles.isNotEmpty()) "Keep the same color palette, lighting and mood as the reference images. " else "") +
                 interdits(ancrer(visuel, ancre), avecPersonnages = perso.isNotEmpty()) +
                 ", ${if (vertical) "vertical portrait 9:16" else "horizontal 16:9"} composition, cinematic lighting, highly detailed"
             // Image directement au bon format et nette (FLUX.2 klein 4B : ≈ 10 fois moins de quota que le 9B).
-            ImageGen.generate(app, prompt, "flux-2-klein-4b", if (vertical) 768 else 1344, if (vertical) 1344 else 768, huggingFace = false, references = modeles).first
-                .also { if (modeleMontage == null) modeleMontage = ImageGen.reference(it, File(travail, "modele_montage.jpg")) }
+            ImageGen.generate(app, prompt, "flux-2-klein-4b", if (vertical) 768 else 1344, if (vertical) 1344 else 768, huggingFace = false, references = modeles,
+                referencesObligatoires = refsPerso.isNotEmpty()).first
+                .also { if (modeleMontage == null && refsPerso.isEmpty()) modeleMontage = ImageGen.reference(it, File(travail, "modele_montage.jpg")) }
         }.onFailure {
             if (raisonImages.isBlank()) raisonImages = it.message?.take(220).orEmpty()
             if (Regex("(?i)quota|épuisé|allocation|aucun compte|jeton").containsMatchIn(it.message.orEmpty())) imagesIaEpuisees = true
@@ -311,7 +343,7 @@ object Montage {
         var personnageFige = 0
         fun imagePersonnage(rang: Int, p: Plan): File? {
             if (personnagesDemande.isEmpty()) return null
-            val perso = Personnages.cites(personnagesDemande, p.visuel).ifEmpty { if (personnagesNommes) emptyList() else personnagesDemande }.firstOrNull() ?: return null
+            val perso = Personnages.duPlan(personnagesDemande, p.visuel).ifEmpty { if (personnagesNommes) emptyList() else personnagesDemande }.firstOrNull() ?: return null
             return File(perso.image).takeIf { it.isFile }?.also { imagesParPlan[rang] = it; personnageFige++ }
         }
         // Image IA déjà faite par JARVIS sur le même sujet (jamais deux fois la même dans une vidéo).
@@ -531,6 +563,15 @@ object Montage {
         }
         if (texteVoix.isNotBlank() && voix.isEmpty())
             echecs += "voix off : la synthèse vocale du téléphone n'a rien produit (vérifie Paramètres Android › Synthèse vocale : moteur Google et voix française installée)"
+        // Voix off plus longue que la vidéo : la fin est allongée (dernier plan tenu plus longtemps) au lieu de couper la voix en
+        // pleine phrase ; jusqu'à 12 s de plus.
+        val dureeVoix = voix.sumOf { dureeMs(it) ?: 0L }
+        val totalVideo = segments.sumOf { it.dureeMs }
+        val enPlus = allongement(dureeVoix, totalVideo)
+        if (enPlus > 0) {
+            allonger(segments, enPlus)
+            echecs += "vidéo allongée de ${"%.1f".format(java.util.Locale.FRANCE, enPlus / 1000.0)} s pour que la voix off ne soit pas coupée"
+        }
         val reperes = when {
             !d.sousTitres || phrases.isEmpty() -> emptyList()
             voixNaturelle != null -> SousTitres.reperes(phrases, SousTitres.repartir(phrases, voixNaturelle.second))

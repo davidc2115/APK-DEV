@@ -119,7 +119,9 @@ object ImageGen {
     /** [huggingFace] = false : pas de secours sur Hugging Face (son petit quota gratuit est gardé pour animer les images). */
     /** [coffre] = false : image gardée dans l'appli seulement (brouillons, propositions), pas copiée dans le coffre Obsidian. */
     suspend fun generate(app: JarvisApp, prompt: String, modele: String = "", largeur: Int = 0, hauteur: Int = 0, huggingFace: Boolean = true,
-                         references: List<File> = emptyList(), coffre: Boolean = true): Pair<File, String> = withContext(Dispatchers.IO) {
+                         references: List<File> = emptyList(), coffre: Boolean = true,
+                         /** true : jamais d'image SANS les images modèles (un personnage dessiné au hasard ne vaut rien). */
+                         referencesObligatoires: Boolean = false): Pair<File, String> = withContext(Dispatchers.IO) {
         val list = comptes(app)
         val hfOk = HfJetons.configure(app)
         if (list.isEmpty() && !hfOk) throw IllegalStateException("Aucun compte Cloudflare : ajoute « idCompte:jeton » dans Réglages › IA › Images & vidéo (ou ton jeton Hugging Face gratuit).")
@@ -132,7 +134,7 @@ object ImageGen {
             val compte = list[i]
             try {
                 val bytes = try { genere(compte, model, prompt, largeur, hauteur, references) } catch (e: ApiException) {
-                    if (e.code !in setOf(400, 404, 413, 422)) throw e
+                    if (e.code !in setOf(400, 404, 413, 422) || (referencesObligatoires && references.isNotEmpty())) throw e
                     // Images modèles refusées (format, taille) : même modèle sans elles ; modèle refusé : le modèle de base.
                     if (references.isNotEmpty() && model.contains("flux-2")) runCatching { genere(compte, model, prompt, largeur, hauteur) }
                         .getOrElse { if (model != MODELES[0]) genere(compte, MODELES[0], prompt) else throw e }
@@ -154,7 +156,7 @@ object ImageGen {
                 java.text.SimpleDateFormat("HH:mm", java.util.Locale.FRENCH).format(java.util.Date(minuitUtc(System.currentTimeMillis()))) + ")"
             else -> last?.message?.take(160) ?: "Cloudflare indisponible"
         }
-        if (!huggingFace) throw IllegalStateException(raisonCf)
+        if (!huggingFace || (referencesObligatoires && references.isNotEmpty())) throw IllegalStateException(raisonCf)
         if (!hfOk) throw IllegalStateException("$raisonCf — ajoute ton jeton Hugging Face gratuit (Réglages › IA › Images & vidéo) pour continuer les images sur Hugging Face.")
         val octets = try { HfJetons.avec(app) { t -> HfImage.image(t, prompt, largeur, hauteur) } } catch (e: Exception) {
             throw IllegalStateException("$raisonCf ; Hugging Face : ${e.message?.take(160)}")

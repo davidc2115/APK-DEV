@@ -49,4 +49,11 @@ class MontageCreatifTest {
         assertFalse(ImageGen.estFichePersonnage("a majestic phoenix over Paris"))
         assertNotEquals("", MontageCreatif.normaliser("Fierté éternelle !"))
     }
+
+    @Test fun voixJamaisCoupee() {
+        assertEquals(0L, Montage.allongement(28_000, 30_000))             // la voix tient (avec 0,6 s de marge)
+        assertEquals(1_600L, Montage.allongement(31_000, 30_000))         // 31 s de voix → vidéo de 31,6 s
+        assertEquals(12_000L, Montage.allongement(60_000, 30_000))        // 12 s de plus au maximum
+        assertEquals(0L, Montage.allongement(0, 30_000))
+    }
 }

@@ -118,13 +118,41 @@ object Personnages {
         return liste.filter { p -> slug(p.nom).replace('-', ' ').let { n -> n.isNotBlank() && t.contains(" $n ") } }
     }
 
+    /** Noms d'espèce ou de rôle (anglais et français) : « a phoenix » dans un plan désigne le phénix demandé. */
+    private val ESPECES = listOf(
+        "phoenix", "bird", "eagle", "owl", "rooster", "cockerel", "dragon", "griffin", "unicorn", "horse", "cat", "kitten", "dog", "puppy", "fox",
+        "wolf", "bear", "lion", "tiger", "rabbit", "mouse", "squirrel", "creature", "monster", "robot", "chief", "chieftain", "warrior", "knight",
+        "king", "queen", "princess", "prince", "girl", "boy", "wizard", "witch", "fairy", "elf", "gnome", "dwarf", "bard", "soldier", "spirit",
+        "ghost", "mascot", "pirate", "viking", "druid",
+        "phénix", "phenix", "oiseau", "aigle", "hibou", "coq", "licorne", "cheval", "chat", "chien", "renard", "loup", "ours", "tigre", "lapin",
+        "souris", "écureuil", "créature", "monstre", "chef", "guerrier", "chevalier", "roi", "reine", "princesse", "fille", "garçon", "sorcier",
+        "sorcière", "fée", "lutin", "nain", "barde", "soldat", "esprit", "fantôme", "mascotte", "gaulois", "druide"
+    )
+
+    /** Espèce ou rôle principal du personnage : le PREMIER de ces noms dans sa description (« a majestic phoenix bird… » → phoenix). */
+    internal fun espece(p: Personnage): String? {
+        val d = " " + (p.description + " " + p.resume).lowercase().take(260) + " "
+        return ESPECES.mapNotNull { e -> Regex("(?<![\\p{L}])${Regex.escape(e)}(s|es)?(?![\\p{L}])").find(d)?.let { it.range.first to e } }.minByOrNull { it.first }?.second
+    }
+
+    /** Personnages d'un plan : nommés, ou désignés par leur espèce (« the phoenix flies… » = le phénix demandé). */
+    internal fun duPlan(liste: List<Personnage>, visuel: String): List<Personnage> = cites(liste, visuel).ifEmpty {
+        val v = " " + visuel.lowercase() + " "
+        liste.filter { p -> espece(p)?.let { e -> Regex("(?<![\\p{L}])${Regex.escape(e)}(s|es)?(?![\\p{L}])").containsMatchIn(v) } == true }
+    }
+
     /**
      * Description du personnage glissée dans le prompt d'un plan, à la place de son seul nom (le modèle d'image ne
      * connaît pas « Brennos ») : « Brennos (an old Gaulish chief…) ».
      */
     internal fun decrire(visuel: String, personnages: List<Personnage>): String = personnages.fold(visuel) { v, p ->
         val r = Regex("(?i)\\b${Regex.escape(p.nom)}\\b")
-        if (r.containsMatchIn(v)) r.replaceFirst(v, "${p.nom} (${p.description.take(220)})") else "$v, with ${p.nom} (${p.description.take(220)})"
+        val e = espece(p)?.let { Regex("(?i)(?<![\\p{L}])(the |a |an |le |la |un |une )?${Regex.escape(it)}(?![\\p{L}])") }
+        when {
+            r.containsMatchIn(v) -> r.replaceFirst(v, "${p.nom} (${p.description.take(220)})")
+            e != null && e.containsMatchIn(v) -> e.replaceFirst(v, "${p.nom} (${p.description.take(220)})")
+            else -> "$v, with ${p.nom} (${p.description.take(220)})"
+        }
     }
 
     private fun garder(app: JarvisApp, nom: String, description: String, origine: String, credit: String, image: File, resume: String = ""): Personnage {

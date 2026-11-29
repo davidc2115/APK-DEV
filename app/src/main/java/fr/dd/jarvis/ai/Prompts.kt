@@ -231,7 +231,7 @@ Règles de réalisation :
 - Si un détail manque, choisis la solution visuelle la plus simple et la plus proche du brief. Ne transforme jamais une hypothèse en fait.
 - La DEMANDE EXACTE de l'utilisateur prime sur tout : si elle sort de la niche de la chaîne, suis-la sans y ramener la niche. Si une niche ou une signature est fournie ET que la demande s'y rattache, sers-la concrètement (métiers, lieux, symboles, couleurs, ton).
 - Chaque vidéo est UNIQUE : angle, accroche, textes, voix off et appel à l'action inventés pour CE sujet ; jamais de formule passe-partout ni de texte d'une vidéo précédente. Sois inventif, surprenant, imagé.
-- La voix off est TOUJOURS remplie (sauf si l'utilisateur n'en veut pas) : phrases courtes, à dire en environ 2,5 mots par seconde.
+- La voix off est TOUJOURS remplie (sauf si l'utilisateur n'en veut pas) : phrases courtes, au plus 2,2 mots par seconde de vidéo (30 s → 65 mots au plus), pour qu'elle finisse AVANT la fin de la vidéo.
 - Pour TikTok, « texte » est une phrase-choc courte en MAJUSCULES, propre à ce plan et à ce sujet ; pour un plan « image », « visuel » décrit une illustration fixe spectaculaire et cohérente d'un plan à l'autre (mêmes personnages, mêmes couleurs, même univers), avec des cadrages et des actions variés.
 """.trimIndent()
 

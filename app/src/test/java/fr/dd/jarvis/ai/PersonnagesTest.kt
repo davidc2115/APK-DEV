@@ -97,4 +97,19 @@ class PersonnagesTest {
         assertEquals(setOf(1, 3), Personnages.lireControle("""{"trop_proches":[1],"hors_demande":[3]}"""))
         assertTrue(Personnages.lireControle("rien").isEmpty())
     }
+
+    @Test fun personnageDesigneParSonEspece() {
+        val phenix = Personnages.Personnage("Flamboël", "a majestic phoenix bird with blue, white and red plumage like the French flag, wearing a red Santa Claus hat",
+            "original", "", "/x/i.png", "/x/r.jpg", resume = "Phénix fier et protecteur")
+        val chef = Personnages.Personnage("Brennos", "an old stocky Gaulish chief with a long grey beard", "original", "", "/x/b.png", "/x/b.jpg")
+        assertEquals("phoenix", Personnages.espece(phenix))
+        assertEquals("chief", Personnages.espece(chef))
+        // « the phoenix » dans un plan désigne le phénix demandé ; un renne ou le Père Noël, non.
+        assertEquals(listOf("Flamboël"), Personnages.duPlan(listOf(phenix, chef), "The phoenix soars above Santa's sleigh at night").map { it.nom })
+        assertTrue(Personnages.duPlan(listOf(phenix), "A snowy village at night, reindeers and Santa Claus").isEmpty())
+        assertEquals(listOf("Brennos"), Personnages.duPlan(listOf(phenix, chef), "Brennos raises his torch").map { it.nom })
+        // L'espèce est remplacée par le personnage décrit (sinon le modèle dessine « un » phénix quelconque).
+        val v = Personnages.decrire("The phoenix soars above Santa's sleigh", listOf(phenix))
+        assertTrue(v, v.startsWith("Flamboël (a majestic phoenix bird with blue, white and red plumage") && v.endsWith("soars above Santa's sleigh"))
+    }
 }
