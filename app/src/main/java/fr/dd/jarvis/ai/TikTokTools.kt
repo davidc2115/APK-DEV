@@ -30,6 +30,16 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
         internal fun sousTitresDemandes(phrase: String): Boolean =
             (Regex("(?i)sous[- ]?titr|subtitles?|captions?").containsMatchIn(phrase) || PAROLES_ECRAN.containsMatchIn(phrase)) &&
                 !Regex("(?i)(sans|pas de|aucuns?|retire[rsz]?|enl[eè]ve[rsz]?) (les |des )?(sous[- ]?titr|paroles)").containsMatchIn(phrase)
+        /**
+         * Texte À L'ÉCRAN (phrases-chocs des plans, bandeau) seulement si ta phrase le demande : « avec du texte », « texte à
+         * l'écran », « des phrases chocs », « écris … sur la vidéo »… ; « sans texte » : non.
+         */
+        internal fun texteDemande(phrase: String): Boolean =
+            Regex("(?i)textes? (à|a|sur) l['’ ]?[ée]cran|avec (du |le |les |des |un )?(textes?|titres?|phrases?[- ]chocs?|slogans?)|phrases?[- ]chocs?|" +
+                "[ée]cri[st]?\\b[^.?!]{0,40}(sur|dans) (la|les) vid[ée]o|incrust|textes? affich|titres? (à|a|sur) l['’ ]?[ée]cran|mots? (à|a|sur) l['’ ]?[ée]cran|bandeau")
+                .containsMatchIn(phrase) &&
+                !Regex("(?i)(sans|pas de|aucuns?|retire[rsz]?|enl[eè]ve[rsz]?) (les |le |du |de )?(textes?|titres?|[ée]critures?|phrases?)").containsMatchIn(phrase)
+
         val NAMES = setOf("tiktok_connexion", "tiktok_deconnexion", "tiktok_profil", "tiktok_mes_videos", "tiktok_analyse", "tiktok_script", "tiktok_video", "video_montage",
             "tiktok_tendances", "tiktok_niche", "tiktok_concurrents", "tiktok_propositions", "tiktok_brouillon", "tiktok_auto",
             "tiktok_video_recuperer", "tiktok_video_analyser", "tiktok_horaires", "tiktok_idees_concurrents",
@@ -70,7 +80,7 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                 "musique" to prop("« auto » (défaut : musique générée selon le sujet), « aucune », un style (ex. « lo-fi calme », « rock énergique »), ou un fichier existant (chemin du coffre, Music/…)."),
                 "paroles" to prop("Pour une CHANSON avec paroles chantées : « auto » (paroles écrites par l'IA) ou le texte des paroles. Vide = musique instrumentale."),
                 "voix_off" to prop("« auto » (défaut : narration écrite par l'IA et lue par la synthèse vocale), « aucune », ou le texte exact à dire."),
-                "textes" to prop("« true » (défaut) pour incruster du texte à l'écran sur chaque plan, « false » sinon."),
+                "textes" to prop("« true » seulement si l'utilisateur DEMANDE du texte à l'écran (phrases-chocs) ; par défaut aucun texte n'est affiché."),
                 "sources" to prop("Vidéos/images EXISTANTES à monter, séparées par « ; » : chemins ou dossiers du coffre (ex. « JARVIS/Images/Coloriage pompier »), fichiers du téléphone (« DCIM/Camera/xxx.mp4 »), « dernieres_videos:5 », « dernieres_images:8 », jarvis-video-ia:… Des plans IA complètent si la durée n'est pas atteinte."),
                 "garder_son" to prop("« true » pour garder le son d'origine des vidéos existantes (mixé sous la musique/voix).")
             )),
@@ -84,7 +94,7 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                 "musique" to prop("« auto » (défaut : musique générée selon le sujet), « aucune », un style (ex. « lo-fi calme », « rock énergique »), ou un fichier existant (chemin du coffre, Music/…)."),
                 "paroles" to prop("Pour une CHANSON avec paroles chantées : « auto » (paroles écrites par l'IA) ou le texte des paroles. Vide = musique instrumentale."),
                 "voix_off" to prop("« auto » (défaut : narration écrite par l'IA et lue par la synthèse vocale), « aucune », ou le texte exact à dire."),
-                "textes" to prop("« true » (défaut) pour incruster du texte à l'écran sur chaque plan, « false » sinon."),
+                "textes" to prop("« true » seulement si l'utilisateur DEMANDE du texte à l'écran (phrases-chocs) ; par défaut aucun texte n'est affiché."),
                 "sources" to prop("Vidéos/images EXISTANTES à monter, séparées par « ; » : chemins ou dossiers du coffre (ex. « JARVIS/Images/Coloriage pompier »), fichiers du téléphone (« DCIM/Camera/xxx.mp4 »), « dernieres_videos:5 », « dernieres_images:8 », jarvis-video-ia:… Des plans IA complètent si la durée n'est pas atteinte."),
                 "garder_son" to prop("« true » pour garder le son d'origine des vidéos existantes (mixé sous la musique/voix)."),
                 "plans" to prop("« auto » (défaut : images générées pour les symboles comme le phénix, plans réels Pixabay/Pexels pour les scènes filmables), « images » (uniquement des images générées puis animées), « stock » (uniquement des plans réels libres de droits) ou « ia » (clips vidéo générés)."),
@@ -124,7 +134,7 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                 "texte" to prop("Le texte à dire, MOT POUR MOT tel que l'utilisateur l'a donné (jamais résumé ni réécrit)."),
                 "voix" to prop("Voix souhaitée en mots (« voix grave », « voix de jeune femme », « voix d'enfant », « robot »…) ; optionnel : sinon celle retenue pour ce personnage, ou d'après son caractère."),
                 "decor" to prop("Décor souhaité, en anglais (optionnel : fond simple assorti au personnage)."),
-                "sous_titres" to prop("« false » pour ne pas afficher le texte en sous-titres (affiché par défaut).")),
+                "sous_titres" to prop("« true » seulement si l'utilisateur demande les sous-titres (par défaut : aucun texte à l'écran).")),
             listOf("nom", "texte")),
         tool("personnage_choisir", "Vidéos : enregistre comme personnage récurrent le design n° X proposé par personnage_proposer (éventuellement sous un autre nom).",
             mapOf("numero" to prop("Numéro du design choisi."), "nom" to prop("Nouveau nom (optionnel, sinon celui proposé).")), listOf("numero")),
@@ -267,7 +277,8 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                         if (name == "tiktok_video" && v.trim().lowercase() in setOf("aucune", "non", "false", "sans") &&
                             !Regex("(?i)sans (voix|narration|commentaire)|pas de voix").containsMatchIn(derniereDemande())) "auto" else v
                     },
-                    textes = vrai("textes", true),
+                    // Texte à l'écran seulement si TU le demandes (l'IA le mettait d'office) ; sans ta phrase, l'argument de l'IA.
+                    textes = derniereDemande().let { phrase -> if (phrase.isNotBlank()) texteDemande(phrase) else vrai("textes", false) },
                     sources = a.optString("sources").trim(),
                     garderSon = vrai("garder_son", false),
                     tiktok = name == "tiktok_video",
@@ -459,8 +470,13 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                     " Parle en français, débit naturel ; dis le texte exactement, sans rien ajouter ; ne prononce jamais la ponctuation ni les symboles."
                 val d = Montage.Demande(
                     sujet = "${p.nom} dit un texte face caméra", dureeS = Personnages.dureeAvatar(texte), format = "vertical",
-                    musique = a.optString("musique").ifBlank { "aucune" }, voixOff = texte, textes = true,
-                    sousTitres = a.optString("sous_titres").trim().lowercase() !in setOf("false", "non", "0", "no"), tiktok = true, plans = "images",
+                    musique = a.optString("musique").ifBlank { "aucune" }, voixOff = texte, textes = false,
+                    // Sous-titres seulement si TU les demandes (« avec sous-titres »).
+                    // (le texte à dire, entre guillemets, ne compte pas : « … les sous-titres … » n'en demande pas)
+                    sousTitres = derniereDemande().replace(Regex("«[^»]*»|\"[^\"]*\"|“[^”]*”"), " ").let { phrase ->
+                        if (phrase.isNotBlank()) sousTitresDemandes(phrase) else vraiArg(a, "sous_titres")
+                    },
+                    tiktok = true, plans = "images",
                     brouillon = app.store.tiktokPublication.value && TikTok.envoiAutorise(app), personnages = listOf(p.nom), demande = derniereDemande(),
                     avatar = p.nom, voixAvatar = voix, styleAvatar = style, decor = a.optString("decor").trim())
                 ToolResult(Montage.lancer(app, d), direct = true)

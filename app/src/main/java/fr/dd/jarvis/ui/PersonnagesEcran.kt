@@ -68,6 +68,7 @@ fun PersonnagesEcran(app: JarvisApp, onFermer: () -> Unit, onDemander: (String) 
     var pourVideo by remember { mutableStateOf<Personnages.Personnage?>(null) }
     var pourAvatar by remember { mutableStateOf<Personnages.Personnage?>(null) }
     var texteAvatar by remember { mutableStateOf("") }
+    var avecSousTitres by remember { mutableStateOf(false) }
     var sujet by remember { mutableStateOf("") }
     var occupe by remember { mutableStateOf(false) }
     LaunchedEffect(tour) {
@@ -180,7 +181,9 @@ fun PersonnagesEcran(app: JarvisApp, onFermer: () -> Unit, onDemander: (String) 
                 Column {
                     HudTextField(texteAvatar, { texteAvatar = it }, Modifier.fillMaxWidth(), label = "Texte à dire, mot pour mot",
                         placeholder = "Salut à tous ! Aujourd'hui je vais vous raconter…", singleLine = false)
-                    Text("Vidéo verticale : ${p.nom} face caméra, avec sa voix et le texte en sous-titres." +
+                    Text((if (avecSousTitres) "✅" else "⬜") + " Afficher les sous-titres", color = HudText, fontSize = 13.sp,
+                        modifier = Modifier.padding(top = 8.dp).clickable { avecSousTitres = !avecSousTitres })
+                    Text("Vidéo verticale : ${p.nom} face caméra, avec sa voix ; aucun texte à l'écran sauf si tu coches les sous-titres." +
                         if (p.voix.isNotBlank()) " Voix retenue : ${p.voix}." else " Tu peux préciser une voix dans le chat (« avec une voix grave »).",
                         color = HudDim, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
                 }
@@ -188,7 +191,7 @@ fun PersonnagesEcran(app: JarvisApp, onFermer: () -> Unit, onDemander: (String) 
             confirmButton = {
                 TextButton({
                     pourAvatar = null
-                    onDemander("Fais dire à ${p.nom}, en avatar face caméra : « ${texteAvatar.trim()} »")
+                    onDemander("Fais dire à ${p.nom}, en avatar face caméra" + (if (avecSousTitres) ", avec les sous-titres" else "") + " : « ${texteAvatar.trim()} »")
                 }, enabled = texteAvatar.isNotBlank()) { Text("Créer la vidéo", color = accent) }
             },
             dismissButton = { TextButton({ pourAvatar = null }) { Text("Annuler", color = HudDim) } }

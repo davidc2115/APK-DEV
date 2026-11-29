@@ -340,4 +340,14 @@ class TikTokStudioTest {
         assertEquals("LIBERTÉ · ÉGALITÉ · FRATERNITÉ", p.bandeau)
         assertNull(TikTokAuto.lireProfil("""{"niche":""}"""))
     }
+
+    @Test fun texteALEcranSeulementSurDemande() {
+        assertFalse(TikTokTools.texteDemande("fais une vidéo TikTok sur le patriotisme avec le phénix"))
+        assertFalse(TikTokTools.texteDemande("est-ce que tu peux me créer une vidéo Tik Tok avec le personnage vercingérix"))
+        assertTrue(TikTokTools.texteDemande("une vidéo sur Noël avec du texte à l'écran"))
+        assertTrue(TikTokTools.texteDemande("vidéo TikTok avec des phrases chocs"))
+        assertTrue(TikTokTools.texteDemande("écris « LA FRANCE RENAÎT » sur la vidéo"))
+        assertTrue(TikTokTools.texteDemande("garde le bandeau habituel"))
+        assertFalse(TikTokTools.texteDemande("une vidéo sans texte, juste la voix"))
+    }
 }

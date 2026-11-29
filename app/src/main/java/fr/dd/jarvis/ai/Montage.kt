@@ -229,7 +229,8 @@ object Montage {
         travaux += job
         val plans = ceil(duree / 5.0).toInt()
         val agent = if (app.store.geminiKeys.isNotEmpty()) "l'agent Gemini" else "l'agent IA"
-        if (d.avatar.isNotBlank() && position == 1) return "🗣️ Avatar lancé : ${d.avatar} va dire ton texte face caméra (vidéo d'environ $duree s, voix et sous-titres). " +
+        if (d.avatar.isNotBlank() && position == 1) return "🗣️ Avatar lancé : ${d.avatar} va dire ton texte face caméra (vidéo d'environ $duree s, avec sa voix" +
+            (if (d.sousTitres) " et les sous-titres" else ", sans texte à l'écran — dis « avec sous-titres » si tu en veux") + "). " +
             "Je dessine ses poses, j'anime celles que le quota gratuit permet (bouche qui bouge), puis je monte le tout : quelques minutes, résultat ici."
         if (position > 1) return "⏳ Un montage vidéo est déjà en cours : celui-ci (${if (n > 1) "$n vidéos" else "1 vidéo"} de $duree s) démarrera juste après " +
             "(position $position dans la file). Les vidéos sont générées l'une après l'autre pour ne pas saturer fal.ai. Dis « annule la vidéo » pour tout arrêter."
@@ -732,7 +733,8 @@ object Montage {
             val r = runCatching {
                 exporter(app, segments, if (avecSon) voix else emptyList(), if (avecSon) (if (pro) fond else musique) else null, avecTexte, d.garderSon && avecSon, l, h, avecParoles, sortie,
                     if (avecTexte && avecSon) reperes else emptyList(), tiktok = d.tiktok,
-                    bandeau = if ((avecTexte || texteDansImages) && d.tiktok) sb.bandeau.ifBlank { if (d.suitLaChaine) app.store.tiktokBandeau.value.trim() else "" } else "",
+                    // Bandeau : du texte à l'écran, donc seulement quand tu as demandé du texte.
+                    bandeau = if ((avecTexte || texteDansImages) && d.tiktok && d.textes) sb.bandeau.ifBlank { if (d.suitLaChaine) app.store.tiktokBandeau.value.trim() else "" } else "",
                     logiciel = logiciel, portrait = portrait, texteDansImages = texteDansImages, hevc = hevc,
                     pro = if (pro) Pro(enveloppe, etatsBouche, bouches, avatar != null, if (avecSon) effetsSonores else null) else null)
             }
