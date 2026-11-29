@@ -117,6 +117,8 @@ object Montage {
     internal fun allongement(dureeVoixMs: Long, dureeVideoMs: Long, maximum: Long = 12_000L): Long =
         if (dureeVoixMs <= 0 || dureeVoixMs + 600 <= dureeVideoMs) 0L else min(dureeVoixMs + 600 - dureeVideoMs, maximum)
 
+    private const val POSES_AVATAR = 6
+
     /** Gestes variés de l'avatar d'un plan à l'autre (le personnage reste identique). */
     private val GESTES = listOf(
         "looking straight into the camera, friendly expression", "leaning slightly forward as if sharing a secret", "raising one hand (or wing) to emphasise a point",
@@ -130,9 +132,10 @@ object Montage {
      */
     private fun storyboardAvatar(d: Demande, p: Personnages.Personnage, nbPlans: Int): Storyboard {
         val decor = d.decor.ifBlank { "simple softly lit background that matches the character, slight depth of field" }
-        val plans = (0 until nbPlans).map { i ->
-            Plan("${p.nom} talking directly to the camera, ${GESTES[i % GESTES.size]}, medium close-up framed from the chest up, face well lit and centered, " +
-                "mouth (or beak) slightly open as if speaking, $decor", "", source = "image")
+        // 6 poses au plus (réutilisées avec des cadrages différents) : chacune a sa jumelle « bouche ouverte ».
+        val plans = (0 until min(nbPlans, POSES_AVATAR)).map { i ->
+            Plan("${p.nom} facing the camera, ${GESTES[i % GESTES.size]}, medium close-up framed from the chest up, face large, well lit and centered, " +
+                "mouth (or beak) CLOSED, $decor", "", source = "image")
         }
         val texte = d.voixOff.trim()
         val premiere = texte.split(Regex("(?<=[.!?…])\\s+")).firstOrNull().orEmpty()
@@ -159,6 +162,9 @@ object Montage {
     private data class Media(val i: Int, val fichier: File, val image: Boolean, val texte: String)
     private data class Storyboard(val titre: String, val analyse: String, val plans: List<Plan>, val voixOff: String, val musique: String, val paroles: String, val legende: String,
                                   val signature: String = "", val bandeau: String = "")
+    /** Réglages du montage « pro » (voir [MontagePro]). */
+    private class Pro(val enveloppe: FloatArray?, val etatsBouche: BooleanArray?, val bouches: Map<String, MontagePro.Bouche>, val avatar: Boolean, val effetsSonores: File?)
+
     /** Un morceau de la timeline : vidéo (de [debutMs], rognée à [dureeMs]) ou image affichée [dureeMs]. */
     private data class Segment(val fichier: File, val image: Boolean, val dureeMs: Long, val texte: String, val debutMs: Long = 0)
 
@@ -445,7 +451,8 @@ object Montage {
         }
         // 2b. Vraie animation IA des images (Hugging Face Wan 2.2, quota GPU gratuit du jour : 3 images au plus, 10 min
         // en tout) ; une image non animée l'est au montage (zoom / travelling).
-        val aAnimer = medias.filter { it.image }.take(if (avatar != null) 6 else 3)
+        // Avatar : pas d'animation IA (elle fait bouger la bouche au hasard) ; sa bouche suit la voix au montage.
+        val aAnimer = if (avatar != null) emptyList() else medias.filter { it.image }.take(3)
         var animees = 0
         if (aAnimer.isNotEmpty() && d.tiktok && modePlans != "stock") {
             if (!HfJetons.configure(app)) echecs += "animation IA des images : ajoute ton jeton Hugging Face gratuit (Réglages › IA › Images & vidéo) pour de vraies images animées"
@@ -612,9 +619,13 @@ object Montage {
             allonger(segments, enPlus)
             echecs += "vidéo allongée de ${"%.1f".format(java.util.Locale.FRANCE, enPlus / 1000.0)} s pour que la voix off ne soit pas coupée"
         }
+        // Enveloppe de la voix (10 ms) : sous-titres calés sur ses vraies pauses, bouche de l'avatar, rebond.
+        val enveloppe = if (voix.isNotEmpty()) withContext(Dispatchers.IO) { MontagePro.enveloppe(voix) } else null
         val reperes = when {
             !d.sousTitres || phrases.isEmpty() -> emptyList()
-            voixNaturelle != null -> SousTitres.reperes(phrases, SousTitres.repartir(phrases, voixNaturelle.second))
+            voixNaturelle != null -> SousTitres.reperes(phrases, SousTitres.repartir(phrases, voixNaturelle.second).let { est ->
+                if (enveloppe != null) MontagePro.alignerPhrases(est, MontagePro.pauses(enveloppe), voixNaturelle.second) else est
+            }, motsMax = if (d.tiktok) 3 else 4)
             voixPhrases.size == phrases.size -> SousTitres.reperes(phrases, voixPhrases.map { it.second })
             voixGoogle.isNotEmpty() -> SousTitres.reperes(voixGoogle.map { it.first }, voixGoogle.map { it.third })
             else -> emptyList()
@@ -638,6 +649,36 @@ object Montage {
             }
         }
 
+        // 4b. Montage pro (TikTok) : bouche de l'avatar synchronisée, sons (impact, whoosh), nappe d'ambiance discrète.
+        val bouches = HashMap<String, MontagePro.Bouche>()
+        val etatsBouche = if (avatar != null && enveloppe != null) MontagePro.etatsBouche(enveloppe) else null
+        if (avatar != null && etatsBouche != null) {
+            val poses = segments.filter { it.image }.map { it.fichier }.distinct().take(POSES_AVATAR)
+            for ((k, pose) in poses.withIndex()) {
+                if (!ImageGen.disponible(app)) break
+                progres("👄 Bouche de ${avatar.nom} : pose ${k + 1}/${poses.size}…")
+                val ref = ImageGen.reference(pose, File(travail, "ref_bouche_$k.jpg")) ?: continue
+                val ouverte = runCatching {
+                    ImageGen.generate(app, "Exact same image: same character, same pose, same framing, same background, same lighting and colours. " +
+                        "The ONLY change: the mouth (or beak) is wide open as if saying « A ». Nothing else changes.",
+                        "flux-2-klein-4b", if (vertical) 768 else 1344, if (vertical) 1344 else 768, huggingFace = false, references = listOf(ref),
+                        coffre = false, referencesObligatoires = true).first
+                }.getOrNull() ?: continue
+                withContext(Dispatchers.IO) { MontagePro.bouche(pose, ouverte) }?.let { bouches[pose.absolutePath] = it }
+            }
+            if (bouches.isEmpty()) echecs += "bouche de ${avatar.nom} : pas de version « bouche ouverte » exploitable (quota d'images ou pose trop différente) — " +
+                "il bouge au rythme de sa voix, bouche fermée"
+            else if (bouches.size < poses.size) echecs += "bouche de ${avatar.nom} synchronisée sur ${bouches.size} pose${if (bouches.size > 1) "s" else ""} sur ${poses.size}"
+        }
+        val totalFinal = segments.sumOf { it.dureeMs }
+        val coupes = segments.runningFold(0L) { acc, sg -> acc + sg.dureeMs }.drop(1).dropLast(1)
+        val effetsSonores = if (d.tiktok) runCatching {
+            withContext(Dispatchers.IO) { MontagePro.ecrireMono(MontagePro.genererEffets(totalFinal, if (avatar != null) coupes.filterIndexed { i, _ -> i % 2 == 1 } else coupes), 44_100, File(travail, "effets.wav")) }
+        }.getOrNull() else null
+        val fond = musique ?: if (d.tiktok && d.musique.trim().lowercase() !in setOf("aucune", "non", "false", "sans")) runCatching {
+            withContext(Dispatchers.IO) { MontagePro.ecrireMono(MontagePro.genererNappe(totalFinal), 22_050, File(travail, "nappe.wav")) }
+        }.getOrNull() else null
+
         // 5. Montage (avec repli progressif si le téléphone refuse un effet).
         val nom = (if (d.tiktok) "tiktok_" else "video_") + System.currentTimeMillis() + ".mp4"
         val sortie = File(dossier(app), nom)
@@ -654,7 +695,7 @@ object Montage {
             segments[k] = sg.copy(fichier = c)
         }
         data class Essai(val avecTexte: Boolean, val avecSon: Boolean, val l: Int, val h: Int, val libelle: String, val logiciel: Boolean = true, val portrait: Boolean = true,
-                         val texteDansImages: Boolean = false, val hevc: Boolean = false)
+                         val texteDansImages: Boolean = false, val hevc: Boolean = false, val pro: Boolean = true)
         val (l720, h720) = if (vertical) 720 to 1280 else 1280 to 720
         // Encodeur logiciel (fiable) : la plus grande taille qu'il accepte ici ; sur certains téléphones, pas la HD.
         val tailleSw = tailleLogicielle(largeur, hauteur)
@@ -665,11 +706,13 @@ object Montage {
             // Autre bloc d'encodage du téléphone (H.265, accepté par TikTok) quand le H.264 matériel abîme des images.
             Essai(true, true, largeur, hauteur, "encodeur matériel HEVC", logiciel = false, hevc = true),
             tailleSw?.takeIf { pleineSw == null }?.let { Essai(true, true, it.first, it.second, "en ${min(it.first, it.second)}p (encodeur logiciel)", portrait = it.third) },
+            // Effets pro (transitions, bouche, sous-titres animés…) refusés par le téléphone : même vidéo, effets simples.
+            (pleineSw ?: tailleSw)?.let { Essai(true, true, it.first, it.second, "sans effets visuels", portrait = it.third, pro = false) },
             Essai(false, true, largeur, hauteur, "avec le texte dessiné dans les images", logiciel = pleineSw != null, portrait = pleineSw?.third ?: true, texteDansImages = d.textes),
             Essai(false, true, l720, h720, "sans texte à l'écran", logiciel = false),
             Essai(false, false, l720, h720, "sans texte ni son", logiciel = false)
         )
-        val complets = setOf("complet", "encodeur matériel", "encodeur matériel HEVC", "avec le texte dessiné dans les images")
+        val complets = setOf("complet", "encodeur matériel", "encodeur matériel HEVC", "avec le texte dessiné dans les images", "sans effets visuels")
         var abandons = ""
         var raisonAbandon = ""
         var ok = false
@@ -679,16 +722,19 @@ object Montage {
         var meilleurLibelle = ""
         var meilleurCote = 0
         var meilleurComplet = false
-        for ((avecTexte, avecSon, l, h, libelle, logiciel, portrait, texteDansImages, hevc) in essais) {
+        for (essai in essais) {
+            val (avecTexte, avecSon, l, h, libelle, logiciel, portrait, texteDansImages, hevc) = essai
+            val pro = essai.pro && d.tiktok && !texteDansImages && avecTexte
             val complet = avecSon && (avecTexte || texteDansImages || !d.textes)
             // Une version complète (texte + son) existe déjà : une version qui retire le texte ou le son ne peut pas être meilleure.
             if (meilleurComplet && !complet) continue
             progres("🎞️ Montage" + (if (libelle != "complet") " ($libelle)" else "") + "…")
             val r = runCatching {
-                exporter(app, segments, if (avecSon) voix else emptyList(), if (avecSon) musique else null, avecTexte, d.garderSon && avecSon, l, h, avecParoles, sortie,
+                exporter(app, segments, if (avecSon) voix else emptyList(), if (avecSon) (if (pro) fond else musique) else null, avecTexte, d.garderSon && avecSon, l, h, avecParoles, sortie,
                     if (avecTexte && avecSon) reperes else emptyList(), tiktok = d.tiktok,
                     bandeau = if ((avecTexte || texteDansImages) && d.tiktok) sb.bandeau.ifBlank { if (d.suitLaChaine) app.store.tiktokBandeau.value.trim() else "" } else "",
-                    logiciel = logiciel, portrait = portrait, texteDansImages = texteDansImages, hevc = hevc)
+                    logiciel = logiciel, portrait = portrait, texteDansImages = texteDansImages, hevc = hevc,
+                    pro = if (pro) Pro(enveloppe, etatsBouche, bouches, avatar != null, if (avecSon) effetsSonores else null) else null)
             }
             if (r.isFailure) {
                 val raison = r.exceptionOrNull()?.let { e -> (e.message ?: e.javaClass.simpleName) + (e.cause?.message?.let { " ($it)" } ?: "") }.orEmpty()
@@ -1359,7 +1405,7 @@ object Montage {
         app: JarvisApp, segments: List<Segment>, voix: List<File>, musique: File?, avecTexte: Boolean, garderSon: Boolean,
         largeur: Int, hauteur: Int, chanson: Boolean, sortie: File, reperes: List<SousTitres.Repere> = emptyList(),
         tiktok: Boolean = false, bandeau: String = "", logiciel: Boolean = true, portrait: Boolean = true, texteDansImages: Boolean = false,
-        hevc: Boolean = false
+        hevc: Boolean = false, pro: Pro? = null
     ) {
         // Repli : texte et bandeau dessinés dans les images (sans incrustation Media3), les vidéos restent sans texte.
         val segments = if (!texteDansImages) segments else withContext(Dispatchers.IO) {
@@ -1373,14 +1419,31 @@ object Montage {
         val presentation = Presentation.createForWidthAndHeight(largeur, hauteur, Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP)
         var debutMs = 0L
         val imageBandeau = if (bandeau.isNotBlank()) bandeau(bandeau.uppercase(), largeur, taille = 0.038f) else null
+        // Montage pro : incrustations partagées par tous les plans.
+        val vignette = if (pro != null) MontagePro.vignette(largeur, hauteur) else null
+        val blanc = if (pro != null) Bitmap.createBitmap(largeur, hauteur, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) } else null
+        val totalUs = segments.sumOf { it.dureeMs } * 1000
         val video = segments.mapIndexed { rang, s ->
             val debutUs = debutMs * 1000
             debutMs += s.dureeMs
-            val effets = mutableListOf<Effect>(presentation)
+            val effets = mutableListOf<Effect>()
+            // Bouche de l'avatar : posée sur l'image d'origine, AVANT le cadrage et les mouvements (elle suit le zoom).
+            if (pro?.etatsBouche != null && s.image) pro.bouches[s.fichier.absolutePath]?.let { b ->
+                effets += OverlayEffect(ImmutableList.of<androidx.media3.effect.TextureOverlay>(MontagePro.OverlayBouche(b, pro.etatsBouche, debutUs)))
+            }
+            effets += presentation
+            // Étalonnage : un peu plus de contraste et de couleur (rendu « pro »).
+            if (pro != null) { effets += androidx.media3.effect.Contrast(0.12f); effets += androidx.media3.effect.HslAdjustment.Builder().adjustSaturation(12f).build() }
             // Plans à 50 / 60 images/s ramenés à 30 : cadence régulière (TikTok mesure la cadence de la vidéo).
             if (!s.image && (ipsSources.getOrPut(s.fichier) { ipsVideo(s.fichier) } ?: 30.0) > 31.0)
                 effets.add(0, androidx.media3.effect.FrameDropEffect.createDefaultFrameDropEffect(30f))
-            if (s.image) {
+            if (pro != null) {
+                // Mouvement de fond, transition d'entrée (punch, glissé), secousse de l'accroche, rebond sur la voix.
+                val horloge = Horloge(debutUs)
+                effets += MatrixTransformation { t ->
+                    MontagePro.matrice(rang, horloge.local(t) / 1000, s.dureeMs, s.image, pro.avatar, if (pro.avatar) MontagePro.niveau(pro.enveloppe, horloge.global(t) / 1000) else 0f)
+                }
+            } else if (s.image) {
                 // Image animée au montage, mouvement différent d'un plan à l'autre : zoom avant, zoom arrière,
                 // travelling horizontal, travelling vertical (compté depuis le début de CE plan).
                 val dureeUs = s.dureeMs * 1000f
@@ -1407,7 +1470,12 @@ object Montage {
                 overlays += BitmapOverlay.createStaticBitmapOverlay(if (tiktok) bandeau(s.texte.uppercase(), largeur, taille = 0.065f) else bandeau(s.texte, largeur), reglages)
             }
             if (imageBandeau != null) overlays += BitmapOverlay.createStaticBitmapOverlay(imageBandeau, OverlaySettings.Builder().setBackgroundFrameAnchor(0f, 0.9f).build())
-            if (reperes.isNotEmpty()) overlays += OverlaySousTitres(reperes, debutUs, largeur)
+            if (vignette != null) overlays.add(0, BitmapOverlay.createStaticBitmapOverlay(vignette))
+            if (reperes.isNotEmpty()) overlays += if (pro != null) MontagePro.OverlayLegende(reperes, debutUs, largeur) else OverlaySousTitres(reperes, debutUs, largeur)
+            if (pro != null) {
+                overlays += MontagePro.OverlayProgression(debutUs, totalUs, largeur, max(4, hauteur / 220))
+                if (blanc != null && rang > 0 && rang % 3 == 2) overlays += MontagePro.OverlayFlash(blanc, debutUs)
+            }
             if (overlays.isNotEmpty()) effets += OverlayEffect(ImmutableList.copyOf(overlays))
             val item = if (s.image) MediaItem.Builder().setUri(Uri.fromFile(s.fichier)).setImageDurationMs(s.dureeMs).build()
             else MediaItem.Builder().setUri(Uri.fromFile(s.fichier))
@@ -1438,6 +1506,11 @@ object Montage {
                 EditedMediaItem.Builder(item).setRemoveVideo(true).setEffects(Effects(listOf(volume(1f)), emptyList())).build()
             }
             if (pistes.isNotEmpty()) sequences += EditedMediaItemSequence(pistes)
+        }
+        // Sons du montage pro : impact de l'accroche et « whoosh » des coupes, sous la voix.
+        pro?.effetsSonores?.let { f ->
+            sequences += EditedMediaItemSequence(listOf(EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(f)))
+                .setRemoveVideo(true).setEffects(Effects(listOf(volume(0.5f)), emptyList())).build()))
         }
         val composition = Composition.Builder(sequences).experimentalSetForceAudioTrack(true).build()
         if (sortie.exists()) sortie.delete()
