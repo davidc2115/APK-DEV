@@ -377,6 +377,8 @@ object Montage {
         // Images refusées par le filtre automatique de Cloudflare, et poses où le personnage était méconnaissable.
         var imagesFiltrees = 0
         var posesRatees = 0
+        // Poses réussies du personnage dans CE montage : reprises à la place d'une pose ratée (plutôt que sa fiche).
+        val posesPerso = mutableListOf<File>()
         // Images modèles : miniatures de tes vidéos les plus vues (même phénix, mêmes couleurs, même ambiance) et la
         // première image de ce montage (le même sujet d'un plan à l'autre).
         val modelesChaine = if (d.tiktok && d.suitLaChaine) TikTokAuto.references(app).take(3) else emptyList()
@@ -404,8 +406,9 @@ object Montage {
                 huggingFace = false, references = modeles, referencesObligatoires = refsPerso.isNotEmpty()).first
             // Le filtre automatique de Cloudflare refuse parfois une image anodine (« flagged ») : un second essai, formulé autrement.
             val prudent = "$prompt, wholesome family-friendly cartoon illustration, different composition"
+            // Seuls les refus qui persistent après le second essai sont comptés (un refus rattrapé n'est pas un problème).
             var f = runCatching { dessiner(prompt) }.recoverCatching { e ->
-                if (Regex("(?i)flagged|choose another prompt").containsMatchIn(e.message.orEmpty())) { imagesFiltrees++; dessiner(prudent) } else throw e
+                if (ImageGen.refusFiltre(e.message.orEmpty())) { imagesFiltrees++; dessiner(prudent).also { imagesFiltrees-- } } else throw e
             }.getOrThrow()
             // Personnage redessiné méconnaissable (un humain à la place du phénix…) : refait une fois, sinon son image enregistrée.
             if (perso.isNotEmpty() && Personnages.memePersonnage(app, File(perso.first().image), f) == false) {
@@ -414,6 +417,7 @@ object Montage {
                     "never a human. $prompt")
                 if (Personnages.memePersonnage(app, File(perso.first().image), f) == false) { posesRatees++; throw IllegalStateException("personnage méconnaissable") }
             }
+            if (perso.isNotEmpty()) posesPerso += f
             f.also { if (modeleMontage == null && refsPerso.isEmpty()) modeleMontage = ImageGen.reference(it, File(travail, "modele_montage.jpg")) }
         }.onFailure {
             if (it.message == "personnage méconnaissable") return@onFailure
@@ -478,6 +482,18 @@ object Montage {
                 val retenu = m ?: if (d.tiktok && img) medias.filter { it.image }.let { l -> l.getOrNull(i % maxOf(1, l.size)) }?.let { Media(i, it.fichier, true, p.texte) } else null
                 if (retenu != null) medias += retenu
             }
+            // Pose ratée ou refusée : une autre pose réussie de ce montage (autre cadrage au montage) plutôt que sa fiche
+            // reprise telle quelle, si possible jamais la même image que le plan d'avant.
+            val fiches = personnagesDemande.map { File(it.image) }.toSet()
+            if (personnageFige > 0 && posesPerso.isNotEmpty()) {
+                var k = 0
+                for (idx in medias.indices) if (medias[idx].fichier in fiches) {
+                    var choix = posesPerso[k++ % posesPerso.size]
+                    if (posesPerso.size > 1 && idx > 0 && medias[idx - 1].fichier == choix) choix = posesPerso[k++ % posesPerso.size]
+                    medias[idx] = medias[idx].copy(fichier = choix)
+                }
+                personnageFige = medias.count { it.fichier in fiches }
+            }
             val noms = personnagesDemande.joinToString(" et ") { it.nom }
             if (personnageFige > 0) echecs += "$noms : son image enregistrée est reprise telle quelle dans $personnageFige plan${if (personnageFige > 1) "s" else ""} " + when {
                 imagesIaEpuisees -> "(plus aucun compte Cloudflare utilisable pour de nouvelles poses aujourd'hui — détail ci-dessous)"
@@ -485,7 +501,7 @@ object Montage {
                 else -> "(nouvelle pose refusée par le générateur d'images)"
             }
             if (imagesFiltrees > 0) echecs += "$imagesFiltrees image${if (imagesFiltrees > 1) "s" else ""} refusée${if (imagesFiltrees > 1) "s" else ""} par le filtre " +
-                "automatique de Cloudflare (faux positif fréquent), redemandée${if (imagesFiltrees > 1) "s" else ""} autrement"
+                "automatique de Cloudflare même reformulée${if (imagesFiltrees > 1) "s" else ""} (faux positif fréquent) : remplacée${if (imagesFiltrees > 1) "s" else ""} par une autre image du montage"
             // Un refus ponctuel (filtre, pose ratée) n'est pas une panne : on ne signale « indisponibles » que pour un vrai blocage.
             if (raisonImages.isNotBlank() && !Regex("(?i)flagged|choose another prompt").containsMatchIn(raisonImages)) echecs += "images IA indisponibles (" + raisonImages + ")" +
                 (if (depuisBanque > 0) " : $depuisBanque reprise${if (depuisBanque > 1) "s" else ""} de ta banque d'images JARVIS sur le même sujet" else "")
@@ -763,13 +779,18 @@ object Montage {
             segments[k] = sg.copy(fichier = c)
         }
         data class Essai(val avecTexte: Boolean, val avecSon: Boolean, val l: Int, val h: Int, val libelle: String, val logiciel: Boolean = true, val portrait: Boolean = true,
-                         val texteDansImages: Boolean = false, val hevc: Boolean = false, val pro: Boolean = true)
+                         val texteDansImages: Boolean = false, val hevc: Boolean = false, val pro: Boolean = true, val forcer: Boolean = false)
         val (l720, h720) = if (vertical) 720 to 1280 else 1280 to 720
         // Encodeur logiciel (fiable) : la plus grande taille qu'il accepte ici ; sur certains téléphones, pas la HD.
         val tailleSw = tailleLogicielle(largeur, hauteur)
         val pleineSw = tailleSw?.takeIf { min(it.first, it.second) >= min(largeur, hauteur) * 9 / 10 }
         val essais = listOfNotNull(
             pleineSw?.let { Essai(true, true, it.first, it.second, "complet", portrait = it.third) },
+            // L'encodeur logiciel annonce parfois une petite taille (sa limite en TEMPS RÉEL, 432p sur certains téléphones) ;
+            // un montage n'est pas en temps réel : il encode plus grand, juste plus lentement. Taille imposée (sans le repli
+            // de Media3 qui réduisait en silence), d'abord la pleine taille puis le 720p ; s'il refuse, on passe à la suite.
+            if (pleineSw == null) Essai(true, true, largeur, hauteur, "pleine taille (encodeur logiciel)", forcer = true) else null,
+            if (pleineSw == null && min(largeur, hauteur) > 720) Essai(true, true, l720, h720, "en 720p (encodeur logiciel)", forcer = true) else null,
             Essai(true, true, largeur, hauteur, "encodeur matériel", logiciel = false),
             // Autre bloc d'encodage du téléphone (H.265, accepté par TikTok) quand le H.264 matériel abîme des images.
             Essai(true, true, largeur, hauteur, "encodeur matériel HEVC", logiciel = false, hevc = true),
@@ -780,7 +801,7 @@ object Montage {
             Essai(false, true, l720, h720, "sans texte à l'écran", logiciel = false),
             Essai(false, false, l720, h720, "sans texte ni son", logiciel = false)
         )
-        val complets = setOf("complet", "encodeur matériel", "encodeur matériel HEVC", "avec le texte dessiné dans les images", "sans effets visuels")
+        val complets = setOf("complet", "pleine taille (encodeur logiciel)", "encodeur matériel", "encodeur matériel HEVC", "avec le texte dessiné dans les images", "sans effets visuels")
         var abandons = ""
         var raisonAbandon = ""
         var ok = false
@@ -802,7 +823,7 @@ object Montage {
                     if (avecTexte && avecSon) reperes else emptyList(), tiktok = d.tiktok,
                     // Bandeau : du texte à l'écran, donc seulement quand tu as demandé du texte.
                     bandeau = if ((avecTexte || texteDansImages) && d.tiktok && d.textes) sb.bandeau.ifBlank { if (d.suitLaChaine) app.store.tiktokBandeau.value.trim() else "" } else "",
-                    logiciel = logiciel, portrait = portrait, texteDansImages = texteDansImages, hevc = hevc,
+                    logiciel = logiciel, portrait = portrait, texteDansImages = texteDansImages, hevc = hevc, forcer = essai.forcer,
                     pro = if (pro) Pro(enveloppe, niveauxBouche, bouches, avatar != null, if (avecSon) effetsSonores else null) else null)
             }
             if (r.isFailure) {
@@ -1474,7 +1495,9 @@ object Montage {
         app: JarvisApp, segments: List<Segment>, voix: List<File>, musique: File?, avecTexte: Boolean, garderSon: Boolean,
         largeur: Int, hauteur: Int, chanson: Boolean, sortie: File, reperes: List<SousTitres.Repere> = emptyList(),
         tiktok: Boolean = false, bandeau: String = "", logiciel: Boolean = true, portrait: Boolean = true, texteDansImages: Boolean = false,
-        hevc: Boolean = false, pro: Pro? = null
+        hevc: Boolean = false, pro: Pro? = null,
+        /** true : taille imposée à l'encodeur (pas de réduction silencieuse par Media3) ; s'il la refuse, l'export échoue. */
+        forcer: Boolean = false
     ) {
         // Repli : texte et bandeau dessinés dans les images (sans incrustation Media3), les vidéos restent sans texte.
         val segments = if (!texteDansImages) segments else withContext(Dispatchers.IO) {
@@ -1599,7 +1622,7 @@ object Montage {
                     // Image clé chaque seconde : un éventuel défaut de l'encodeur ne se propage pas plus d'une seconde.
                     .setRequestedVideoEncoderSettings(androidx.media3.transformer.VideoEncoderSettings.Builder()
                         .setBitrate(if (largeur * hauteur >= 1080 * 1920) 12_000_000 else 8_000_000).setiFrameIntervalSeconds(1f).build())
-                    .setEnableFallback(true).build()
+                    .setEnableFallback(!forcer).build()
                 val transformer = Transformer.Builder(app)
                     .setVideoMimeType(if (hevc) androidx.media3.common.MimeTypes.VIDEO_H265 else androidx.media3.common.MimeTypes.VIDEO_H264)
                     // Portrait direct, ou image couchée + rotation (comme les vidéos filmées) si l'encodeur n'accepte que le paysage.

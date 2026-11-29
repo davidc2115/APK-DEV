@@ -17,7 +17,11 @@ import android.text.TextPaint
 import android.text.style.ForegroundColorSpan
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.VideoFrameProcessingException
+import androidx.media3.common.util.GlUtil
+import androidx.media3.common.util.Size
 import androidx.media3.effect.BitmapOverlay
+import androidx.media3.effect.TextureOverlay
 import androidx.media3.effect.OverlaySettings
 import java.io.File
 import java.io.RandomAccessFile
@@ -266,10 +270,25 @@ object MontagePro {
     }
 
     /**
-     * Morceau « bouche ouverte » prêt à incruster : image à bords fondus, centre en coordonnées −1…1 de l'image.
-     * [miOuverte] : même morceau (même taille, même place), bouche entrouverte ; null = [patch] pour tout niveau ouvert.
+     * Morceau « bouche ouverte » prêt à incruster : [largeur] × [hauteur] pixels ARGB à transparence NON prémultipliée
+     * (bords fondus), centre en coordonnées −1…1 de l'image. [mi] : même morceau (même taille, même place), bouche
+     * entrouverte ; null = [grande] pour tout niveau ouvert.
      */
-    data class Bouche(val patch: Bitmap, val centreX: Float, val centreY: Float, val miOuverte: Bitmap? = null)
+    class Bouche(val largeur: Int, val hauteur: Int, val grande: IntArray, val centreX: Float, val centreY: Float, val mi: IntArray? = null)
+
+    /**
+     * Pixels ARGB → octets RGBA pour la carte graphique, transparence NON prémultipliée. Media3 mélange l'incrustation
+     * comme « couleur × alpha + fond × (1 − alpha) » : une image Android (prémultipliée) y serait assombrie là où elle est
+     * à moitié transparente — d'où les traits sombres autour de la bouche. Ici chaque pixel garde sa vraie couleur.
+     */
+    internal fun rgbaDroit(px: IntArray): ByteArray {
+        val o = ByteArray(px.size * 4)
+        for (i in px.indices) {
+            val p = px[i]
+            o[i * 4] = (p shr 16).toByte(); o[i * 4 + 1] = (p shr 8).toByte(); o[i * 4 + 2] = p.toByte(); o[i * 4 + 3] = (p ushr 24).toByte()
+        }
+        return o
+    }
 
     // ------------------------------------------------------------------ bouche dessinée (sans générateur d'images)
 
@@ -418,12 +437,10 @@ object MontagePro {
         val px = IntArray(w * h)
         a.getPixels(px, 0, w, 0, 0, w, h)
         val yl = ligneDesLevres(px, w, h, boite)
-        fun morceau(o: Ouverture) = Bitmap.createBitmap(IntArray(o.pixels.size) { i ->
-            (o.pixels[i] and 0x00ffffff) or ((o.alpha[i] * 255).toInt().coerceIn(0, 255) shl 24)
-        }, o.largeur, o.hauteur, Bitmap.Config.ARGB_8888)
+        fun morceau(o: Ouverture) = IntArray(o.pixels.size) { i -> (o.pixels[i] and 0x00ffffff) or ((o.alpha[i] * 255).toInt().coerceIn(0, 255) shl 24) }
         val grande = ouvrirBouche(px, w, h, boite, 1f, yl) ?: return null
         val mi = ouvrirBouche(px, w, h, boite, 0.5f, yl)
-        Bouche(morceau(grande), (grande.x0 + grande.largeur / 2f) / w * 2f - 1f, 1f - (grande.y0 + grande.hauteur / 2f) / h * 2f,
+        Bouche(grande.largeur, grande.hauteur, morceau(grande), (grande.x0 + grande.largeur / 2f) / w * 2f - 1f, 1f - (grande.y0 + grande.hauteur / 2f) / h * 2f,
             mi?.takeIf { it.largeur == grande.largeur && it.hauteur == grande.hauteur }?.let { morceau(it) })
     }.getOrNull()
 
@@ -476,8 +493,7 @@ object MontagePro {
         val alpha = masque(ecarts, pw, ph)
         if (alpha.average() < 0.015) return null
         val px = IntArray(pw * ph) { i -> (corrige[i] and 0x00ffffff) or ((alpha[i] * 255).toInt().coerceIn(0, 255) shl 24) }
-        val patch = Bitmap.createBitmap(px, pw, ph, Bitmap.Config.ARGB_8888)
-        Bouche(patch, (x0 + pw / 2f) / a.width * 2f - 1f, 1f - (y0 + ph / 2f) / a.height * 2f)
+        Bouche(pw, ph, px, (x0 + pw / 2f) / a.width * 2f - 1f, 1f - (y0 + ph / 2f) / a.height * 2f)
     }.getOrNull()
 
     // ------------------------------------------------------------------ mouvements (transitions, accroche, rebond)
@@ -610,18 +626,44 @@ object MontagePro {
         return bmp
     }
 
-    /** Bouche de l'avatar : le morceau « bouche ouverte » n'apparaît que quand la voix parle. */
+    /**
+     * Bouche de l'avatar : le morceau « bouche ouverte » (grande ou entrouverte) n'apparaît que quand la voix parle.
+     * Textures envoyées à la carte graphique SANS prémultiplication (voir [rgbaDroit]) : bords fondus propres, aucun trait.
+     */
     @OptIn(UnstableApi::class)
-    class OverlayBouche(private val b: Bouche, private val niveaux: ByteArray, private val debutUs: Long) : BitmapOverlay() {
+    class OverlayBouche(private val b: Bouche, private val niveaux: ByteArray, private val debutUs: Long) : TextureOverlay() {
         private var premier: Long? = null
-        private val vide = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+        private val textures = IntArray(3) { -1 }    // 0 : rien (fermée), 1 : entrouverte, 2 : grande ouverte
         private val reglages = OverlaySettings.Builder().setBackgroundFrameAnchor(b.centreX, b.centreY).build()
+        // Lignes de l'image envoyées de haut en bas : retournées comme le fait BitmapOverlay.
+        private val retournement = GlUtil.create4x4IdentityMatrix().also { android.opengl.Matrix.scaleM(it, 0, 1f, -1f, 1f) }
         private fun global(t: Long): Long { val p = premier ?: t.also { premier = it }; return if (debutUs > 0 && p >= debutUs - 100_000) t else t + debutUs }
-        override fun getBitmap(presentationTimeUs: Long): Bitmap {
-            val k = (global(presentationTimeUs) / 1000 / PAS_MS).toInt()
-            return when (if (k in niveaux.indices) niveaux[k].toInt() else 0) { 0 -> vide; 1 -> b.miOuverte ?: b.patch; else -> b.patch }
+        private fun etat(t: Long): Int {
+            val k = (global(t) / 1000 / PAS_MS).toInt()
+            val n = if (k in niveaux.indices) niveaux[k].toInt().coerceIn(0, 2) else 0
+            return if (n == 1 && b.mi == null) 2 else n
         }
+        override fun getTextureId(presentationTimeUs: Long): Int {
+            val e = etat(presentationTimeUs)
+            if (textures[e] == -1) textures[e] = try {
+                val (px, l, h) = when (e) { 0 -> Triple(IntArray(1), 1, 1); 1 -> Triple(b.mi!!, b.largeur, b.hauteur); else -> Triple(b.grande, b.largeur, b.hauteur) }
+                val id = GlUtil.generateTexture()
+                GlUtil.bindTexture(android.opengl.GLES20.GL_TEXTURE_2D, id, android.opengl.GLES20.GL_LINEAR)
+                val octets = java.nio.ByteBuffer.allocateDirect(px.size * 4).order(ByteOrder.nativeOrder()).put(rgbaDroit(px)).apply { position(0) }
+                android.opengl.GLES20.glTexImage2D(android.opengl.GLES20.GL_TEXTURE_2D, 0, android.opengl.GLES20.GL_RGBA, l, h, 0,
+                    android.opengl.GLES20.GL_RGBA, android.opengl.GLES20.GL_UNSIGNED_BYTE, octets)
+                GlUtil.checkGlError()
+                id
+            } catch (ex: GlUtil.GlException) { throw VideoFrameProcessingException(ex) }
+            return textures[e]
+        }
+        override fun getTextureSize(presentationTimeUs: Long): Size = if (etat(presentationTimeUs) == 0) Size(1, 1) else Size(b.largeur, b.hauteur)
+        override fun getVertexTransformation(presentationTimeUs: Long): FloatArray = retournement
         override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings = reglages
+        override fun release() {
+            super.release()
+            for (k in textures.indices) if (textures[k] != -1) { runCatching { GlUtil.deleteTexture(textures[k]) }; textures[k] = -1 }
+        }
     }
 
     /** Flash blanc bref à l'entrée d'un plan. */

@@ -212,4 +212,9 @@ class MontageProTest {
         assertTrue(ImageGen.refusFiltre("Cloudflare 400 : {\"errors\":[{\"message\":\"AiError: Input prompt contains NSFW content (flagged)\"}]}"))
         assertFalse(ImageGen.refusFiltre("Cloudflare 401 (authentification refusée). Ce n'est pas un jeton API valide"))
     }
+    @Test fun texturesSansPremultiplication() {
+        // Couleur gardée telle quelle même à moitié transparente (prémultipliée, elle deviendrait 80 10 08 : traits sombres).
+        val o = MontagePro.rgbaDroit(intArrayOf(0x80FF2010.toInt(), 0x00ABCDEF))
+        assertEquals(listOf(0xFF, 0x20, 0x10, 0x80, 0xAB, 0xCD, 0xEF, 0x00), o.map { it.toInt() and 0xff })
+    }
 }
