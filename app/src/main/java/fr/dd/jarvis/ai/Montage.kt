@@ -103,12 +103,42 @@ object Montage {
         /** Ta demande parle de ta chaîne (niche, phénix, « mon style »…) : signature, bandeau et symboles de la chaîne appliqués. */
         val suitLaChaine: Boolean = true,
         /** Format narratif de cette vidéo (voir [MontageCreatif.FORMATS]). */
-        val formatCreatif: String = ""
+        val formatCreatif: String = "",
+        /** AVATAR : nom du personnage enregistré qui dit face caméra le texte de [voixOff] (mot pour mot). */
+        val avatar: String = "",
+        /** Avatar : voix Gemini (« Puck », « Kore »…) et façon de parler. */
+        val voixAvatar: String = "",
+        val styleAvatar: String = "",
+        /** Avatar : décor (vide = fond simple assorti au personnage). */
+        val decor: String = ""
     )
 
     /** Allongement (ms) pour que la voix off finisse 0,6 s avant la fin de la vidéo ; 0 si elle tient déjà, 12 s au plus. */
-    internal fun allongement(dureeVoixMs: Long, dureeVideoMs: Long): Long =
-        if (dureeVoixMs <= 0 || dureeVoixMs + 600 <= dureeVideoMs) 0L else min(dureeVoixMs + 600 - dureeVideoMs, 12_000L)
+    internal fun allongement(dureeVoixMs: Long, dureeVideoMs: Long, maximum: Long = 12_000L): Long =
+        if (dureeVoixMs <= 0 || dureeVoixMs + 600 <= dureeVideoMs) 0L else min(dureeVoixMs + 600 - dureeVideoMs, maximum)
+
+    /** Gestes variés de l'avatar d'un plan à l'autre (le personnage reste identique). */
+    private val GESTES = listOf(
+        "looking straight into the camera, friendly expression", "leaning slightly forward as if sharing a secret", "raising one hand (or wing) to emphasise a point",
+        "smiling warmly, head slightly tilted", "serious and determined expression, chin up", "pointing towards the viewer", "laughing softly, eyes bright",
+        "thoughtful expression, looking slightly aside then back at the camera", "arms (or wings) open wide, enthusiastic", "calm and confident, gentle nod"
+    )
+
+    /**
+     * Scénario d'AVATAR : le personnage face caméra dans chaque plan (gestes variés, même décor), TON texte en voix off mot
+     * pour mot, sous-titres ; aucun texte inventé.
+     */
+    private fun storyboardAvatar(d: Demande, p: Personnages.Personnage, nbPlans: Int): Storyboard {
+        val decor = d.decor.ifBlank { "simple softly lit background that matches the character, slight depth of field" }
+        val plans = (0 until nbPlans).map { i ->
+            Plan("${p.nom} talking directly to the camera, ${GESTES[i % GESTES.size]}, medium close-up framed from the chest up, face well lit and centered, " +
+                "mouth (or beak) slightly open as if speaking, $decor", "", source = "image")
+        }
+        val texte = d.voixOff.trim()
+        val premiere = texte.split(Regex("(?<=[.!?…])\\s+")).firstOrNull().orEmpty()
+        return Storyboard(titre = "${p.nom} — " + premiere.take(50), analyse = "avatar : ${p.nom} dit le texte de l'utilisateur face caméra", plans = plans,
+            voixOff = texte, musique = "", paroles = "", legende = premiere.take(150))
+    }
 
     /** Ajoute [enPlusMs] à la fin : la dernière image est tenue plus longtemps, sinon la dernière image du montage est reprise. */
     private fun allonger(segments: MutableList<Segment>, enPlusMs: Long) {
@@ -193,6 +223,8 @@ object Montage {
         travaux += job
         val plans = ceil(duree / 5.0).toInt()
         val agent = if (app.store.geminiKeys.isNotEmpty()) "l'agent Gemini" else "l'agent IA"
+        if (d.avatar.isNotBlank() && position == 1) return "🗣️ Avatar lancé : ${d.avatar} va dire ton texte face caméra (vidéo d'environ $duree s, voix et sous-titres). " +
+            "Je dessine ses poses, j'anime celles que le quota gratuit permet (bouche qui bouge), puis je monte le tout : quelques minutes, résultat ici."
         if (position > 1) return "⏳ Un montage vidéo est déjà en cours : celui-ci (${if (n > 1) "$n vidéos" else "1 vidéo"} de $duree s) démarrera juste après " +
             "(position $position dans la file). Les vidéos sont générées l'une après l'autre pour ne pas saturer fal.ai. Dis « annule la vidéo » pour tout arrêter."
         return "🎬 Montage lancé : ${if (n > 1) "$n vidéos" else "1 vidéo"} de $duree s" +
@@ -231,14 +263,18 @@ object Montage {
                 sujet = if (niche.isNotBlank() && Regex("(?i)\\bniche\\b").containsMatchIn(d.sujet) && !d.sujet.contains(niche)) d.sujet + " — niche du compte : $niche" else d.sujet
             )
         }
+        // Avatar : le personnage dit TON texte face caméra — ni signature, ni bandeau, ni symboles de la chaîne.
+        val avatar = if (d.avatar.isNotBlank()) Personnages.trouver(app, d.avatar) else null
+        if (d.avatar.isNotBlank() && avatar == null) { travail.deleteRecursively(); return "❌ Aucun personnage « ${d.avatar} » enregistré (Plus › Personnages)." }
+        if (avatar != null) d = d.copy(style = "", signature = "", suitLaChaine = false, personnages = listOf(avatar.nom), plans = "images")
         // Un format narratif différent des dernières vidéos (sauf variantes d'une même série : chacune le sien).
-        if (d.formatCreatif.isBlank()) d = d.copy(formatCreatif = MontageCreatif.choisirFormat(MontageCreatif.historique(app).map { it.format }))
+        else if (d.formatCreatif.isBlank()) d = d.copy(formatCreatif = MontageCreatif.choisirFormat(MontageCreatif.historique(app).map { it.format }))
         // 1. Scénario : plans (visuel + texte à l'écran), voix off, musique, paroles, légende.
         progres("✍️ Écriture du scénario…")
         val existants = resoudreSources(app, d.sources, travail)
         // TikTok : un plan toutes les ~4 s (rythme de tes vidéos, plans plus longs et plus lisibles) ; ailleurs toutes les ~5 s.
         val nbPlans = if (d.tiktok) ceil(d.dureeS / 4.0).toInt().coerceIn(3, 12) else max(2, ceil(d.dureeS / 5.0).toInt())
-        val sb = storyboard(app, d, nbPlans, k, n, progres)
+        val sb = if (avatar != null) storyboardAvatar(d, avatar, nbPlans) else storyboard(app, d, nbPlans, k, n, progres)
         // L'analyse éditoriale préalable est une étape obligatoire : ne dépense aucun crédit
         // et ne génère aucun plan si l'agent d'analyse n'a pas produit de résultat exploitable.
         if (sb.analyse.isBlank()) {
@@ -409,17 +445,20 @@ object Montage {
         }
         // 2b. Vraie animation IA des images (Hugging Face Wan 2.2, quota GPU gratuit du jour : 3 images au plus, 10 min
         // en tout) ; une image non animée l'est au montage (zoom / travelling).
-        val aAnimer = medias.filter { it.image }.take(3)
+        val aAnimer = medias.filter { it.image }.take(if (avatar != null) 6 else 3)
         var animees = 0
         if (aAnimer.isNotEmpty() && d.tiktok && modePlans != "stock") {
             if (!HfJetons.configure(app)) echecs += "animation IA des images : ajoute ton jeton Hugging Face gratuit (Réglages › IA › Images & vidéo) pour de vraies images animées"
             else {
-                val limite = System.currentTimeMillis() + 10 * 60_000L
+                val limite = System.currentTimeMillis() + (if (avatar != null) 15 else 10) * 60_000L
                 for ((k, m) in aAnimer.withIndex()) {
                     val reste = limite - System.currentTimeMillis()
                     if (reste < 60_000L) break
                     progres("🎥 Animation IA de l'image ${k + 1}/${aAnimer.size} (Hugging Face, quota gratuit)…")
-                    val prompt = sansPersonnagesProteges(sb.plans.getOrNull((existants.size + m.i) % sb.plans.size)?.visuel.orEmpty()) +
+                    val prompt = if (avatar != null) "Animate this exact image: ${avatar.nom} talks to the camera, its mouth (or beak) opens and closes in rhythm " +
+                        "as if speaking, expressive face and eyes, small natural head movements and gestures, static camera, keep exactly the same character " +
+                        "design, colours and background, no text."
+                    else sansPersonnagesProteges(sb.plans.getOrNull((existants.size + m.i) % sb.plans.size)?.visuel.orEmpty()) +
                         ". Animate this exact image: flames flicker, feathers and smoke move, embers fly, slow epic camera push-in, keep the composition, no text."
                     val clip = withTimeoutOrNull(reste) {
                         runCatching { withContext(Dispatchers.IO) { VideoGen.genereClip(app, prompt, 4, vertical, image = m.fichier) } }
@@ -546,7 +585,8 @@ object Montage {
         // 1) Voix naturelle Gemini (narrateur grave et engagé), en une fois : les sous-titres suivent la longueur des phrases.
         val voixNaturelle: Pair<File, Long>? = if (phrases.isNotEmpty() && app.store.geminiKeys.any { it.isNotBlank() && !KeyRing.estCleOpenAi(it) }) {
             progres("🗣️ Voix off (voix naturelle)…")
-            runCatching { withContext(Dispatchers.IO) { fr.dd.jarvis.voice.VoixNaturelle.enregistrement(app, phrases.joinToString(" "), VOIX_MONTAGE, styleVoix(d)) } }
+            runCatching { withContext(Dispatchers.IO) { fr.dd.jarvis.voice.VoixNaturelle.enregistrement(app, phrases.joinToString(" "),
+                d.voixAvatar.ifBlank { VOIX_MONTAGE }, if (d.avatar.isNotBlank() && d.styleAvatar.isNotBlank()) d.styleAvatar else styleVoix(d)) } }
                 .onFailure { echecs += "voix naturelle Gemini : ${it.message?.take(110)} (voix du téléphone essayée)" }.getOrNull()
                 ?.takeIf { it.pcm.size > 4_000 }?.let { a ->
                     val f = File(travail, "voix_naturelle.wav")
@@ -567,7 +607,7 @@ object Montage {
         // pleine phrase ; jusqu'à 12 s de plus.
         val dureeVoix = voix.sumOf { dureeMs(it) ?: 0L }
         val totalVideo = segments.sumOf { it.dureeMs }
-        val enPlus = allongement(dureeVoix, totalVideo)
+        val enPlus = allongement(dureeVoix, totalVideo, if (avatar != null) 60_000L else 12_000L)
         if (enPlus > 0) {
             allonger(segments, enPlus)
             echecs += "vidéo allongée de ${"%.1f".format(java.util.Locale.FRANCE, enPlus / 1000.0)} s pour que la voix off ne soit pas coupée"

@@ -14,7 +14,7 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
         // VRAIMENT générer une vidéo (tiktok_video) — sans ce mot-clé large, une demande du type « crée-moi une vidéo
         // sur X » (sans dire « tiktok ») ne proposait pas l'outil au modèle, qui répondait alors en inventant un faux
         // succès au lieu d'appeler quoi que ce soit.
-        val KEYWORDS = Regex("tiktok|tik tok|vid[ée]o|montage|clip|reels?|shorts?|niches?|concurren\\w*|hashtags?|tendances?|brouillons? tiktok|id[ée]es? de (vid[ée]os?|contenus?)|heures? (pour |de )?(poster|publier|publication)|moments? pour (poster|publier)|personnages?", RegexOption.IGNORE_CASE)
+        val KEYWORDS = Regex("tiktok|tik tok|vid[ée]o|montage|clip|reels?|shorts?|niches?|concurren\\w*|hashtags?|tendances?|brouillons? tiktok|id[ée]es? de (vid[ée]os?|contenus?)|heures? (pour |de )?(poster|publier|publication)|moments? pour (poster|publier)|personnages?|avatar|r[ée]cite|fais[- ](le |la )?(parler|dire)", RegexOption.IGNORE_CASE)
         fun concerned(t: String) = KEYWORDS.containsMatchIn(t)
         /** « les paroles à l'écran », « paroles affichées », « paroles en sous-titres » : du texte affiché, pas une chanson. */
         private val PAROLES_ECRAN = Regex("(?i)paroles? (à|a|sur) l['’ ]?[ée]cran|paroles? affich[ée]e?s?|paroles? en sous[- ]?titres?|paroles? écrites?")
@@ -33,7 +33,7 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
         val NAMES = setOf("tiktok_connexion", "tiktok_deconnexion", "tiktok_profil", "tiktok_mes_videos", "tiktok_analyse", "tiktok_script", "tiktok_video", "video_montage",
             "tiktok_tendances", "tiktok_niche", "tiktok_concurrents", "tiktok_propositions", "tiktok_brouillon", "tiktok_auto",
             "tiktok_video_recuperer", "tiktok_video_analyser", "tiktok_horaires", "tiktok_idees_concurrents",
-            "personnage_creer", "personnage_chercher", "personnages_liste", "personnage_supprimer", "personnage_proposer", "personnage_choisir")
+            "personnage_creer", "personnage_chercher", "personnages_liste", "personnage_supprimer", "personnage_proposer", "personnage_choisir", "personnage_avatar")
     }
 
     private fun prop(d: String) = JSONObject().put("type", "string").put("description", d)
@@ -119,6 +119,13 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                 "approfondir" to prop("Nombre de vidéos regardées en entier, 0 à 3 (défaut 2)."))),
         tool("personnage_proposer", "Vidéos : CRÉATEUR DE PERSONNAGES — propose 2 à 4 designs ORIGINAUX (chacun avec son image). Demande précise (« un phénix tricolore avec un bonnet de Noël au-dessus du traîneau du Père Noël ») : variantes du MÊME personnage, avec tout ce qui est imposé ; demande ouverte (« un duo de Gaulois drôles ») : designs vraiment différents. Passe la demande COMPLÈTE de l'utilisateur dans « idee », sans la résumer. Rien n'est enregistré : l'utilisateur choisit ensuite (personnage_choisir). Les designs ne ressemblent à aucun personnage existant ; si l'utilisateur cite un personnage protégé, seul l'esprit est gardé.",
             mapOf("idee" to prop("Esprit, rôle, ambiance voulus."), "nombre" to prop("Nombre de designs, 2 à 4 (défaut 4).")), listOf("idee")),
+        tool("personnage_avatar", "Vidéos : AVATAR IA — un personnage enregistré dit face caméra le texte EXACT de l'utilisateur (sa voix, ses poses dessinées et animées, sous-titres), en vidéo verticale prête pour TikTok. Pour « fais dire à Bluet : … », « utilise Flamboël comme avatar pour réciter … ».",
+            mapOf("nom" to prop("Nom du personnage enregistré."),
+                "texte" to prop("Le texte à dire, MOT POUR MOT tel que l'utilisateur l'a donné (jamais résumé ni réécrit)."),
+                "voix" to prop("Voix souhaitée en mots (« voix grave », « voix de jeune femme », « voix d'enfant », « robot »…) ; optionnel : sinon celle retenue pour ce personnage, ou d'après son caractère."),
+                "decor" to prop("Décor souhaité, en anglais (optionnel : fond simple assorti au personnage)."),
+                "sous_titres" to prop("« false » pour ne pas afficher le texte en sous-titres (affiché par défaut).")),
+            listOf("nom", "texte")),
         tool("personnage_choisir", "Vidéos : enregistre comme personnage récurrent le design n° X proposé par personnage_proposer (éventuellement sous un autre nom).",
             mapOf("numero" to prop("Numéro du design choisi."), "nom" to prop("Nouveau nom (optionnel, sinon celui proposé).")), listOf("numero")),
         tool("personnage_creer", "Vidéos : enregistre un PERSONNAGE RÉCURRENT (nom + apparence + image de référence) ; il n'apparaît dans une vidéo QUE si l'utilisateur le demande en citant son nom, et garde alors exactement la même apparence. « depuis » vide : personnage ORIGINAL dessiné par JARVIS d'après la description (invente une apparence qui ne ressemble à AUCUN personnage existant de BD, dessin animé, film ou jeu) ; « recherche » : personnage historique ou œuvre ancienne du DOMAINE PUBLIC (Vercingétorix, Jeanne d'Arc, Marianne…) trouvé sur Wikimedia Commons ; un nom de fichier : l'image fournie par l'utilisateur. Les personnages protégés par le droit d'auteur (Astérix, Obélix, Tintin, Mickey, Pikachu…) sont refusés.",
@@ -434,6 +441,29 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                     } + (if (erreurs.isNotEmpty()) "\n\n⚠️ ${erreurs.size} design(s) non dessiné(s) : ${erreurs.joinToString(" ; ").take(200)}" else "") +
                     "\n\n➡️ Dis « je garde le 2 » (ou « garde le 2 et appelle-le … »). Rien n'est enregistré avant ton choix ; " +
                     "ensuite il n'apparaîtra que dans les vidéos où tu le demandes.", direct = true)
+            }
+            "personnage_avatar" -> {
+                val p = Personnages.trouver(app, a.optString("nom").trim())
+                    ?: Personnages.cites(app, derniereDemande()).firstOrNull()
+                    ?: return ToolResult("Quel personnage ? Tes personnages : " + Personnages.tous(app).joinToString { it.nom }.ifBlank { "aucun (crée-en un d'abord)" })
+                // Le texte entre guillemets de TA phrase prime (l'IA qui appelle l'outil le résume parfois).
+                val texte = Personnages.texteCite(derniereDemande()).ifBlank { a.optString("texte").trim() }
+                if (texte.length < 3) return ToolResult("Quel texte ${p.nom} doit-il dire ? (mets-le entre guillemets « … »)")
+                // Voix : celle demandée (retenue pour la suite), sinon celle déjà retenue, sinon d'après son caractère.
+                val demandee = a.optString("voix").trim()
+                val profil = (if (demandee.isNotBlank()) fr.dd.jarvis.voice.VoixNaturelle.trouver(demandee) else null)
+                    ?.also { Personnages.definirVoix(app, p.nom, it.voix) }
+                val voix = profil?.voix ?: p.voix.ifBlank { fr.dd.jarvis.voice.VoixNaturelle.trouver(p.resume + " " + p.description)?.voix ?: "Achird" }
+                val style = "Tu es ${p.nom}${if (p.resume.isNotBlank()) " : ${p.resume}" else ""}. Dis ce texte face caméra, de façon vivante et expressive, " +
+                    "comme un personnage de dessin animé qui parle à son public. " + (profil?.style ?: fr.dd.jarvis.voice.VoixNaturelle.PERSONNAGES.firstOrNull { it.voix == voix }?.style.orEmpty()) +
+                    " Parle en français, débit naturel ; dis le texte exactement, sans rien ajouter ; ne prononce jamais la ponctuation ni les symboles."
+                val d = Montage.Demande(
+                    sujet = "${p.nom} dit un texte face caméra", dureeS = Personnages.dureeAvatar(texte), format = "vertical",
+                    musique = a.optString("musique").ifBlank { "aucune" }, voixOff = texte, textes = true,
+                    sousTitres = a.optString("sous_titres").trim().lowercase() !in setOf("false", "non", "0", "no"), tiktok = true, plans = "images",
+                    brouillon = app.store.tiktokPublication.value && TikTok.envoiAutorise(app), personnages = listOf(p.nom), demande = derniereDemande(),
+                    avatar = p.nom, voixAvatar = voix, styleAvatar = style, decor = a.optString("decor").trim())
+                ToolResult(Montage.lancer(app, d), direct = true)
             }
             "personnage_choisir" -> {
                 val numero = a.optString("numero").filter { it.isDigit() }.toIntOrNull() ?: return ToolResult("Quel numéro gardes-tu ?")

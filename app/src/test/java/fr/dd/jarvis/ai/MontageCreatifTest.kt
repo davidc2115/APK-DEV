@@ -55,5 +55,6 @@ class MontageCreatifTest {
         assertEquals(1_600L, Montage.allongement(31_000, 30_000))         // 31 s de voix → vidéo de 31,6 s
         assertEquals(12_000L, Montage.allongement(60_000, 30_000))        // 12 s de plus au maximum
         assertEquals(0L, Montage.allongement(0, 30_000))
+        assertEquals(25_600L, Montage.allongement(55_000, 30_000, maximum = 60_000))   // avatar : tout le texte est dit
     }
 }

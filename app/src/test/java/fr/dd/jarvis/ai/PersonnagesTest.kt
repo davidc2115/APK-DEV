@@ -112,4 +112,14 @@ class PersonnagesTest {
         val v = Personnages.decrire("The phoenix soars above Santa's sleigh", listOf(phenix))
         assertTrue(v, v.startsWith("Flamboël (a majestic phoenix bird with blue, white and red plumage") && v.endsWith("soars above Santa's sleigh"))
     }
+
+    @Test fun texteDeLAvatar() {
+        assertEquals("Salut à tous ! Joyeux Noël, et prenez soin de vous.",
+            Personnages.texteCite("Fais dire à Bluet, en avatar face caméra : « Salut à tous ! Joyeux Noël, et prenez soin de vous. »"))
+        assertEquals("Bonjour la France", Personnages.texteCite("fais parler Flamboël : \"Bonjour la France\""))
+        assertEquals("", Personnages.texteCite("fais parler Flamboël"))
+        // ≈ 2,3 mots par seconde : 23 mots → 11 s ; jamais moins de 6 s.
+        assertEquals(11, Personnages.dureeAvatar((1..23).joinToString(" ") { "mot" }))
+        assertEquals(6, Personnages.dureeAvatar("Coucou !"))
+    }
 }

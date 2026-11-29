@@ -66,6 +66,8 @@ fun PersonnagesEcran(app: JarvisApp, onFermer: () -> Unit, onDemander: (String) 
     var message by remember { mutableStateOf("") }
     var aSupprimer by remember { mutableStateOf<Personnages.Personnage?>(null) }
     var pourVideo by remember { mutableStateOf<Personnages.Personnage?>(null) }
+    var pourAvatar by remember { mutableStateOf<Personnages.Personnage?>(null) }
+    var texteAvatar by remember { mutableStateOf("") }
     var sujet by remember { mutableStateOf("") }
     var occupe by remember { mutableStateOf(false) }
     LaunchedEffect(tour) {
@@ -79,7 +81,8 @@ fun PersonnagesEcran(app: JarvisApp, onFermer: () -> Unit, onDemander: (String) 
                 letterSpacing = 2.sp, modifier = Modifier.weight(1f))
             HudButton("Fermer", onClick = onFermer)
         }
-        Text("Tes personnages gardés. Ils n'apparaissent dans une vidéo que si tu les nommes dans ta demande, avec toujours la même apparence.",
+        Text("Tes personnages gardés. Ils n'apparaissent dans une vidéo que si tu les nommes dans ta demande, avec toujours la même apparence. " +
+            "« Avatar » : le personnage dit ton texte face caméra.",
             color = HudDim, fontSize = 12.sp)
 
         // Nouveau personnage : designs originaux au choix, ou personnage historique du domaine public.
@@ -142,6 +145,7 @@ fun PersonnagesEcran(app: JarvisApp, onFermer: () -> Unit, onDemander: (String) 
                     }
                     Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         HudChip("🎬 Vidéo avec ${p.nom}") { pourVideo = p; sujet = "" }
+                        HudChip("🗣️ Avatar : lui faire dire…") { pourAvatar = p; texteAvatar = "" }
                         HudChip("🔍 Voir") { ouvrirMedia(ctx, "jarvis-img", Personnages.apercu(p)) }
                         HudChip("↗ Partager") { ouvrirMedia(ctx, "jarvis-img", Personnages.apercu(p), partager = true) }
                         HudChip("🗑️ Supprimer") { aSupprimer = p }
@@ -165,6 +169,29 @@ fun PersonnagesEcran(app: JarvisApp, onFermer: () -> Unit, onDemander: (String) 
                 }) { Text("Lancer", color = accent) }
             },
             dismissButton = { TextButton({ pourVideo = null }) { Text("Annuler", color = HudDim) } }
+        )
+    }
+    pourAvatar?.let { p ->
+        AlertDialog(
+            onDismissRequest = { pourAvatar = null },
+            containerColor = Color(0xFF0B1424), titleContentColor = accent, textContentColor = HudText,
+            title = { Text("🗣️ ${p.nom} dit…") },
+            text = {
+                Column {
+                    HudTextField(texteAvatar, { texteAvatar = it }, Modifier.fillMaxWidth(), label = "Texte à dire, mot pour mot",
+                        placeholder = "Salut à tous ! Aujourd'hui je vais vous raconter…", singleLine = false)
+                    Text("Vidéo verticale : ${p.nom} face caméra, avec sa voix et le texte en sous-titres." +
+                        if (p.voix.isNotBlank()) " Voix retenue : ${p.voix}." else " Tu peux préciser une voix dans le chat (« avec une voix grave »).",
+                        color = HudDim, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
+                }
+            },
+            confirmButton = {
+                TextButton({
+                    pourAvatar = null
+                    onDemander("Fais dire à ${p.nom}, en avatar face caméra : « ${texteAvatar.trim()} »")
+                }, enabled = texteAvatar.isNotBlank()) { Text("Créer la vidéo", color = accent) }
+            },
+            dismissButton = { TextButton({ pourAvatar = null }) { Text("Annuler", color = HudDim) } }
         )
     }
     aSupprimer?.let { p ->

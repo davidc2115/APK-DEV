@@ -28,10 +28,12 @@ object Personnages {
         val nom: String, val description: String, val origine: String, val credit: String = "",
         val image: String, val reference: String, val creeLe: Long = System.currentTimeMillis(),
         /** Qui il est, en une phrase en français (la description, elle, sert au dessin). */
-        val resume: String = ""
+        val resume: String = "",
+        /** Sa voix quand il parle en avatar (voix Gemini : « Puck », « Kore »…) ; vide = choisie d'après son caractère. */
+        val voix: String = ""
     ) {
         fun json() = JSONObject().put("nom", nom).put("description", description).put("origine", origine).put("credit", credit)
-            .put("image", image).put("reference", reference).put("creeLe", creeLe).put("resume", resume)
+            .put("image", image).put("reference", reference).put("creeLe", creeLe).put("resume", resume).put("voix", voix)
     }
 
     data class Candidat(val titre: String, val url: String, val page: String, val licence: String, val auteur: String, val largeur: Int, val hauteur: Int)
@@ -99,7 +101,7 @@ object Personnages {
         val a = JSONArray(fichierListe(app).takeIf { it.isFile }?.readText() ?: "[]")
         (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { o ->
             Personnage(o.optString("nom"), o.optString("description"), o.optString("origine"), o.optString("credit"),
-                o.optString("image"), o.optString("reference"), o.optLong("creeLe"), o.optString("resume"))
+                o.optString("image"), o.optString("reference"), o.optLong("creeLe"), o.optString("resume"), o.optString("voix"))
         }.filter { it.nom.isNotBlank() && File(it.reference).isFile }
     }.getOrDefault(emptyList())
 
@@ -174,6 +176,21 @@ object Personnages {
         }
         return p
     }
+
+    /** Retient la voix de l'avatar (elle reste la même d'une vidéo à l'autre). */
+    fun definirVoix(app: JarvisApp, nom: String, voix: String) {
+        val l = tous(app)
+        if (l.none { slug(it.nom) == slug(nom) }) return
+        ecrire(app, l.map { if (slug(it.nom) == slug(nom)) it.copy(voix = voix) else it })
+    }
+
+    /** Texte entre guillemets dans ta phrase (« … » ou "…") : c'est lui que l'avatar récite, mot pour mot. */
+    internal fun texteCite(phrase: String): String =
+        Regex("«\\s*([^»]{3,})\\s*»|\"([^\"]{3,})\"|“([^”]{3,})”").findAll(phrase).map { m -> m.groupValues.drop(1).first { it.isNotBlank() }.trim() }
+            .maxByOrNull { it.length }.orEmpty()
+
+    /** Durée de la vidéo d'avatar (s) d'après la longueur du texte : ≈ 2,3 mots par seconde, plus une respiration. */
+    internal fun dureeAvatar(texte: String): Int = (texte.trim().split(Regex("\\s+")).count { it.isNotBlank() } / 2.3 + 1.5).toInt().coerceIn(6, 180)
 
     /** Nom de l'aperçu dans les images de JARVIS (« perso_brennos.png »). */
     fun apercu(nom: String, ext: String) = "perso_${slug(nom)}.$ext"
