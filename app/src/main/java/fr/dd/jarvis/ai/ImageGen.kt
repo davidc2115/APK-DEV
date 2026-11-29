@@ -26,6 +26,12 @@ object ImageGen {
     private val cooldown = mutableMapOf<String, Long>()
     /** Comptes dont le quota gratuit du jour est épuisé, jusqu'à la remise à zéro (minuit UTC). */
     private val epuises = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    /**
+     * Comptes refusés par Cloudflare (401 / 403 : jeton invalide, mauvais ID de compte, pas la permission Workers AI) :
+     * écartés 24 h avec leur raison, au lieu d'être réessayés toutes les 10 min. Corriger le compte dans les Réglages
+     * (nouvel « ID:jeton ») ou le bouton « Tester » le remet en service aussitôt.
+     */
+    private val invalides = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, String>>()
     // flux-2-dev : rendu réaliste haute qualité (plus lent, très coûteux en quota). flux-2-klein-4b : net, rapide et
     // économe (images des montages). flux-2-klein-9b : un peu plus fin mais 10 fois plus coûteux. flux-1-schnell : le plus sobre.
     val MODELES = listOf(
@@ -114,6 +120,70 @@ object ImageGen {
     /** Une image peut être faite : compte Cloudflare ou jeton Hugging Face (secours gratuit). */
     fun disponible(app: JarvisApp) = comptes(app).isNotEmpty() || HfJetons.configure(app)
 
+    private fun horsService(compte: String, maintenant: Long) =
+        (epuises[compte] ?: 0L) > maintenant || (invalides[compte]?.first ?: 0L) > maintenant
+
+    /** Au moins un compte Cloudflare peut encore faire une image aujourd'hui (ni quota du jour épuisé, ni jeton refusé). */
+    fun cloudflareUtilisable(app: JarvisApp): Boolean {
+        val now = System.currentTimeMillis()
+        return comptes(app).any { !horsService(it, now) }
+    }
+
+    /** Comptes Cloudflare enregistrés mais TOUS hors service (quota du jour épuisé ou jeton refusé). */
+    fun cloudflareHorsService(app: JarvisApp): Boolean {
+        val l = comptes(app)
+        return l.isNotEmpty() && !cloudflareUtilisable(app)
+    }
+
+    /** Refus du filtre automatique de Cloudflare : c'est la description qui est en cause, pas le compte. */
+    internal fun refusFiltre(message: String) = Regex("(?i)flagged|choose another prompt|nsfw").containsMatchIn(message)
+
+    private fun heureRemise(): String =
+        java.text.SimpleDateFormat("HH:mm", java.util.Locale.FRENCH).format(java.util.Date(minuitUtc(System.currentTimeMillis())))
+
+    /**
+     * Pourquoi Cloudflare n'a pas donné d'image, compte par compte : « compte 2 (abc123…) refusé : … ; quota du jour
+     * épuisé sur les comptes 1 et 3 ». [epuisesN] / [refuses] : numéros des comptes (à partir de 1) ; [refuses] avec leur raison.
+     */
+    internal fun bilan(total: Int, epuisesN: List<Int>, refuses: Map<Int, Pair<String, String>>, autre: String?, remise: String): String {
+        if (total == 0) return "aucun compte Cloudflare"
+        val morceaux = mutableListOf<String>()
+        for ((n, r) in refuses.toSortedMap()) morceaux += "compte Cloudflare n° $n (${r.first}…) refusé : ${r.second.removePrefix("Cloudflare 401 (authentification refusée). ").removePrefix("Cloudflare 403 (authentification refusée). ").take(150)} — corrige-le dans Réglages › IA › Images & vidéo"
+        if (epuisesN.isNotEmpty()) morceaux += if (epuisesN.size == total) "quota gratuit Cloudflare du jour épuisé sur ${if (total > 1) "tes $total comptes" else "ton compte"} (10 000 neurones par compte, remis à zéro à $remise)"
+            else "quota du jour épuisé sur ${if (epuisesN.size > 1) "les comptes n° " + epuisesN.sorted().joinToString(", ") else "le compte n° ${epuisesN[0]}"} (remis à zéro à $remise)"
+        val restants = total - epuisesN.size - refuses.keys.count { it !in epuisesN }
+        if (restants > 0 && !autre.isNullOrBlank()) morceaux += autre.take(160)
+        return morceaux.joinToString(" ; ").ifBlank { autre?.take(160) ?: "Cloudflare indisponible" }
+    }
+
+    private fun bilan(list: List<String>, autre: String?): String {
+        val now = System.currentTimeMillis()
+        val ep = list.indices.filter { (epuises[list[it]] ?: 0L) > now }.map { it + 1 }
+        val ref = list.indices.mapNotNull { i -> invalides[list[i]]?.takeIf { it.first > now }?.let { (i + 1) to (list[i].substringBefore(':').take(6) to it.second) } }.toMap()
+        return bilan(list.size, ep, ref, autre, heureRemise())
+    }
+
+    /** État des comptes Cloudflare hors service (quota du jour, jeton refusé), en clair. */
+    fun etatCloudflare(app: JarvisApp): String = bilan(comptes(app), null)
+
+    /** Teste chaque compte Cloudflare (une petite image, quelques neurones) : une ligne d'état par compte. */
+    suspend fun testerComptes(app: JarvisApp): List<String> = withContext(Dispatchers.IO) {
+        comptes(app).mapIndexed { i, compte ->
+            val nom = "Compte ${i + 1} (${compte.substringBefore(':').take(6)}…)"
+            try {
+                genere(compte, MODELES[0], "a small blue circle on white background")
+                epuises.remove(compte); invalides.remove(compte); cooldown.remove(compte)
+                "✅ $nom : fonctionne"
+            } catch (e: ApiException) {
+                when {
+                    quotaJour(e.code, e.message.orEmpty()) -> { epuises[compte] = minuitUtc(System.currentTimeMillis()); "⏳ $nom : quota gratuit du jour épuisé (remis à zéro à ${heureRemise()})" }
+                    e.code == 401 || e.code == 403 -> { invalides[compte] = (System.currentTimeMillis() + 86_400_000L) to e.message.orEmpty(); "❌ $nom : ${e.message?.take(260)}" }
+                    else -> "⚠️ $nom : ${e.message?.take(200)}"
+                }
+            } catch (e: Exception) { "⚠️ $nom : ${e.message?.take(200)}" }
+        }
+    }
+
     /** Génère une image, la garde dans l'appli et dans Obsidian. Retourne (fichier, emplacement Obsidian). */
     /** [largeur] × [hauteur] : format demandé (modèles FLUX.2 seulement, ex. 768 × 1344 pour un TikTok vertical). */
     /** [huggingFace] = false : pas de secours sur Hugging Face (son petit quota gratuit est gardé pour animer les images). */
@@ -127,7 +197,7 @@ object ImageGen {
         if (list.isEmpty() && !hfOk) throw IllegalStateException("Aucun compte Cloudflare : ajoute « idCompte:jeton » dans Réglages › IA › Images & vidéo (ou ton jeton Hugging Face gratuit).")
         val model = modele.trim().let { if (it.isBlank()) app.store.cfModel.value.ifBlank { MODELES[0] } else alias(it) }
         val now = System.currentTimeMillis()
-        val actifs = list.indices.map { (next + it) % list.size }.filter { (epuises[list[it]] ?: 0L) <= now }
+        val actifs = list.indices.map { (next + it) % list.size }.filter { !horsService(list[it], now) }
         val (ready, cooling) = actifs.partition { (cooldown[list[it]] ?: 0L) <= now }
         var last: Exception? = null
         for (i in ready + cooling) {
@@ -143,19 +213,20 @@ object ImageGen {
                 next = (i + 1) % list.size
                 return@withContext enregistrer(app, prompt, bytes, coffre)
             } catch (e: ApiException) {
+                // Description refusée par le filtre : un autre compte la refuserait aussi (et userait son quota).
+                if (e.code == 400 && refusFiltre(e.message.orEmpty())) throw e
+                when {
+                    quotaJour(e.code, e.message.orEmpty()) -> epuises[compte] = minuitUtc(System.currentTimeMillis())
+                    // Jeton invalide / mauvais compte : écarté (24 h), les autres comptes continuent ; sa raison n'écrase pas
+                    // celle des autres comptes.
+                    e.code == 401 || e.code == 403 -> { invalides[compte] = (System.currentTimeMillis() + 86_400_000L) to e.message.orEmpty(); continue }
+                    else -> cooldown[compte] = System.currentTimeMillis() + if (e.code == 429) 60_000L else 15_000L
+                }
                 last = e
-                if (quotaJour(e.code, e.message.orEmpty())) epuises[compte] = minuitUtc(System.currentTimeMillis())
-                else cooldown[compte] = System.currentTimeMillis() + when (e.code) { 429 -> 60_000L; 401, 403 -> 600_000L; else -> 15_000L }
             } catch (e: Exception) { last = e }
         }
-        // Cloudflare impossible (quota du jour épuisé, panne) : image gratuite sur Hugging Face.
-        val tousEpuises = list.isNotEmpty() && list.all { (epuises[it] ?: 0L) > System.currentTimeMillis() }
-        val raisonCf = when {
-            list.isEmpty() -> "aucun compte Cloudflare"
-            tousEpuises -> "quota gratuit Cloudflare du jour épuisé (10 000 neurones par compte, remis à zéro à " +
-                java.text.SimpleDateFormat("HH:mm", java.util.Locale.FRENCH).format(java.util.Date(minuitUtc(System.currentTimeMillis()))) + ")"
-            else -> last?.message?.take(160) ?: "Cloudflare indisponible"
-        }
+        // Cloudflare impossible (quota du jour épuisé, compte refusé, panne) : image gratuite sur Hugging Face.
+        val raisonCf = bilan(list, last?.message?.takeIf { last !is ApiException || !quotaJour((last as ApiException).code, it) })
         if (!huggingFace || (referencesObligatoires && references.isNotEmpty())) throw IllegalStateException(raisonCf)
         if (!hfOk) throw IllegalStateException("$raisonCf — ajoute ton jeton Hugging Face gratuit (Réglages › IA › Images & vidéo) pour continuer les images sur Hugging Face.")
         val octets = try { HfJetons.avec(app) { t -> HfImage.image(t, prompt, largeur, hauteur) } } catch (e: Exception) {

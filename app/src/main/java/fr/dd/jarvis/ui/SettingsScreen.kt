@@ -2142,7 +2142,7 @@ private fun CfPanel(store: fr.dd.jarvis.data.Store, app: fr.dd.jarvis.JarvisApp)
         Spacer(Modifier.height(8.dp))
         store.cfAccounts.forEachIndexed { i, a ->
             Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("🔑 ${a.substringBefore(':').take(6)}… / ${fr.dd.jarvis.ai.Llm.mask(a.substringAfter(':'))}", color = HudText, fontFamily = FontFamily.Monospace, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                Text("🔑 ${i + 1}. ${a.substringBefore(':').take(6)}… / ${fr.dd.jarvis.ai.Llm.mask(a.substringAfter(':'))}", color = HudText, fontFamily = FontFamily.Monospace, fontSize = 13.sp, modifier = Modifier.weight(1f))
                 Icon(Icons.Filled.Delete, null, tint = Color(0xFFFF4D6D), modifier = Modifier.size(22.dp).clickable { store.removeCfAccount(i) })
             }
         }
@@ -2157,10 +2157,11 @@ private fun CfPanel(store: fr.dd.jarvis.data.Store, app: fr.dd.jarvis.JarvisApp)
                 val err = store.addCfAccount(id, key)
                 if (err == null) { id = ""; key = ""; msg = "✅ Compte enregistré." } else msg = "❌ $err"
             }
-            HudButton(if (testing) "Test…" else "Tester", enabled = store.cfAccounts.isNotEmpty() && !testing) {
+            HudButton(if (testing) "Test…" else "Tester chaque compte", enabled = store.cfAccounts.isNotEmpty() && !testing) {
                 scope.launch {
                     testing = true
-                    msg = try { val (f, _) = fr.dd.jarvis.ai.ImageGen.generate(app, "a small blue circle on white background"); "✅ Image générée (${f.length() / 1024} Ko)" }
+                    // Chaque compte testé séparément : on voit lequel a un jeton refusé ou un quota du jour épuisé.
+                    msg = try { fr.dd.jarvis.ai.ImageGen.testerComptes(app).joinToString("\n").ifBlank { "Aucun compte valide (format « ID:jeton »)." } }
                     catch (e: Exception) { "❌ ${e.message}" }
                     testing = false
                 }

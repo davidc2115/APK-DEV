@@ -25,9 +25,13 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -168,6 +172,31 @@ object MontagePro {
         return out
     }
 
+    /**
+     * Ouverture de la bouche à chaque pas de 10 ms : 0 fermée, 1 entrouverte, 2 grande ouverte. Ouverte quand [etatsBouche]
+     * l'est ; grande ouverte sur les syllabes fortes (proches du sommet de la phrase), entrouverte en montant et en
+     * retombant : la bouche s'ouvre et se referme progressivement, comme quand on parle. Au moins 40 ms par niveau.
+     */
+    internal fun niveauxBouche(env: FloatArray): ByteArray {
+        if (env.isEmpty()) return ByteArray(0)
+        val etats = etatsBouche(env)
+        val lisse = FloatArray(env.size) { k -> (env[max(0, k - 1)] + env[k] * 2 + env[min(env.size - 1, k + 1)]) / 4f }
+        val out = ByteArray(env.size)
+        var pic = 0f; var niveau = 0; var depuis = 0
+        for (k in env.indices) {
+            pic = max(lisse[k], pic * 0.995f)   // sommet de la phrase, qui retombe en ~1,5 s
+            val voulu = when { !etats[k] -> 0; lisse[k] >= pic * 0.72f -> 2; else -> 1 }
+            when {
+                voulu == 0 -> { niveau = 0; depuis = 0 }
+                niveau == 0 -> { niveau = voulu; depuis = 0 }
+                voulu != niveau && depuis >= 4 -> { niveau = voulu; depuis = 0 }
+                else -> depuis++
+            }
+            out[k] = niveau.toByte()
+        }
+        return out
+    }
+
     /** Niveau de voix (0…1, normalisé) à l'instant [ms] : pour le léger rebond de l'avatar quand il parle. */
     internal fun niveau(env: FloatArray?, ms: Long): Float {
         if (env == null || env.isEmpty()) return 0f
@@ -236,8 +265,167 @@ object MontagePro {
         }
     }
 
-    /** Morceau « bouche ouverte » prêt à incruster : image à bords fondus, centre en coordonnées −1…1 de l'image. */
-    data class Bouche(val patch: Bitmap, val centreX: Float, val centreY: Float)
+    /**
+     * Morceau « bouche ouverte » prêt à incruster : image à bords fondus, centre en coordonnées −1…1 de l'image.
+     * [miOuverte] : même morceau (même taille, même place), bouche entrouverte ; null = [patch] pour tout niveau ouvert.
+     */
+    data class Bouche(val patch: Bitmap, val centreX: Float, val centreY: Float, val miOuverte: Bitmap? = null)
+
+    // ------------------------------------------------------------------ bouche dessinée (sans générateur d'images)
+
+    /** Zone retouchée de l'image : pixels ARGB ([largeur] × [hauteur], en ([x0], [y0])) et opacité de chaque pixel. */
+    internal class Ouverture(val x0: Int, val y0: Int, val largeur: Int, val hauteur: Int, val pixels: IntArray, val alpha: FloatArray)
+
+    private fun lum(p: Int) = (((p shr 16) and 0xff) * 0.3f + ((p shr 8) and 0xff) * 0.59f + (p and 0xff) * 0.11f) / 255f
+
+    private fun melange(a: Int, b: Int, t: Float): Int {
+        val u = t.coerceIn(0f, 1f)
+        fun c(sh: Int) = ((((a shr sh) and 0xff) * (1 - u) + ((b shr sh) and 0xff) * u) + 0.5f).toInt().coerceIn(0, 255)
+        return (0xff shl 24) or (c(16) shl 16) or (c(8) shl 8) or c(0)
+    }
+
+    /**
+     * Ligne où les lèvres (ou les deux parties du bec) se rejoignent, dans la [boite] (x0, y0, x1, y1) de la bouche :
+     * la rangée la plus sombre au milieu de la bouche. En coordonnée continue (milieu de la rangée).
+     */
+    internal fun ligneDesLevres(px: IntArray, w: Int, h: Int, boite: IntArray): Float {
+        val (x0, y0, x1, y1) = boite
+        val cx = (x0 + x1) / 2f; val mw = (x1 - x0).toFloat(); val mh = (y1 - y0).toFloat()
+        if (mh < 5) return (y0 + y1) / 2f
+        val ya = (y0 + mh * 0.2f).toInt().coerceIn(0, h - 1); val yb = (y1 - mh * 0.2f).toInt().coerceIn(ya, h - 1)
+        val xa = (cx - mw * 0.25f).toInt().coerceIn(0, w - 1); val xb = (cx + mw * 0.25f).toInt().coerceIn(xa, w - 1)
+        var meilleure = (y0 + y1) / 2; var plusSombre = Float.MAX_VALUE
+        for (y in ya..yb) {
+            var s = 0f
+            for (x in xa..xb) s += lum(px[y * w + x])
+            val m = s / (xb - xa + 1)
+            if (m < plusSombre - 1e-4f) { plusSombre = m; meilleure = y }
+        }
+        return meilleure + 0.5f
+    }
+
+    /**
+     * Bouche ouverte DESSINÉE à partir de l'image bouche fermée [px] ([w] × [h], ARGB), sans générateur d'images : la
+     * lèvre du bas et le menton (ou le bas du bec) descendent, la lèvre du haut remonte un peu, et l'intérieur de la bouche
+     * apparaît (sombre, langue au fond) — en forme de bouche, coins fermés. Tout le reste de l'image est intact ; les
+     * déplacements s'éteignent en douceur, donc aucun bord visible. [boite] : (x0, y0, x1, y1) de la bouche fermée en
+     * pixels ; [ouverture] : 1 grande ouverte, 0,5 entrouverte (même zone retouchée quelle que soit l'ouverture).
+     */
+    internal fun ouvrirBouche(px: IntArray, w: Int, h: Int, boite: IntArray, ouverture: Float = 1f, ligne: Float = Float.NaN): Ouverture? {
+        if (px.size != w * h || w < 16 || h < 16 || boite.size != 4) return null
+        val (bx0, by0, bx1, by1) = boite
+        val mw = (bx1 - bx0).toFloat(); val mh = (by1 - by0).toFloat()
+        if (mw < 6 || mh < 1 || bx0 < 0 || by0 < 0 || bx1 > w || by1 > h) return null
+        val cx = (bx0 + bx1) / 2f
+        val yl = if (!ligne.isNaN() && ligne >= by0 && ligne <= by1) ligne else ligneDesLevres(px, w, h, boite)
+        val hh = max(mh, mw * 0.4f)
+        val k = ouverture.coerceIn(0f, 1.5f)
+        fun lisse(v: Float) = v.coerceIn(0f, 1f).let { it * it * (3 - 2 * it) }
+        // Amplitudes : bouche grande ouverte ≈ 40 % de sa largeur (34 % la mâchoire, 6 % la lèvre du haut).
+        val dMax = max(2f, 0.34f * mw); val uMax = 0.06f * mw
+        val d = dMax * k; val u = uMax * k
+        val a = 0.46f * mw          // demi-largeur de l'ouverture (les coins restent fermés)
+        val b = 0.85f * mw          // demi-largeur de la mâchoire qui descend
+        val l = max(hh * 0.9f, dMax * 2.5f)       // de la forme de la lèvre à celle du menton
+        val q0 = l + hh * 0.3f; val r = max(mw * 0.9f, dMax * 4f)   // le menton descend puis le cou reste en place
+        val lu = max(hh * 0.6f, uMax * 4f)
+        val rx0 = floor(cx - b).toInt().coerceAtLeast(0); val rx1 = ceil(cx + b).toInt().coerceAtMost(w)
+        val ry0 = floor(yl - hh * 0.5f - lu - 1).toInt().coerceAtLeast(0); val ry1 = ceil(yl + hh * 0.5f + q0 + r + 1).toInt().coerceAtMost(h)
+        val rw = rx1 - rx0; val rh = ry1 - ry0
+        if (rw < 4 || rh < 4) return null
+        // Ligne des lèvres colonne par colonne (bouche en V, sourire, bec courbe) : le pixel le plus sombre près de la ligne
+        // du milieu, lissé ; l'ouverture suit la vraie forme de la bouche au lieu d'un trait droit.
+        val brut = FloatArray(rw) { j ->
+            val x = rx0 + j
+            if (abs(x + 0.5f - cx) > a) yl else {
+                val ya = (yl - hh * 0.5f).toInt().coerceIn(0, h - 1); val yb = (yl + hh * 0.5f).toInt().coerceIn(ya, h - 1)
+                var meilleure = yl; var plusSombre = Float.MAX_VALUE
+                for (y in ya..yb) {
+                    val v = lum(px[y * w + x]) + abs(y + 0.5f - yl) / hh * 0.08f
+                    if (v < plusSombre - 1e-4f) { plusSombre = v; meilleure = y + 0.5f }
+                }
+                meilleure
+            }
+        }
+        val rayon = max(1, (mw / 10).toInt())
+        val lig = FloatArray(rw) { j ->
+            var somme = 0f; var n = 0
+            for (t in j - rayon..j + rayon) if (t in 0 until rw) { somme += brut[t]; n++ }
+            somme / n
+        }
+        fun levre(dx: Float) = (1f - (dx / a) * (dx / a)).let { if (it <= 0f) 0f else it.pow(0.6f) }
+        fun machoire(dx: Float) = (abs(dx) / b).let { if (it >= 1f) 0f else cos(it * PI.toFloat() / 2).let { c -> c * c } }
+        fun source(x: Int, s: Float): Int {
+            val f = (s - 0.5f).coerceIn(0f, h - 1f)
+            val r0 = f.toInt().coerceAtMost(h - 1); val r1 = (r0 + 1).coerceAtMost(h - 1)
+            return melange(px[r0 * w + x], px[r1 * w + x], f - r0)
+        }
+        val sombre = (0xff shl 24) or (34 shl 16) or (8 shl 8) or 12
+        val langue = (0xff shl 24) or (128 shl 16) or (38 shl 8) or 48
+        val out = IntArray(rw * rh); val al = FloatArray(rw * rh)
+        for (y in ry0 until ry1) for (x in rx0 until rx1) {
+            val i = (y - ry0) * rw + (x - rx0)
+            val dx = x + 0.5f - cx; val yc = y + 0.5f
+            val ly = lig[x - rx0]
+            val lv = levre(dx)
+            val (s, deplacement, bord) = if (yc >= ly) {
+                val q = yc - ly
+                val t = lisse(q / l)
+                val forme = lv * (1 - t) + max(lv, machoire(dx)) * t
+                val dd = d * forme * (1f - lisse((q - q0) / r))
+                Triple(yc - dd, dd, (yc - dd) - ly)
+            } else {
+                val uu = u * lv * (1f - lisse((ly - yc) / lu))
+                Triple(yc + uu, uu, ly - (yc + uu))
+            }
+            // Intérieur de la bouche là où l'image « s'ouvre » (bord adouci sur un pixel), nul là où elle ne s'ouvre pas (coins).
+            val cavite = (0.5f - bord).coerceIn(0f, 1f) * ((d + u) * lv).coerceIn(0f, 1f)
+            val pixel = if (cavite >= 1f) 0 else source(x, s)
+            out[i] = if (cavite <= 0f) pixel else {
+                val haut = ly - u * lv; val bas = ly + d * lv
+                val f = if (bas - haut > 0.5f) ((yc - haut) / (bas - haut)).coerceIn(0f, 1f) else 0.5f
+                val interieur = melange(sombre, langue, lisse((f - 0.55f) / 0.45f) * lv)
+                if (cavite >= 1f) interieur else melange(pixel, interieur, cavite)
+            }
+            al[i] = max(lisse(deplacement / 1.5f), cavite)
+        }
+        return Ouverture(rx0, ry0, rw, rh, out, al)
+    }
+
+    /**
+     * Boîte de la bouche dans la réponse de Gemini ({"bouche": [ymin, xmin, ymax, xmax]} sur 0…1000, ou « box_2d »),
+     * en pixels d'une image [w] × [h] : (x0, y0, x1, y1). null si absente ou invraisemblable (minuscule, énorme).
+     */
+    internal fun boiteBouche(reponse: String, w: Int, h: Int): IntArray? {
+        val m = Regex("\\[\\s*(-?[0-9.]+)\\s*,\\s*(-?[0-9.]+)\\s*,\\s*(-?[0-9.]+)\\s*,\\s*(-?[0-9.]+)\\s*]").find(reponse) ?: return null
+        val v = m.groupValues.drop(1).map { it.toFloatOrNull() ?: return null }
+        if (v.any { it < 0f || it > 1000f }) return null
+        val (ymin, xmin, ymax, xmax) = v
+        val x0 = (min(xmin, xmax) / 1000f * w).toInt(); val x1 = ceil(max(xmin, xmax) / 1000f * w).toInt().coerceAtMost(w)
+        val y0 = (min(ymin, ymax) / 1000f * h).toInt(); val y1 = ceil(max(ymin, ymax) / 1000f * h).toInt().coerceAtMost(h)
+        val mw = x1 - x0; val mh = y1 - y0
+        if (mw < 6 || mh < 1 || mw > w * 0.6f || mh > h * 0.4f) return null
+        return intArrayOf(x0, y0, x1, y1)
+    }
+
+    /**
+     * Bouche de l'avatar dessinée sur sa pose [fermee] (sans générateur d'images, donc sans quota) : grande ouverte et
+     * entrouverte, posées exactement à la place de la bouche. [boite] en pixels de l'image ; null si impossible.
+     */
+    fun boucheDessinee(fermee: File, boite: IntArray): Bouche? = runCatching {
+        val a = BitmapFactory.decodeFile(fermee.absolutePath) ?: return null
+        val w = a.width; val h = a.height
+        val px = IntArray(w * h)
+        a.getPixels(px, 0, w, 0, 0, w, h)
+        val yl = ligneDesLevres(px, w, h, boite)
+        fun morceau(o: Ouverture) = Bitmap.createBitmap(IntArray(o.pixels.size) { i ->
+            (o.pixels[i] and 0x00ffffff) or ((o.alpha[i] * 255).toInt().coerceIn(0, 255) shl 24)
+        }, o.largeur, o.hauteur, Bitmap.Config.ARGB_8888)
+        val grande = ouvrirBouche(px, w, h, boite, 1f, yl) ?: return null
+        val mi = ouvrirBouche(px, w, h, boite, 0.5f, yl)
+        Bouche(morceau(grande), (grande.x0 + grande.largeur / 2f) / w * 2f - 1f, 1f - (grande.y0 + grande.hauteur / 2f) / h * 2f,
+            mi?.takeIf { it.largeur == grande.largeur && it.hauteur == grande.hauteur }?.let { morceau(it) })
+    }.getOrNull()
 
     /**
      * Compare la pose « bouche fermée » et sa jumelle « bouche ouverte » : si seule la bouche change, renvoie le morceau à
@@ -424,14 +612,14 @@ object MontagePro {
 
     /** Bouche de l'avatar : le morceau « bouche ouverte » n'apparaît que quand la voix parle. */
     @OptIn(UnstableApi::class)
-    class OverlayBouche(private val b: Bouche, private val etats: BooleanArray, private val debutUs: Long) : BitmapOverlay() {
+    class OverlayBouche(private val b: Bouche, private val niveaux: ByteArray, private val debutUs: Long) : BitmapOverlay() {
         private var premier: Long? = null
         private val vide = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
         private val reglages = OverlaySettings.Builder().setBackgroundFrameAnchor(b.centreX, b.centreY).build()
         private fun global(t: Long): Long { val p = premier ?: t.also { premier = it }; return if (debutUs > 0 && p >= debutUs - 100_000) t else t + debutUs }
         override fun getBitmap(presentationTimeUs: Long): Bitmap {
             val k = (global(presentationTimeUs) / 1000 / PAS_MS).toInt()
-            return if (k in etats.indices && etats[k]) b.patch else vide
+            return when (if (k in niveaux.indices) niveaux[k].toInt() else 0) { 0 -> vide; 1 -> b.miOuverte ?: b.patch; else -> b.patch }
         }
         override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings = reglages
     }

@@ -163,7 +163,28 @@ object Montage {
     private data class Storyboard(val titre: String, val analyse: String, val plans: List<Plan>, val voixOff: String, val musique: String, val paroles: String, val legende: String,
                                   val signature: String = "", val bandeau: String = "")
     /** Réglages du montage « pro » (voir [MontagePro]). */
-    private class Pro(val enveloppe: FloatArray?, val etatsBouche: BooleanArray?, val bouches: Map<String, MontagePro.Bouche>, val avatar: Boolean, val effetsSonores: File?)
+    private class Pro(val enveloppe: FloatArray?, val niveauxBouche: ByteArray?, val bouches: Map<String, MontagePro.Bouche>, val avatar: Boolean, val effetsSonores: File?)
+
+    private const val CONSIGNE_BOUCHE = "Repère la BOUCHE du personnage principal de cette image (lèvres, gueule ou bec), fermée. Réponds en JSON : " +
+        "{\"bouche\": [ymin, xmin, ymax, xmax]} — boîte serrée autour de la bouche seule : d'une commissure à l'autre, de la lèvre du haut " +
+        "à la lèvre du bas ; pour un oiseau : le bec entier ; pour un animal : la ligne de la gueule sous la truffe (pas la truffe). " +
+        "Coordonnées normalisées de 0 à 1000 par rapport à toute l'image. Si aucune bouche n'est visible (vu de dos, bouche cachée) : {\"bouche\": null}."
+
+    /** Gemini repère la bouche (ou le bec) du personnage sur [pose] : (x0, y0, x1, y1) en pixels de l'image ; null sinon. */
+    private suspend fun localiserBouche(app: JarvisApp, pose: File): IntArray? = withContext(Dispatchers.IO) {
+        if (app.store.geminiKeys.none { it.isNotBlank() }) return@withContext null
+        val b = runCatching { android.graphics.BitmapFactory.decodeFile(pose.absolutePath) }.getOrNull() ?: return@withContext null
+        val w = b.width; val h = b.height
+        val octets = runCatching {
+            val e = 1024f / max(w, h)
+            val r = if (e < 1f) Bitmap.createScaledBitmap(b, max(1, (w * e).toInt()), max(1, (h * e).toInt()), true) else b
+            java.io.ByteArrayOutputStream().also { r.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+        }.getOrNull() ?: return@withContext null
+        val rep = runCatching {
+            app.llm.gemini.visionJson("Tu repères précisément des éléments dans une image. Réponds uniquement par l'objet JSON demandé.", octets, "image/jpeg", CONSIGNE_BOUCHE)
+        }.getOrNull() ?: return@withContext null
+        MontagePro.boiteBouche(rep, w, h)
+    }
 
     /** Un morceau de la timeline : vidéo (de [debutMs], rognée à [dureeMs]) ou image affichée [dureeMs]. */
     private data class Segment(val fichier: File, val image: Boolean, val dureeMs: Long, val texte: String, val debutMs: Long = 0)
@@ -348,9 +369,11 @@ object Montage {
         // Plans voulus en image (symbole, allégorie) mais remplis par une photo ou un plan libre de droits : hors sujet probable.
         var imagesVoulues = 0
         var horsSujet = 0
-        var raisonImages = ""
-        // Après un refus pour quota, inutile de redemander une image IA à chaque plan.
-        var imagesIaEpuisees = !cfOk
+        // Comptes Cloudflare tous hors service dès le départ (quota du jour, jeton refusé) : la raison exacte, compte par compte.
+        val cfHorsService = cfOk && ImageGen.cloudflareHorsService(app)
+        var raisonImages = if (cfHorsService) ImageGen.etatCloudflare(app) else ""
+        // Plus aucun compte Cloudflare utilisable aujourd'hui : inutile de redemander une image IA à chaque plan.
+        var imagesIaEpuisees = !cfOk || cfHorsService
         // Images refusées par le filtre automatique de Cloudflare, et poses où le personnage était méconnaissable.
         var imagesFiltrees = 0
         var posesRatees = 0
@@ -394,8 +417,9 @@ object Montage {
             f.also { if (modeleMontage == null && refsPerso.isEmpty()) modeleMontage = ImageGen.reference(it, File(travail, "modele_montage.jpg")) }
         }.onFailure {
             if (it.message == "personnage méconnaissable") return@onFailure
-            if (raisonImages.isBlank()) raisonImages = it.message?.take(220).orEmpty()
-            if (Regex("(?i)quota|épuisé|allocation|aucun compte|jeton").containsMatchIn(it.message.orEmpty())) imagesIaEpuisees = true
+            // Seulement quand AUCUN compte ne peut plus servir (pas sur un seul compte refusé : les autres continuent).
+            if (ImageGen.cloudflareHorsService(app)) { imagesIaEpuisees = true; raisonImages = it.message?.take(400).orEmpty() }
+            else if (raisonImages.isBlank()) raisonImages = it.message?.take(400).orEmpty()
         }.getOrNull()?.also { imagesParPlan[rang] = it }
         // Personnage demandé mais pas de nouvelle image possible (quota du jour) : son image enregistrée, plutôt qu'une image
         // de la banque où il n'est pas.
@@ -456,7 +480,7 @@ object Montage {
             }
             val noms = personnagesDemande.joinToString(" et ") { it.nom }
             if (personnageFige > 0) echecs += "$noms : son image enregistrée est reprise telle quelle dans $personnageFige plan${if (personnageFige > 1) "s" else ""} " + when {
-                imagesIaEpuisees -> "(quota d'images du jour épuisé — réessaie après minuit UTC, 1 h en hiver, pour des poses variées)"
+                imagesIaEpuisees -> "(plus aucun compte Cloudflare utilisable pour de nouvelles poses aujourd'hui — détail ci-dessous)"
                 posesRatees > 0 -> "(nouvelle pose ratée : il était redessiné méconnaissable)"
                 else -> "(nouvelle pose refusée par le générateur d'images)"
             }
@@ -675,24 +699,44 @@ object Montage {
 
         // 4b. Montage pro (TikTok) : bouche de l'avatar synchronisée, sons (impact, whoosh), nappe d'ambiance discrète.
         val bouches = HashMap<String, MontagePro.Bouche>()
-        val etatsBouche = if (avatar != null && enveloppe != null) MontagePro.etatsBouche(enveloppe) else null
-        if (avatar != null && etatsBouche != null) {
+        val niveauxBouche = if (avatar != null && enveloppe != null) MontagePro.niveauxBouche(enveloppe) else null
+        if (avatar != null && niveauxBouche != null) {
             val poses = segments.filter { it.image }.map { it.fichier }.distinct().take(POSES_AVATAR)
+            // 1. Bouche DESSINÉE par JARVIS sur la pose elle-même : Gemini repère la bouche (ou le bec), la mâchoire s'abaisse et
+            //    l'intérieur apparaît, entrouverte ou grande ouverte selon la syllabe. Sans quota d'images, l'image reste
+            //    exactement la même (aucun carré, aucune couleur qui change).
+            // 2. Bouche introuvable : jumelle « bouche ouverte » dessinée par l'IA (Cloudflare), si un compte peut encore servir.
+            var iaPossible = ImageGen.cloudflareUtilisable(app)
+            var raisonIa = if (iaPossible) "" else ImageGen.etatCloudflare(app)
+            var introuvables = 0
             for ((k, pose) in poses.withIndex()) {
-                if (!ImageGen.disponible(app)) break
+                verifierAnnulation()
                 progres("👄 Bouche de ${avatar.nom} : pose ${k + 1}/${poses.size}…")
-                val ref = ImageGen.reference(pose, File(travail, "ref_bouche_$k.jpg")) ?: continue
-                val ouverte = runCatching {
-                    ImageGen.generate(app, "Exact same image: same character, same pose, same framing, same background, same lighting and colours. " +
-                        "The ONLY change: the mouth (or beak) is wide open as if saying « A ». Nothing else changes.",
-                        "flux-2-klein-4b", if (vertical) 768 else 1344, if (vertical) 1344 else 768, huggingFace = false, references = listOf(ref),
-                        coffre = false, referencesObligatoires = true).first
-                }.getOrNull() ?: continue
-                withContext(Dispatchers.IO) { MontagePro.bouche(pose, ouverte) }?.let { bouches[pose.absolutePath] = it }
+                val boite = localiserBouche(app, pose)
+                var b: MontagePro.Bouche? = boite?.let { withContext(Dispatchers.IO) { MontagePro.boucheDessinee(pose, it) } }
+                if (b == null && iaPossible) {
+                    val ref = ImageGen.reference(pose, File(travail, "ref_bouche_$k.jpg"))
+                    val ouverte = if (ref == null) null else runCatching {
+                        ImageGen.generate(app, "Exact same image: same character, same pose, same framing, same background, same lighting and colours. " +
+                            "The ONLY change: the mouth (or beak) is wide open as if saying « A ». Nothing else changes.",
+                            "flux-2-klein-4b", if (vertical) 768 else 1344, if (vertical) 1344 else 768, huggingFace = false, references = listOf(ref),
+                            coffre = false, referencesObligatoires = true).first
+                    }.onFailure { e ->
+                        if (!ImageGen.cloudflareUtilisable(app)) { iaPossible = false; raisonIa = e.message?.take(300).orEmpty() }
+                    }.getOrNull()
+                    b = ouverte?.let { withContext(Dispatchers.IO) { MontagePro.bouche(pose, it) } }
+                }
+                if (b == null && boite == null) introuvables++
+                b?.let { bouches[pose.absolutePath] = it }
             }
-            if (bouches.isEmpty()) echecs += "bouche de ${avatar.nom} : pas de version « bouche ouverte » exploitable (quota d'images ou pose trop différente) — " +
-                "il bouge au rythme de sa voix, bouche fermée"
-            else if (bouches.size < poses.size) echecs += "bouche de ${avatar.nom} synchronisée sur ${bouches.size} pose${if (bouches.size > 1) "s" else ""} sur ${poses.size}"
+            val sansGemini = app.store.geminiKeys.none { it.isNotBlank() }
+            if (bouches.isEmpty()) echecs += "bouche de ${avatar.nom} : impossible de l'animer — " + when {
+                sansGemini -> "pas de clé Gemini pour repérer sa bouche et la dessiner" + (if (raisonIa.isNotBlank()) ", ni d'image IA « bouche ouverte » ($raisonIa)" else "")
+                introuvables > 0 -> "sa bouche n'a pas été repérée sur ses poses (vu de dos, bouche cachée ?)"
+                else -> "aucune version « bouche ouverte » exploitable"
+            } + " ; il bouge au rythme de sa voix, bouche fermée"
+            else if (bouches.size < poses.size) echecs += "bouche de ${avatar.nom} synchronisée sur ${bouches.size} pose${if (bouches.size > 1) "s" else ""} sur ${poses.size}" +
+                (if (introuvables > 0) " (bouche non repérée sur les autres)" else "")
         }
         val totalFinal = segments.sumOf { it.dureeMs }
         val coupes = segments.runningFold(0L) { acc, sg -> acc + sg.dureeMs }.drop(1).dropLast(1)
@@ -759,7 +803,7 @@ object Montage {
                     // Bandeau : du texte à l'écran, donc seulement quand tu as demandé du texte.
                     bandeau = if ((avecTexte || texteDansImages) && d.tiktok && d.textes) sb.bandeau.ifBlank { if (d.suitLaChaine) app.store.tiktokBandeau.value.trim() else "" } else "",
                     logiciel = logiciel, portrait = portrait, texteDansImages = texteDansImages, hevc = hevc,
-                    pro = if (pro) Pro(enveloppe, etatsBouche, bouches, avatar != null, if (avecSon) effetsSonores else null) else null)
+                    pro = if (pro) Pro(enveloppe, niveauxBouche, bouches, avatar != null, if (avecSon) effetsSonores else null) else null)
             }
             if (r.isFailure) {
                 val raison = r.exceptionOrNull()?.let { e -> (e.message ?: e.javaClass.simpleName) + (e.cause?.message?.let { " ($it)" } ?: "") }.orEmpty()
@@ -1453,8 +1497,8 @@ object Montage {
             debutMs += s.dureeMs
             val effets = mutableListOf<Effect>()
             // Bouche de l'avatar : posée sur l'image d'origine, AVANT le cadrage et les mouvements (elle suit le zoom).
-            if (pro?.etatsBouche != null && s.image) pro.bouches[s.fichier.absolutePath]?.let { b ->
-                effets += OverlayEffect(ImmutableList.of<androidx.media3.effect.TextureOverlay>(MontagePro.OverlayBouche(b, pro.etatsBouche, debutUs)))
+            if (pro?.niveauxBouche != null && s.image) pro.bouches[s.fichier.absolutePath]?.let { b ->
+                effets += OverlayEffect(ImmutableList.of<androidx.media3.effect.TextureOverlay>(MontagePro.OverlayBouche(b, pro.niveauxBouche, debutUs)))
             }
             effets += presentation
             // Étalonnage : un peu plus de contraste et de couleur (rendu « pro »).

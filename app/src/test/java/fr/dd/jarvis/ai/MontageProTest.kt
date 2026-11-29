@@ -134,4 +134,82 @@ class MontageProTest {
         assertNull(Stock.avecCles(listOf("cle-C-0000000000000", "cle-D-0000000000000"), true) { c -> essayees += c; 500 to null })
         assertEquals(1, essayees.size)
     }
+    /** Visage synthétique 120 × 160 : peau, lèvres (rangées 54-65), ligne des lèvres sombre (rangée 59), repère bleu (rangée 80). */
+    private fun visage(): IntArray {
+        val w = 120; val h = 160
+        fun rgb(r: Int, g: Int, b: Int) = (0xff shl 24) or (r shl 16) or (g shl 8) or b
+        return IntArray(w * h) { i ->
+            val x = i % w; val y = i / w
+            when {
+                y == 59 && x in 40..80 -> rgb(120, 40, 40)
+                y in 54..65 && x in 40..80 -> rgb(200, 100, 100)
+                y == 80 && x in 30..90 -> rgb(20, 40, 230)
+                else -> rgb(230, 190, 160)
+            }
+        }
+    }
+    private fun lumi(p: Int) = (((p shr 16) and 0xff) * 0.3f + ((p shr 8) and 0xff) * 0.59f + (p and 0xff) * 0.11f) / 255f
+
+    @Test fun boucheDessineeSansGenerateur() {
+        val w = 120; val h = 160
+        val px = visage()
+        val boite = intArrayOf(40, 54, 80, 66)
+        assertEquals(59.5f, MontagePro.ligneDesLevres(px, w, h, boite), 0.01f)
+        val o = MontagePro.ouvrirBouche(px, w, h, boite, 1f)!!
+        val mi = MontagePro.ouvrirBouche(px, w, h, boite, 0.5f)!!
+        // Même zone retouchée, quelle que soit l'ouverture (les deux morceaux se posent au même endroit).
+        assertEquals(listOf(o.x0, o.y0, o.largeur, o.hauteur), listOf(mi.x0, mi.y0, mi.largeur, mi.hauteur))
+        fun pixel(a: MontagePro.Ouverture, x: Int, y: Int) = a.pixels[(y - a.y0) * a.largeur + (x - a.x0)]
+        fun opacite(a: MontagePro.Ouverture, x: Int, y: Int) = a.alpha[(y - a.y0) * a.largeur + (x - a.x0)]
+        // Grande ouverte : intérieur sombre au milieu, sous la ligne des lèvres.
+        assertTrue(lumi(pixel(o, 60, 65)) < 0.15f)
+        assertTrue(lumi(pixel(o, 60, 68)) < 0.3f)
+        assertTrue(opacite(o, 60, 65) > 0.99f)
+        // Entrouverte : plus petite (lèvre du bas déjà là en 68), mais ouverte quand même.
+        assertTrue(lumi(pixel(mi, 60, 68)) > 0.4f)
+        assertTrue(lumi(pixel(mi, 60, 63)) < 0.15f)
+        // Coins de la bouche : fermés (ligne des lèvres intacte).
+        assertEquals(px[59 * w + 40], pixel(o, 40, 59))
+        // Le menton descend : le repère bleu (rangée 80) se retrouve plus bas au milieu, pas sur les côtés.
+        fun bleuite(p: Int) = (p and 0xff) - ((p shr 16) and 0xff)
+        val bleu = (o.y0 until o.y0 + o.hauteur).maxByOrNull { y -> bleuite(pixel(o, 60, y)) }!!
+        assertTrue("repère en $bleu", bleu in 88..97 && bleuite(pixel(o, 60, bleu)) > 40)
+        assertTrue((pixel(o, 30, 80) and 0xff) > 150)
+        // Bords de la zone : transparents (aucun carré, aucune couture).
+        for (x in 0 until o.largeur) { assertTrue(o.alpha[x] < 0.05f); assertTrue(o.alpha[(o.hauteur - 1) * o.largeur + x] < 0.05f) }
+        for (y in 0 until o.hauteur) { assertTrue(o.alpha[y * o.largeur] < 0.05f); assertTrue(o.alpha[y * o.largeur + o.largeur - 1] < 0.05f) }
+        // Boîte impossible : rien.
+        assertNull(MontagePro.ouvrirBouche(px, w, h, intArrayOf(40, 54, 43, 56)))
+        assertNull(MontagePro.ouvrirBouche(px, w, h, intArrayOf(40, 54, 200, 66)))
+    }
+
+    @Test fun boiteDeLaBoucheLueDansLaReponse() {
+        assertEquals(listOf(400, 450, 600, 500), MontagePro.boiteBouche("{\"bouche\": [450, 400, 500, 600]}", 1000, 1000)!!.toList())
+        assertEquals(listOf(200, 450, 300, 500), MontagePro.boiteBouche("[{\"box_2d\": [450, 400, 500, 600], \"label\": \"mouth\"}]", 500, 1000)!!.toList())
+        assertNull(MontagePro.boiteBouche("{\"bouche\": null}", 1000, 1000))
+        assertNull(MontagePro.boiteBouche("{\"bouche\": [0, 0, 900, 1000]}", 1000, 1000))        // toute l'image : invraisemblable
+        assertNull(MontagePro.boiteBouche("{\"bouche\": [450, 400, 451, 402]}", 1000, 1000))     // minuscule
+    }
+
+    @Test fun boucheSOuvrePeuAPeu() {
+        val v = voix(500 to false, 1_500 to true, 500 to false)
+        val env = MontagePro.enveloppePcm(v, sr)
+        val n = MontagePro.niveauxBouche(env)
+        val e = MontagePro.etatsBouche(env)
+        assertEquals(e.size, n.size)
+        for (k in n.indices) assertEquals("pas $k", e[k], n[k] > 0)
+        assertTrue("grande ouverte sur les syllabes", n.count { it.toInt() == 2 } > 10)
+        assertTrue("entrouverte en montant / retombant", n.count { it.toInt() == 1 } > 5)
+    }
+
+    @Test fun comptesCloudflareCompteParCompte() {
+        val r = ImageGen.bilan(3, listOf(1, 3), mapOf(2 to ("abc123" to "Cloudflare 401 (authentification refusée). Ce n'est pas un jeton API valide")), null, "01:00")
+        assertTrue(r, r.contains("compte Cloudflare n° 2 (abc123…) refusé : Ce n'est pas un jeton API valide"))
+        assertTrue(r, r.contains("quota du jour épuisé sur les comptes n° 1, 3"))
+        assertTrue(ImageGen.bilan(2, listOf(1, 2), emptyMap(), null, "01:00").contains("tes 2 comptes"))
+        assertEquals("Cloudflare 500 : panne", ImageGen.bilan(2, emptyList(), emptyMap(), "Cloudflare 500 : panne", "01:00"))
+        assertEquals("aucun compte Cloudflare", ImageGen.bilan(0, emptyList(), emptyMap(), null, "01:00"))
+        assertTrue(ImageGen.refusFiltre("Cloudflare 400 : {\"errors\":[{\"message\":\"AiError: Input prompt contains NSFW content (flagged)\"}]}"))
+        assertFalse(ImageGen.refusFiltre("Cloudflare 401 (authentification refusée). Ce n'est pas un jeton API valide"))
+    }
 }
