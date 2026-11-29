@@ -269,6 +269,11 @@ object Montage {
 
     // ------------------------------------------------------------------ un montage complet
 
+    /**
+     * Fabrique la vidéo. ATTENTION : garder cette fonction découpée en fonctions locales (rassemblerPlans, preparerBouches,
+     * essayerExports…) : d'un seul bloc elle dépassait 80 000 instructions et D8 la compilait de travers — Android la
+     * refusait au lancement (« Verifier rejected class … Montage.creer »). tools/verif_dex.py le contrôle dans le build.
+     */
     private suspend fun creer(app: JarvisApp, d: Demande, k: Int, n: Int, progres: (String) -> Unit): String {
         val ms = d.dureeS * 1000L
         // TikTok/Reels/Shorts sont toujours rendus en 9:16, même si le modèle transmet par erreur « horizontal ».
@@ -321,7 +326,7 @@ object Montage {
         val heros = personnagesDemande.firstOrNull()
         // 1b. Signature de la chaîne (ouverture et fin) : tes images / vidéos, sinon une image générée (Cloudflare, gratuit).
         // Personnage demandé : c'est LUI en ouverture et en fin (jamais un autre phénix de la chaîne).
-        val signature: List<Pair<File, Boolean>> = when {
+        suspend fun faireSignature(): List<Pair<File, Boolean>> = when {
             heros != null && (d.signature.isNotBlank() || (d.style.isNotBlank() && sb.signature.isNotBlank())) -> {
                 progres("🎨 Ouverture et fin avec ${heros.nom}…")
                 val ref = File(heros.reference).takeIf { it.isFile }
@@ -346,6 +351,7 @@ object Montage {
             d.style.isNotBlank() && sb.signature.isNotBlank() -> { echecs += "image de signature : ajoute un compte Cloudflare ou ton jeton Hugging Face (Réglages › IA › Images & vidéo), ou tes images dans Réglages › TikTok"; emptyList() }
             else -> emptyList()
         }
+        val signature = faireSignature()
         // 2a. Un média par plan du scénario, gratuit : image générée (Cloudflare) pour un symbole ou une allégorie (« phénix
         // tricolore au-dessus de Paris »), plan réel libre de droits (Pixabay / Pexels) pour une scène filmable.
         // « mixte » : images ET plans libres de droits demandés par toi (Pixabay accepté, pas de garde-fou hors sujet).
@@ -460,6 +466,8 @@ object Montage {
             if (clip != null && f != null) credits += clip
             return f
         }
+        // (Fonction locale : compilée à part, pour que creer reste d'une taille que le vérificateur d'Android accepte.)
+        suspend fun rassemblerPlans(): String? {
         if (manqueTotal > 0 && modePlans != "ia" && (Stock.disponible(app) || cfOk)) {
             val nb = if (d.tiktok) ceil(manqueTotal / 4000.0).toInt().coerceIn(1, 12) else max(1, ceil(manqueTotal / 4000.0).toInt())
             for (i in 0 until nb) {
@@ -513,11 +521,15 @@ object Montage {
                 return horsSujetMessage(raisonImages, horsSujet, imagesVoulues, d.sujet)
             }
         }
+        return null
+        }
+        rassemblerPlans()?.let { return it }
         // 2b. Vraie animation IA des images (Hugging Face Wan 2.2, quota GPU gratuit du jour : 3 images au plus, 10 min
         // en tout) ; une image non animée l'est au montage (zoom / travelling).
         // Avatar : pas d'animation IA (elle fait bouger la bouche au hasard) ; sa bouche suit la voix au montage.
         val aAnimer = if (avatar != null) emptyList() else medias.filter { it.image }.take(3)
         var animees = 0
+        suspend fun animerImages() {
         if (aAnimer.isNotEmpty() && d.tiktok && modePlans != "stock") {
             if (!HfJetons.configure(app)) echecs += "animation IA des images : ajoute ton jeton Hugging Face gratuit (Réglages › IA › Images & vidéo) pour de vraies images animées"
             else {
@@ -544,12 +556,14 @@ object Montage {
                 }
             }
         }
+        }
+        animerImages()
         // Plans trouvés (images ou réels) : ils couvrent toute la durée, sans compléter par une IA vidéo payante
         // (fal.ai) ou sans quota gratuit (Gemini). L'IA vidéo ne sert qu'en l'absence de tout plan.
         val clipsStock = medias
         val manque = if (modePlans == "stock" || modePlans == "images" || (modePlans == "auto" && medias.isNotEmpty())) 0L else manqueTotal
         val iaPossible = ImageToVideoGen.disponible(app) || HfJetons.configure(app) || VideoProviderGen.disponible(app)
-        val clipsIa = if (manque > 0 && iaPossible) {
+        suspend fun plansIa(): List<Triple<Int, File, String>> = if (manque > 0 && iaPossible) {
             val nb = max(1, ceil(manque / 5000.0).toInt())
             val dureeClip = (manque / 1000.0 / nb).coerceIn(2.0, 5.0)
             // Les plans IA prennent la suite des médias existants et des plans libres de droits dans le scénario.
@@ -613,6 +627,7 @@ object Montage {
                 }
             }).filterNotNull().sortedBy { it.first }.also { minuteur.cancel() }
         } else emptyList()
+        val clipsIa = plansIa()
         verifierAnnulation()
 
         // 3. Timeline exacte : existants puis plans IA, en boucle si besoin, dernier morceau rogné pour tomber juste.
@@ -654,7 +669,7 @@ object Montage {
         }
         val phrases = SousTitres.phrases(texteVoix)
         // 1) Voix naturelle Gemini (narrateur grave et engagé), en une fois : les sous-titres suivent la longueur des phrases.
-        val voixNaturelle: Pair<File, Long>? = if (phrases.isNotEmpty() && app.store.geminiKeys.any { it.isNotBlank() && !KeyRing.estCleOpenAi(it) }) {
+        suspend fun faireVoixNaturelle(): Pair<File, Long>? = if (phrases.isNotEmpty() && app.store.geminiKeys.any { it.isNotBlank() && !KeyRing.estCleOpenAi(it) }) {
             progres("🗣️ Voix off (voix naturelle)…")
             runCatching { withContext(Dispatchers.IO) { fr.dd.jarvis.voice.VoixNaturelle.enregistrement(app, phrases.joinToString(" "),
                 d.voixAvatar.ifBlank { VOIX_MONTAGE }, if (d.avatar.isNotBlank() && d.styleAvatar.isNotBlank()) d.styleAvatar else styleVoix(d)) } }
@@ -665,13 +680,17 @@ object Montage {
                     f to a.pcm.size * 1000L / (a.frequence.toLong() * a.canaux * 2)
                 }
         } else null
+        val voixNaturelle = faireVoixNaturelle()
         // 2) Sinon la synthèse vocale du téléphone, phrase par phrase (durée exacte de chaque phrase).
-        val voixPhrases = if (voixNaturelle == null && phrases.isNotEmpty()) { progres("🗣️ Voix off…"); synthesePhrases(app, phrases, travail) } else emptyList()
+        suspend fun faireVoixPhrases() = if (voixNaturelle == null && phrases.isNotEmpty()) { progres("🗣️ Voix off…"); synthesePhrases(app, phrases, travail) } else emptyList()
+        val voixPhrases = faireVoixPhrases()
         // 3) Dernier recours : voix de Google Traduction (gratuite), morceau par morceau.
-        val voixGoogle = if (voixNaturelle == null && voixPhrases.isEmpty() && phrases.isNotEmpty()) { progres("🗣️ Voix off (Google)…"); voixGoogle(phrases, travail) } else emptyList()
-        val voix: List<File> = voixNaturelle?.let { listOf(it.first) } ?: voixPhrases.map { it.first }.ifEmpty { voixGoogle.map { it.second } }.ifEmpty {
+        suspend fun faireVoixGoogle() = if (voixNaturelle == null && voixPhrases.isEmpty() && phrases.isNotEmpty()) { progres("🗣️ Voix off (Google)…"); voixGoogle(phrases, travail) } else emptyList()
+        val voixGoogle = faireVoixGoogle()
+        suspend fun faireVoix(): List<File> = voixNaturelle?.let { listOf(it.first) } ?: voixPhrases.map { it.first }.ifEmpty { voixGoogle.map { it.second } }.ifEmpty {
             if (texteVoix.isNotBlank()) listOfNotNull(synthese(app, texteVoix, File(travail, "voix.wav"))) else emptyList()
         }
+        val voix = faireVoix()
         if (texteVoix.isNotBlank() && voix.isEmpty())
             echecs += "voix off : la synthèse vocale du téléphone n'a rien produit (vérifie Paramètres Android › Synthèse vocale : moteur Google et voix française installée)"
         // Voix off plus longue que la vidéo : la fin est allongée (dernier plan tenu plus longtemps) au lieu de couper la voix en
@@ -684,7 +703,8 @@ object Montage {
             echecs += "vidéo allongée de ${"%.1f".format(java.util.Locale.FRANCE, enPlus / 1000.0)} s pour que la voix off ne soit pas coupée"
         }
         // Enveloppe de la voix (10 ms) : sous-titres calés sur ses vraies pauses, bouche de l'avatar, rebond.
-        val enveloppe = if (voix.isNotEmpty()) withContext(Dispatchers.IO) { MontagePro.enveloppe(voix) } else null
+        suspend fun faireEnveloppe() = if (voix.isNotEmpty()) withContext(Dispatchers.IO) { MontagePro.enveloppe(voix) } else null
+        val enveloppe = faireEnveloppe()
         val reperes = when {
             !d.sousTitres || phrases.isEmpty() -> emptyList()
             voixNaturelle != null -> SousTitres.reperes(phrases, SousTitres.repartir(phrases, voixNaturelle.second).let { est ->
@@ -694,7 +714,7 @@ object Montage {
             voixGoogle.isNotEmpty() -> SousTitres.reperes(voixGoogle.map { it.first }, voixGoogle.map { it.third })
             else -> emptyList()
         }
-        val musique: File? = when (d.musique.trim().lowercase()) {
+        suspend fun faireMusique(): File? = when (d.musique.trim().lowercase()) {
             "aucune", "non", "false", "sans" -> null
             else -> {
                 val existant = if (d.musique.isNotBlank() && d.musique.lowercase() != "auto") resoudreSources(app, d.musique, travail).firstOrNull()?.first else null
@@ -712,10 +732,12 @@ object Montage {
                 } else null
             }
         }
+        val musique = faireMusique()
 
         // 4b. Montage pro (TikTok) : bouche de l'avatar synchronisée, sons (impact, whoosh), nappe d'ambiance discrète.
         val bouches = HashMap<String, MontagePro.Bouche>()
         val niveauxBouche = if (avatar != null && enveloppe != null) MontagePro.niveauxBouche(enveloppe) else null
+        suspend fun preparerBouches() {
         if (avatar != null && niveauxBouche != null) {
             val poses = segments.filter { it.image }.map { it.fichier }.distinct().take(POSES_AVATAR)
             // 1. Bouche DESSINÉE par JARVIS sur la pose elle-même : Gemini repère la bouche (ou le bec), la mâchoire s'abaisse et
@@ -754,14 +776,18 @@ object Montage {
             else if (bouches.size < poses.size) echecs += "bouche de ${avatar.nom} synchronisée sur ${bouches.size} pose${if (bouches.size > 1) "s" else ""} sur ${poses.size}" +
                 (if (introuvables > 0) " (bouche non repérée sur les autres)" else "")
         }
+        }
+        preparerBouches()
         val totalFinal = segments.sumOf { it.dureeMs }
         val coupes = segments.runningFold(0L) { acc, sg -> acc + sg.dureeMs }.drop(1).dropLast(1)
-        val effetsSonores = if (d.tiktok) runCatching {
+        suspend fun faireEffets(): File? = if (d.tiktok) runCatching {
             withContext(Dispatchers.IO) { MontagePro.ecrireMono(MontagePro.genererEffets(totalFinal, if (avatar != null) coupes.filterIndexed { i, _ -> i % 2 == 1 } else coupes), 44_100, File(travail, "effets.wav")) }
         }.getOrNull() else null
-        val fond = musique ?: if (d.tiktok && d.musique.trim().lowercase() !in setOf("aucune", "non", "false", "sans")) runCatching {
+        val effetsSonores = faireEffets()
+        suspend fun faireFond(): File? = musique ?: if (d.tiktok && d.musique.trim().lowercase() !in setOf("aucune", "non", "false", "sans")) runCatching {
             withContext(Dispatchers.IO) { MontagePro.ecrireMono(MontagePro.genererNappe(totalFinal), 22_050, File(travail, "nappe.wav")) }
         }.getOrNull() else null
+        val fond = faireFond()
 
         // 5. Montage (avec repli progressif si le téléphone refuse un effet).
         val nom = (if (d.tiktok) "tiktok_" else "video_") + System.currentTimeMillis() + ".mp4"
@@ -771,13 +797,16 @@ object Montage {
         // paysage + rotation) est choisi d'après ce que l'encodeur accepte vraiment, pour garder la pleine résolution.
         // Chaque export est vérifié (images abîmées, résolution) ; sinon il est refait autrement, le meilleur gardé.
         // Cadence : tout plan vidéo sous 23 images/s (TikTok le refuse) est d'abord converti en 30 images/s constants.
-        val convertis = HashMap<File, File>()
-        for ((k, sg) in segments.withIndex()) {
-            if (sg.image || (ipsVideo(sg.fichier) ?: 30.0) >= 23.0) continue
-            progres("🎞️ Mise à 30 images/s d'un plan…")
-            val c = convertis.getOrPut(sg.fichier) { runCatching { en30ips(app, sg.fichier, travail) }.getOrNull() ?: sg.fichier }
-            segments[k] = sg.copy(fichier = c)
+        suspend fun mettreA30ips() {
+            val convertis = HashMap<File, File>()
+            for ((k, sg) in segments.withIndex()) {
+                if (sg.image || (ipsVideo(sg.fichier) ?: 30.0) >= 23.0) continue
+                progres("🎞️ Mise à 30 images/s d'un plan…")
+                val c = convertis.getOrPut(sg.fichier) { runCatching { en30ips(app, sg.fichier, travail) }.getOrNull() ?: sg.fichier }
+                segments[k] = sg.copy(fichier = c)
+            }
         }
+        mettreA30ips()
         data class Essai(val avecTexte: Boolean, val avecSon: Boolean, val l: Int, val h: Int, val libelle: String, val logiciel: Boolean = true, val portrait: Boolean = true,
                          val texteDansImages: Boolean = false, val hevc: Boolean = false, val pro: Boolean = true, val forcer: Boolean = false)
         val (l720, h720) = if (vertical) 720 to 1280 else 1280 to 720
@@ -811,6 +840,7 @@ object Montage {
         var meilleurLibelle = ""
         var meilleurCote = 0
         var meilleurComplet = false
+        suspend fun essayerExports() {
         for (essai in essais) {
             val (avecTexte, avecSon, l, h, libelle, logiciel, portrait, texteDansImages, hevc) = essai
             val pro = essai.pro && d.tiktok && !texteDansImages && avecTexte
@@ -844,8 +874,11 @@ object Montage {
                 meilleurScore = score; meilleurAbimees = abimees; meilleurLibelle = libelle; meilleurCote = cote; meilleurComplet = complet
             }
         }
-        if (!ok && meilleur != null) {
-            meilleur.copyTo(sortie, overwrite = true)
+        }
+        essayerExports()
+        val meilleurFichier = meilleur
+        if (!ok && meilleurFichier != null) {
+            meilleurFichier.copyTo(sortie, overwrite = true)
             ok = true
             if (meilleurLibelle !in complets && !meilleurLibelle.startsWith("en ")) abandons = meilleurLibelle
             echecs += when {
@@ -870,12 +903,15 @@ object Montage {
         }
         // Brouillon TikTok : la vidéo part dans la boîte de réception TikTok (son tendance et publication dans l'appli).
         // TikTok exige 23 à 60 images/s : vérifié avant l'envoi (sinon refus « frame_rate_check_failed » après coup).
-        val cadence = withContext(Dispatchers.IO) { cadenceMoyenne(sortie) }
-        val envoi = when {
-            !(d.tiktok && d.brouillon) -> ""
-            cadence != null && (cadence < 23.0 || cadence > 60.5) -> "⚠️ Pas envoyée dans tes brouillons TikTok : la vidéo est à ${"%.1f".format(cadence)} images/s (TikTok exige 23 à 60)."
-            else -> runCatching { TikTok.envoyerBrouillon(app, sortie) }.getOrElse { "❌ Envoi en brouillon TikTok impossible : ${it.message}" }
+        suspend fun envoyerBrouillon(): String {
+            val cadence = withContext(Dispatchers.IO) { cadenceMoyenne(sortie) }
+            return when {
+                !(d.tiktok && d.brouillon) -> ""
+                cadence != null && (cadence < 23.0 || cadence > 60.5) -> "⚠️ Pas envoyée dans tes brouillons TikTok : la vidéo est à ${"%.1f".format(cadence)} images/s (TikTok exige 23 à 60)."
+                else -> runCatching { TikTok.envoyerBrouillon(app, sortie) }.getOrElse { "❌ Envoi en brouillon TikTok impossible : ${it.message}" }
+            }
         }
+        val envoi = envoyerBrouillon()
         return buildString {
             append("🎬 « ${sb.titre} » — ${d.dureeS} s, ${segments.size} plans")
             val pistes = listOfNotNull(if (voix.isNotEmpty() && abandons.isBlank()) "voix off" else null,
