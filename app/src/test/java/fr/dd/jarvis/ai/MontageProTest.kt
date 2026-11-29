@@ -108,4 +108,30 @@ class MontageProTest {
             assertFalse(MontagePro.enveloppe(emptyList()) != null)
         } finally { f.delete() }
     }
+
+    @Test fun masqueSansCarre() {
+        val w = 60; val h = 50
+        // Bouche au centre (gros écart), léger écart partout ailleurs (re-dessin, lumière).
+        val ecarts = FloatArray(w * h) { i -> val x = i % w; val y = i / w; if (x in 24..36 && y in 20..30) 0.5f else 0.04f }
+        val a = MontagePro.masque(ecarts, w, h)
+        assertTrue("bouche opaque", a[25 * w + 30] > 0.9f)
+        // Coins et bords : transparents (plus de carré visible).
+        for (k in listOf(0, w - 1, (h - 1) * w, w * h - 1, 25 * w, 25 * w + w - 1, 30, (h - 1) * w + 30)) assertTrue("bord $k = ${a[k]}", a[k] < 0.02f)
+        // Un léger écart uniforme ne pose rien.
+        assertTrue(MontagePro.masque(FloatArray(w * h) { 0.05f }, w, h).all { it < 0.01f })
+    }
+
+    @Test fun plusieursClesStock() {
+        val essayees = mutableListOf<String>()
+        // 1re clé : limite atteinte (429), 2e : réponse.
+        val j = Stock.avecCles(listOf("cle-A-0000000000000", "cle-B-0000000000000"), false) { c ->
+            essayees += c; if (c.startsWith("cle-A")) 429 to null else 200 to org.json.JSONObject("{\"ok\":true}")
+        }
+        assertEquals(listOf("cle-A-0000000000000", "cle-B-0000000000000"), essayees)
+        assertTrue(j!!.optBoolean("ok"))
+        // Panne du service (500) : les autres clés ne sont pas usées.
+        essayees.clear()
+        assertNull(Stock.avecCles(listOf("cle-C-0000000000000", "cle-D-0000000000000"), true) { c -> essayees += c; 500 to null })
+        assertEquals(1, essayees.size)
+    }
 }

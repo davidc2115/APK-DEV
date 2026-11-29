@@ -210,6 +210,32 @@ object MontagePro {
         return z.takeIf { dedans >= 4 * dehors && dedans > 0.035 }
     }
 
+    /**
+     * Transparence du morceau « bouche ouverte » : opaque là où l'image change vraiment (écart de couleur), fondu ailleurs,
+     * dans une ellipse aux bords doux. Un léger écart partout (re-dessin, lumière) reste transparent : pas de carré.
+     */
+    internal fun masque(ecarts: FloatArray, w: Int, h: Int): FloatArray {
+        fun lisse(v: Float, a: Float, b: Float) = ((v - a) / (b - a)).coerceIn(0f, 1f).let { it * it * (3 - 2 * it) }
+        var m = FloatArray(w * h) { lisse(ecarts[it], 0.07f, 0.2f) }
+        // Flou (deux passes) : la bouche entière, sans pixels isolés, bord progressif.
+        val r = max(2, min(w, h) / 14)
+        repeat(2) {
+            val t = FloatArray(w * h)
+            for (y in 0 until h) { var s = 0f; for (x in -r..r) s += m[y * w + x.coerceIn(0, w - 1)]
+                for (x in 0 until w) { t[y * w + x] = s / (2 * r + 1); s += m[y * w + (x + r + 1).coerceAtMost(w - 1)] - m[y * w + (x - r).coerceAtLeast(0)] } }
+            val u = FloatArray(w * h)
+            for (x in 0 until w) { var s = 0f; for (y in -r..r) s += t[y.coerceIn(0, h - 1) * w + x]
+                for (y in 0 until h) { u[y * w + x] = s / (2 * r + 1); s += t[(y + r + 1).coerceAtMost(h - 1) * w + x] - t[(y - r).coerceAtLeast(0) * w + x] } }
+            m = u
+        }
+        return FloatArray(w * h) { i ->
+            val x = i % w; val y = i / w
+            val dx = (x - (w - 1) / 2f) / (w / 2f); val dy = (y - (h - 1) / 2f) / (h / 2f)
+            val ellipse = lisse(1f - (dx * dx + dy * dy), 0f, 0.45f)
+            (m[i] * 2.2f).coerceIn(0f, 1f) * ellipse
+        }
+    }
+
     /** Morceau « bouche ouverte » prêt à incruster : image à bords fondus, centre en coordonnées −1…1 de l'image. */
     data class Bouche(val patch: Bitmap, val centreX: Float, val centreY: Float)
 
@@ -234,20 +260,34 @@ object MontagePro {
                 abs(lum(pB) - lum(pA) - decalage) * 0.5f
         }
         val z = zoneBouche(diff, gw, gh) ?: return null
-        // Zone agrandie de 30 %, en pixels de l'image.
+        // Zone agrandie de 25 %, en pixels de l'image.
         val sx = a.width / gw.toFloat(); val sy = a.height / gh.toFloat()
-        val mx = (z[2] - z[0]) * 0.3f; val my = (z[3] - z[1]) * 0.3f
+        val mx = (z[2] - z[0]) * 0.25f; val my = (z[3] - z[1]) * 0.25f
         val x0 = ((z[0] - mx) * sx).toInt().coerceIn(0, a.width - 2); val y0 = ((z[1] - my) * sy).toInt().coerceIn(0, a.height - 2)
         val x1 = ((z[2] + mx) * sx).toInt().coerceIn(x0 + 2, a.width); val y1 = ((z[3] + my) * sy).toInt().coerceIn(y0 + 2, a.height)
         val pw = x1 - x0; val ph = y1 - y0
-        val px = IntArray(pw * ph)
-        b.getPixels(px, 0, pw, x0, y0, pw, ph)
-        // Bords fondus (aucune couture visible).
+        val ferme = IntArray(pw * ph); val ouvert = IntArray(pw * ph)
+        a.getPixels(ferme, 0, pw, x0, y0, pw, ph)
+        b.getPixels(ouvert, 0, pw, x0, y0, pw, ph)
+        // Teinte : l'écart moyen sur le pourtour de la zone (ce qui n'est pas la bouche) est retiré de l'image ouverte.
+        var nr = 0.0; var ng = 0.0; var nb = 0.0; var n = 0
         for (y in 0 until ph) for (x in 0 until pw) {
-            val bord = min(min(x, pw - 1 - x) / (pw * 0.22f), min(y, ph - 1 - y) / (ph * 0.22f)).coerceIn(0f, 1f)
-            val alpha = (bord * bord * (3 - 2 * bord) * 255).toInt()
-            px[y * pw + x] = (px[y * pw + x] and 0x00ffffff) or (alpha shl 24)
+            if (x > pw / 8 && x < pw - pw / 8 && y > ph / 8 && y < ph - ph / 8) continue
+            val i = y * pw + x
+            nr += Color.red(ouvert[i]) - Color.red(ferme[i]); ng += Color.green(ouvert[i]) - Color.green(ferme[i]); nb += Color.blue(ouvert[i]) - Color.blue(ferme[i]); n++
         }
+        val dr = (nr / max(1, n)).toInt(); val dg = (ng / max(1, n)).toInt(); val db = (nb / max(1, n)).toInt()
+        val corrige = IntArray(pw * ph) { i ->
+            val p = ouvert[i]
+            Color.rgb((Color.red(p) - dr).coerceIn(0, 255), (Color.green(p) - dg).coerceIn(0, 255), (Color.blue(p) - db).coerceIn(0, 255))
+        }
+        // Seuls les pixels qui changent vraiment (la bouche) sont posés, bords fondus en ellipse : plus de carré visible.
+        val ecarts = FloatArray(pw * ph) { i ->
+            (abs(Color.red(corrige[i]) - Color.red(ferme[i])) + abs(Color.green(corrige[i]) - Color.green(ferme[i])) + abs(Color.blue(corrige[i]) - Color.blue(ferme[i]))) / 765f
+        }
+        val alpha = masque(ecarts, pw, ph)
+        if (alpha.average() < 0.015) return null
+        val px = IntArray(pw * ph) { i -> (corrige[i] and 0x00ffffff) or ((alpha[i] * 255).toInt().coerceIn(0, 255) shl 24) }
         val patch = Bitmap.createBitmap(px, pw, ph, Bitmap.Config.ARGB_8888)
         Bouche(patch, (x0 + pw / 2f) / a.width * 2f - 1f, 1f - (y0 + ph / 2f) / a.height * 2f)
     }.getOrNull()

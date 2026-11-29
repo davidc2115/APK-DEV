@@ -409,6 +409,34 @@ Réponds UNIQUEMENT en JSON : {"trop_proches":[numéros], "hors_demande":[numér
         p to c
     }
 
+    /**
+     * L'image générée montre-t-elle bien CE personnage ? Gemini compare la fiche (à gauche) et l'image (à droite) :
+     * même espèce, mêmes couleurs, mêmes accessoires. null si la vérification est impossible (pas de clé, erreur).
+     */
+    suspend fun memePersonnage(app: JarvisApp, fiche: File, image: File): Boolean? = withContext(Dispatchers.IO) {
+        if (app.store.geminiKeys.none { it.isNotBlank() }) return@withContext null
+        val octets = runCatching {
+            val g = android.graphics.BitmapFactory.decodeFile(fiche.absolutePath) ?: return@withContext null
+            val d = android.graphics.BitmapFactory.decodeFile(image.absolutePath) ?: return@withContext null
+            val h = 512
+            val gw = g.width * h / g.height; val dw = d.width * h / d.height
+            val plan = android.graphics.Bitmap.createBitmap(gw + dw + 16, h, android.graphics.Bitmap.Config.RGB_565)
+            android.graphics.Canvas(plan).apply {
+                drawColor(android.graphics.Color.WHITE)
+                drawBitmap(android.graphics.Bitmap.createScaledBitmap(g, gw, h, true), 0f, 0f, null)
+                drawBitmap(android.graphics.Bitmap.createScaledBitmap(d, dw, h, true), (gw + 16).toFloat(), 0f, null)
+            }
+            java.io.ByteArrayOutputStream().also { plan.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
+        }.getOrNull() ?: return@withContext null
+        val r = runCatching {
+            app.llm.gemini.analyserImage(octets, "image/jpeg", "À gauche : la fiche d'un personnage. À droite : une image générée. Le personnage principal de " +
+                "l'image de droite est-il le MÊME personnage que celui de gauche (même espèce ou type de créature, mêmes couleurs principales, mêmes " +
+                "accessoires distinctifs), bien visible ? Un humain à la place d'un animal ou d'une créature = NON. Réponds uniquement OUI ou NON.")
+        }.getOrNull() ?: return@withContext null
+        val t = r.trim().uppercase()
+        when { t.startsWith("OUI") -> true; t.startsWith("NON") -> false; else -> null }
+    }
+
     // ------------------------------------------------------------------ montage
 
     /** Consigne du scénario : personnages enregistrés que la demande nomme (ils doivent apparaître, sous ce nom exact). */

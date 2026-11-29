@@ -600,6 +600,26 @@ class Store(context: Context) {
     /** Gemini Omni (vidéo) sans quota : pas de nouvel essai avant cette heure (epoch ms). */
     val geminiVideoPauseJusqua = SPref("geminiVideoPauseJusqua", "0")
     val pixabayKey = SecretPref("pixabayKey")
+    /** Clés Pexels / Pixabay supplémentaires (autres comptes gratuits), utilisées à tour de rôle quand une clé atteint sa limite. */
+    val pexelsKeysSupp: SnapshotStateList<String> = mutableStateListOf<String>().also { it.addAll(readSecretList("pexelsKeysSupp")) }
+    val pixabayKeysSupp: SnapshotStateList<String> = mutableStateListOf<String>().also { it.addAll(readSecretList("pixabayKeysSupp")) }
+    /** Ajoute une clé Pexels ([pexels]) ou Pixabay supplémentaire. Message d'erreur, ou null si c'est bon. */
+    fun addCleStock(pexels: Boolean, brut: String): String? {
+        val t = brut.trim()
+        val liste = if (pexels) pexelsKeysSupp else pixabayKeysSupp
+        val principale = if (pexels) pexelsKey.value.trim() else pixabayKey.value.trim()
+        if (t.length < 16 || t.any { it.isWhitespace() }) return "Clé invalide (copie-la en entier depuis ${if (pexels) "pexels.com/api" else "pixabay.com/api/docs"})."
+        if (t == principale || t in liste) return "Cette clé est déjà enregistrée."
+        writeSecretList(if (pexels) "pexelsKeysSupp" else "pixabayKeysSupp", liste.toList() + t)
+        liste.add(t)
+        return null
+    }
+    fun removeCleStock(pexels: Boolean, i: Int) {
+        val liste = if (pexels) pexelsKeysSupp else pixabayKeysSupp
+        if (i !in liste.indices) return
+        writeSecretList(if (pexels) "pexelsKeysSupp" else "pixabayKeysSupp", liste.toList().toMutableList().also { it.removeAt(i) })
+        liste.removeAt(i)
+    }
 
     // ---- Annonces vocales (SMS, mails, notifications) : mode par catégorie (off | annonce | lecture) et sonnerie (URI, « default » ou vide = aucune)
     val annOn = BPref("annOn", false)

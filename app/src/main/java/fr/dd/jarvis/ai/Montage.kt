@@ -351,6 +351,9 @@ object Montage {
         var raisonImages = ""
         // Après un refus pour quota, inutile de redemander une image IA à chaque plan.
         var imagesIaEpuisees = !cfOk
+        // Images refusées par le filtre automatique de Cloudflare, et poses où le personnage était méconnaissable.
+        var imagesFiltrees = 0
+        var posesRatees = 0
         // Images modèles : miniatures de tes vidéos les plus vues (même phénix, mêmes couleurs, même ambiance) et la
         // première image de ce montage (le même sujet d'un plan à l'autre).
         val modelesChaine = if (d.tiktok && d.suitLaChaine) TikTokAuto.references(app).take(3) else emptyList()
@@ -374,10 +377,23 @@ object Montage {
                 interdits(ancrer(visuel, ancre), avecPersonnages = perso.isNotEmpty()) +
                 ", ${if (vertical) "vertical portrait 9:16" else "horizontal 16:9"} composition, cinematic lighting, highly detailed"
             // Image directement au bon format et nette (FLUX.2 klein 4B : ≈ 10 fois moins de quota que le 9B).
-            ImageGen.generate(app, prompt, "flux-2-klein-4b", if (vertical) 768 else 1344, if (vertical) 1344 else 768, huggingFace = false, references = modeles,
-                referencesObligatoires = refsPerso.isNotEmpty()).first
-                .also { if (modeleMontage == null && refsPerso.isEmpty()) modeleMontage = ImageGen.reference(it, File(travail, "modele_montage.jpg")) }
+            suspend fun dessiner(pr: String) = ImageGen.generate(app, pr, "flux-2-klein-4b", if (vertical) 768 else 1344, if (vertical) 1344 else 768,
+                huggingFace = false, references = modeles, referencesObligatoires = refsPerso.isNotEmpty()).first
+            // Le filtre automatique de Cloudflare refuse parfois une image anodine (« flagged ») : un second essai, formulé autrement.
+            val prudent = "$prompt, wholesome family-friendly cartoon illustration, different composition"
+            var f = runCatching { dessiner(prompt) }.recoverCatching { e ->
+                if (Regex("(?i)flagged|choose another prompt").containsMatchIn(e.message.orEmpty())) { imagesFiltrees++; dessiner(prudent) } else throw e
+            }.getOrThrow()
+            // Personnage redessiné méconnaissable (un humain à la place du phénix…) : refait une fois, sinon son image enregistrée.
+            if (perso.isNotEmpty() && Personnages.memePersonnage(app, File(perso.first().image), f) == false) {
+                progres("🔁 ${perso.first().nom} mal redessiné : nouvel essai…")
+                f = dessiner("IMPORTANT: the main character is ${perso.first().nom}, exactly the ${Personnages.espece(perso.first()) ?: "character"} of the reference image, " +
+                    "never a human. $prompt")
+                if (Personnages.memePersonnage(app, File(perso.first().image), f) == false) { posesRatees++; throw IllegalStateException("personnage méconnaissable") }
+            }
+            f.also { if (modeleMontage == null && refsPerso.isEmpty()) modeleMontage = ImageGen.reference(it, File(travail, "modele_montage.jpg")) }
         }.onFailure {
+            if (it.message == "personnage méconnaissable") return@onFailure
             if (raisonImages.isBlank()) raisonImages = it.message?.take(220).orEmpty()
             if (Regex("(?i)quota|épuisé|allocation|aucun compte|jeton").containsMatchIn(it.message.orEmpty())) imagesIaEpuisees = true
         }.getOrNull()?.also { imagesParPlan[rang] = it }
@@ -438,9 +454,16 @@ object Montage {
                 val retenu = m ?: if (d.tiktok && img) medias.filter { it.image }.let { l -> l.getOrNull(i % maxOf(1, l.size)) }?.let { Media(i, it.fichier, true, p.texte) } else null
                 if (retenu != null) medias += retenu
             }
-            if (personnageFige > 0) echecs += "${personnagesDemande.joinToString(" et ") { it.nom }} : pas de nouvelle pose possible (images IA indisponibles), " +
-                "son image enregistrée est reprise telle quelle dans $personnageFige plan${if (personnageFige > 1) "s" else ""} — réessaie après minuit UTC (1 h en hiver) pour des poses variées"
-            if (raisonImages.isNotBlank()) echecs += "images IA indisponibles (" + raisonImages + ")" +
+            val noms = personnagesDemande.joinToString(" et ") { it.nom }
+            if (personnageFige > 0) echecs += "$noms : son image enregistrée est reprise telle quelle dans $personnageFige plan${if (personnageFige > 1) "s" else ""} " + when {
+                imagesIaEpuisees -> "(quota d'images du jour épuisé — réessaie après minuit UTC, 1 h en hiver, pour des poses variées)"
+                posesRatees > 0 -> "(nouvelle pose ratée : il était redessiné méconnaissable)"
+                else -> "(nouvelle pose refusée par le générateur d'images)"
+            }
+            if (imagesFiltrees > 0) echecs += "$imagesFiltrees image${if (imagesFiltrees > 1) "s" else ""} refusée${if (imagesFiltrees > 1) "s" else ""} par le filtre " +
+                "automatique de Cloudflare (faux positif fréquent), redemandée${if (imagesFiltrees > 1) "s" else ""} autrement"
+            // Un refus ponctuel (filtre, pose ratée) n'est pas une panne : on ne signale « indisponibles » que pour un vrai blocage.
+            if (raisonImages.isNotBlank() && !Regex("(?i)flagged|choose another prompt").containsMatchIn(raisonImages)) echecs += "images IA indisponibles (" + raisonImages + ")" +
                 (if (depuisBanque > 0) " : $depuisBanque reprise${if (depuisBanque > 1) "s" else ""} de ta banque d'images JARVIS sur le même sujet" else "")
             if (medias.isEmpty()) echecs += "aucune image ni aucun plan libre de droits obtenu"
             // Garde-fou : les images IA étaient prévues mais la plupart ont dû être remplacées par des photos au hasard.

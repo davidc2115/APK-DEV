@@ -2474,18 +2474,45 @@ private fun TikTokPanel(store: fr.dd.jarvis.data.Store, app: fr.dd.jarvis.Jarvis
 private fun PlansLibresPanel(store: fr.dd.jarvis.data.Store) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     HudPanel(Modifier.fillMaxWidth(), title = "Montage gratuit — plans libres de droits") {
-        Text("Pexels (200 recherches/heure) et Pixabay (100/minute) fournissent gratuitement des plans vidéo réels pour tes montages, avant toute génération IA. Clés gratuites, gardées chiffrées.", color = HudDim, fontSize = 12.sp)
+        Text("Pexels (200 recherches/heure) et Pixabay (100/minute) fournissent gratuitement des plans vidéo réels pour tes montages, avant toute génération IA. Clés gratuites, gardées chiffrées. " +
+            "Plusieurs clés (autres comptes gratuits) : utilisées à tour de rôle quand l'une atteint sa limite.", color = HudDim, fontSize = 12.sp)
+        var message by remember { mutableStateOf("") }
         Spacer(Modifier.height(6.dp))
         HudTextField(store.pexelsKey.value, { v -> runCatching { store.pexelsKey.set(v.trim()) } }, Modifier.fillMaxWidth(), label = "Clé API Pexels", password = true)
+        ClesSupplementaires(store, pexels = true) { message = it }
         Text("Créer une clé Pexels", color = HudDim, fontSize = 12.sp, modifier = Modifier.padding(vertical = 4.dp).clickable {
             runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://www.pexels.com/api/new/")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
         })
         HudTextField(store.pixabayKey.value, { v -> runCatching { store.pixabayKey.set(v.trim()) } }, Modifier.fillMaxWidth(), label = "Clé API Pixabay", password = true)
+        ClesSupplementaires(store, pexels = false) { message = it }
         Text("Créer une clé Pixabay", color = HudDim, fontSize = 12.sp, modifier = Modifier.padding(vertical = 4.dp).clickable {
             runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://pixabay.com/api/docs/")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
         })
-        Text(if (store.pexelsKey.value.isNotBlank() || store.pixabayKey.value.isNotBlank()) "✅ Plans libres de droits actifs pour les montages." else "Sans clé, les montages utilisent uniquement les plans générés par IA.",
-            color = HudText, fontSize = 11.sp)
+        if (message.isNotBlank()) Text(message, color = HudText, fontSize = 12.sp)
+        val nPexels = (listOf(store.pexelsKey.value) + store.pexelsKeysSupp).count { it.isNotBlank() }
+        val nPixabay = (listOf(store.pixabayKey.value) + store.pixabayKeysSupp).count { it.isNotBlank() }
+        Text(if (nPexels + nPixabay > 0) "✅ Plans libres de droits actifs pour les montages ($nPexels clé${if (nPexels > 1) "s" else ""} Pexels, $nPixabay clé${if (nPixabay > 1) "s" else ""} Pixabay)."
+            else "Sans clé, les montages utilisent uniquement les plans générés par IA.", color = HudText, fontSize = 11.sp)
+    }
+}
+
+/** Clés Pexels / Pixabay supplémentaires : liste (fin de la clé), retrait, ajout. */
+@Composable
+private fun ClesSupplementaires(store: fr.dd.jarvis.data.Store, pexels: Boolean, onMessage: (String) -> Unit) {
+    val nom = if (pexels) "Pexels" else "Pixabay"
+    val liste = if (pexels) store.pexelsKeysSupp else store.pixabayKeysSupp
+    var nouvelle by remember(pexels) { mutableStateOf("") }
+    liste.forEachIndexed { i, c ->
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("$nom ${i + 2} : …${c.takeLast(4)}", color = HudText, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            HudButton("Retirer") { store.removeCleStock(pexels, i); onMessage("") }
+        }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        HudTextField(nouvelle, { nouvelle = it.trim() }, Modifier.weight(1f), label = "Autre clé $nom (autre compte)", password = true)
+        HudButton("Ajouter", enabled = nouvelle.isNotBlank()) {
+            onMessage(store.addCleStock(pexels, nouvelle)?.let { "❌ $it" } ?: "✅ Clé $nom ajoutée.".also { nouvelle = "" })
+        }
     }
 }
 

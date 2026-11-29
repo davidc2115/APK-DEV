@@ -19,7 +19,31 @@ object Stock {
 
     private val http = OkHttpClient.Builder().connectTimeout(12, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
 
-    fun disponible(app: JarvisApp) = app.store.pexelsKey.value.isNotBlank() || app.store.pixabayKey.value.isNotBlank()
+    fun disponible(app: JarvisApp) = clesPexels(app).isNotEmpty() || clesPixabay(app).isNotEmpty()
+
+    /** Toutes les clés (principale d'abord, puis les supplémentaires), sans celles mises de côté (limite atteinte, refusée). */
+    fun clesPexels(app: JarvisApp) = cles(listOf(app.store.pexelsKey.value) + app.store.pexelsKeysSupp.toList())
+    fun clesPixabay(app: JarvisApp) = cles(listOf(app.store.pixabayKey.value) + app.store.pixabayKeysSupp.toList())
+    private val pauses = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private fun cles(l: List<String>) = l.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        .let { tous -> tous.filter { (pauses[it] ?: 0L) <= System.currentTimeMillis() }.ifEmpty { tous } }
+
+    /**
+     * Requête avec chaque clé tour à tour : limite atteinte (429) → la clé est mise de côté 1 h (Pexels : 200 recherches
+     * par heure) ou 1 min (Pixabay : 100 par minute) et la suivante prend le relais ; clé refusée (401 / 403) → 24 h.
+     */
+    internal fun avecCles(cles: List<String>, pixabay: Boolean, appel: (String) -> Pair<Int, JSONObject?>): JSONObject? {
+        for (c in cles) {
+            val (code, j) = appel(c)
+            when {
+                code in 200..299 -> return j
+                code == 429 -> pauses[c] = System.currentTimeMillis() + if (pixabay) 60_000L else 3_600_000L
+                code == 401 || code == 403 || (pixabay && code == 400 && j == null) -> pauses[c] = System.currentTimeMillis() + 86_400_000L
+                else -> return null   // panne du service : inutile d'user les autres clés
+            }
+        }
+        return null
+    }
 
     private val VIDES = setOf("a", "an", "the", "of", "in", "on", "with", "and", "at", "to", "for", "by", "from", "shot", "camera", "close", "up",
         "cinematic", "realistic", "lighting", "light", "style", "scene", "view", "angle", "different", "slow", "motion", "vertical", "frame")
@@ -82,21 +106,22 @@ object Stock {
         return listOf("medium", "small", "large").firstNotNullOfOrNull { k -> v.optJSONObject(k)?.optString("url")?.takeIf { it.startsWith("https://") } }
     }
 
-    private fun get(url: String, entete: Pair<String, String>? = null): JSONObject? = runCatching {
+    /** Code HTTP et réponse JSON (null si erreur). */
+    private fun lire(url: String, entete: Pair<String, String>? = null): Pair<Int, JSONObject?> = runCatching {
         val b = Request.Builder().url(url)
         if (entete != null) b.header(entete.first, entete.second)
-        http.newCall(b.build()).execute().use { r -> if (r.isSuccessful) JSONObject(r.body?.string().orEmpty()) else null }
-    }.getOrNull()
+        http.newCall(b.build()).execute().use { r -> r.code to (if (r.isSuccessful) JSONObject(r.body?.string().orEmpty()) else null) }
+    }.getOrDefault(0 to null)
 
     /** Premier plan libre de droits pour [requete] (anglais), pas encore utilisé dans ce montage ([pris]). */
     /** [strict] : le sujet principal doit être dans les étiquettes (TikTok : plus de plan sans rapport). */
     suspend fun chercher(app: JarvisApp, requete: String, vertical: Boolean, pris: MutableSet<String>, francais: Boolean = false, strict: Boolean = false): Clip? = withContext(Dispatchers.IO) {
         val ok = { q: String, desc: String -> if (strict) pertinentStrict(q, desc) else pertinent(q, desc) }
         val q = java.net.URLEncoder.encode(requete.trim().ifBlank { return@withContext null }, "UTF-8")
-        val pexels = app.store.pexelsKey.value.trim()
-        if (pexels.isNotBlank()) {
-            val j = get("https://api.pexels.com/videos/search?query=$q&orientation=${if (vertical) "portrait" else "landscape"}&size=medium&per_page=15" +
-                (if (francais) "&locale=fr-FR" else ""), "Authorization" to pexels)
+        val pexels = clesPexels(app)
+        if (pexels.isNotEmpty()) {
+            val j = avecCles(pexels, false) { cle -> lire("https://api.pexels.com/videos/search?query=$q&orientation=${if (vertical) "portrait" else "landscape"}&size=medium&per_page=15" +
+                (if (francais) "&locale=fr-FR" else ""), "Authorization" to cle) }
             val vids = j?.optJSONArray("videos")
             if (vids != null) for (i in 0 until vids.length()) {
                 val v = vids.optJSONObject(i) ?: continue
@@ -109,9 +134,9 @@ object Stock {
                 return@withContext Clip(id, lien, "Pexels", v.optJSONObject("user")?.optString("name").orEmpty(), v.optString("url"), v.optInt("duration"))
             }
         }
-        val pixabay = app.store.pixabayKey.value.trim()
-        if (pixabay.isNotBlank()) {
-            val j = get("https://pixabay.com/api/videos/?key=${java.net.URLEncoder.encode(pixabay, "UTF-8")}&q=$q&per_page=20&safesearch=true" + (if (francais) "&lang=fr" else ""))
+        val pixabay = clesPixabay(app)
+        if (pixabay.isNotEmpty()) {
+            val j = avecCles(pixabay, true) { cle -> lire("https://pixabay.com/api/videos/?key=${java.net.URLEncoder.encode(cle, "UTF-8")}&q=$q&per_page=20&safesearch=true" + (if (francais) "&lang=fr" else "")) }
             val hits = j?.optJSONArray("hits")
             if (hits != null) for (i in 0 until hits.length()) {
                 val h = hits.optJSONObject(i) ?: continue
@@ -143,10 +168,10 @@ object Stock {
     suspend fun chercherImage(app: JarvisApp, requete: String, vertical: Boolean, pris: MutableSet<String>, francais: Boolean = false,
                               illustration: Boolean = false, exige: Regex? = null): Clip? = withContext(Dispatchers.IO) {
         val q = java.net.URLEncoder.encode(requete.trim().ifBlank { return@withContext null }, "UTF-8")
-        val pexels = app.store.pexelsKey.value.trim()
-        if (pexels.isNotBlank()) {
-            val j = get("https://api.pexels.com/v1/search?query=$q&orientation=${if (vertical) "portrait" else "landscape"}&per_page=15" +
-                (if (francais) "&locale=fr-FR" else ""), "Authorization" to pexels)
+        val pexels = clesPexels(app)
+        if (pexels.isNotEmpty()) {
+            val j = avecCles(pexels, false) { cle -> lire("https://api.pexels.com/v1/search?query=$q&orientation=${if (vertical) "portrait" else "landscape"}&per_page=15" +
+                (if (francais) "&locale=fr-FR" else ""), "Authorization" to cle) }
             val photos = j?.optJSONArray("photos")
             if (photos != null) for (i in 0 until photos.length()) {
                 val p = photos.optJSONObject(i) ?: continue
@@ -159,11 +184,11 @@ object Stock {
                 return@withContext Clip(id, lien, "Pexels", p.optString("photographer"), p.optString("url"), 0)
             }
         }
-        val pixabay = app.store.pixabayKey.value.trim()
-        if (pixabay.isNotBlank()) {
-            val j = get("https://pixabay.com/api/?key=${java.net.URLEncoder.encode(pixabay, "UTF-8")}&q=$q&image_type=${if (illustration) "illustration" else "photo"}" +
+        val pixabay = clesPixabay(app)
+        if (pixabay.isNotEmpty()) {
+            val j = avecCles(pixabay, true) { cle -> lire("https://pixabay.com/api/?key=${java.net.URLEncoder.encode(cle, "UTF-8")}&q=$q&image_type=${if (illustration) "illustration" else "photo"}" +
                 "&orientation=${if (vertical) "vertical" else "horizontal"}" +
-                "&per_page=30&safesearch=true&order=popular" + (if (francais) "&lang=fr" else ""))
+                "&per_page=30&safesearch=true&order=popular" + (if (francais) "&lang=fr" else "")) }
             val hits = j?.optJSONArray("hits")
             if (hits != null) for (i in 0 until hits.length()) {
                 val h = hits.optJSONObject(i) ?: continue
