@@ -254,7 +254,7 @@ class ToolBox(
             mapOf("lieu" to prop("Ville ou adresse (optionnel : par défaut la position actuelle du téléphone)."), "jours" to prop("Nombre de jours de prévision (1 à 7). Par défaut 3."))))
         put(tool("generer_image", "Génère une ou plusieurs images à partir d'une description. Si l'utilisateur demande un personnage enregistré, retrouve-le par son nom dans « personnages » ou dans « prompt » et joins OBLIGATOIREMENT sa fiche de référence au générateur ; ne crée jamais une imitation approximative. « Mes personnages » signifie tous les personnages enregistrés. Pour plusieurs images, une description par ligne dans « prompt » ; chaque ligne est générée séparément.",
             mapOf("prompt" to prop("Description détaillée de l'image (sujet, action, style, lumière, cadrage). Le nom d'un personnage enregistré suffit pour le retrouver ; une description par ligne pour plusieurs images."),
-                "modele" to prop("Optionnel : « flux » (flux-2-dev) ou « flux-klein » (flux-2-klein, recommandé avec les références). Si des personnages sont utilisés, FLUX.2 est imposé pour transmettre leurs images de référence."),
+                "modele" to prop("Optionnel : « flux » (flux-2-dev), « flux-klein » (flux-2-klein) ou « flux-schnell » (rapide, sans références). Par défaut, le modèle des réglages. Si des personnages sont utilisés, FLUX.2 est sélectionné automatiquement pour transmettre leurs images de référence."),
                 "personnages" to prop("Noms exacts des personnages enregistrés à réutiliser, séparés par des virgules ou « et ». Optionnel : si vide, JARVIS les reconnaît dans le prompt.")), listOf("prompt")))
         put(tool("jarvis_ai_status", "Indique les moteurs IA réellement configurés dans JARVIS (Gemini, Groq, Cloudflare), les modèles actifs et le nombre de clés disponibles. N'affiche jamais les clés ni les secrets."))
         put(tool("bilan_sante", "Bilan de santé complet de JARVIS et de la maison : clés Gemini et Groq (acceptées ou refusées, sans consommer de quota), Home Assistant, Plex, Freebox, bot Discord, serveur (disque, mémoire, conteneurs Docker arrêtés), coffre-fort, copie Freebox de la société et sauvegardes chiffrées. Fait aussi automatiquement chaque matin (notification seulement en cas de problème)."))
@@ -833,9 +833,12 @@ class ToolBox(
                             ?: throw IllegalStateException("La fiche de référence de " + personnage.nom + " est absente ou illisible. Réenregistre ce personnage avant de l'utiliser.")
                     }
                     val modeleEffectif = if (references.isEmpty()) modeleDemande else {
-                        val compatible = modeleDemande.isBlank() || Regex("(?i)^(flux|flux2|flux-2|flux-2-dev|flux-klein|flux-klein-4b|flux-2-klein|flux-2-klein-4b|flux-2-klein-9b|klein|klein 4b|klein-9b)$").matches(modeleDemande)
+                        val modeleConfigure = modeleDemande.ifBlank { app.store.cfModel.value.trim() }
+                        val compatible = modeleConfigure.isNotBlank() &&
+                            (modeleConfigure.contains("flux-2", ignoreCase = true) ||
+                                Regex("(?i)^(flux|flux2|flux-2|flux-2-dev|flux-klein|flux-klein-4b|flux-2-klein|flux-2-klein-4b|flux-2-klein-9b|klein|klein 4b|klein-9b)$").matches(modeleConfigure))
                         if (!compatible) modeleForce = true
-                        if (compatible && modeleDemande.isNotBlank()) modeleDemande else "flux-2-klein-4b"
+                        if (compatible) modeleConfigure else "flux-2-klein-4b"
                     }
                     val promptFinal = if (persos.isEmpty()) p else
                         "IMPORTANT: use the attached reference image(s) as the exact identity of the named recurring character(s). " +
