@@ -37,6 +37,18 @@ class PersonnagesTest {
         assertEquals("jeanne-d-arc", Personnages.slug("Jeanne d'Arc"))
     }
 
+    @Test fun nomsDeformesParLaDictee() {
+        val l = listOf(p("Vercingérix"), p("Bluet"), p("Gallix"))
+        // « Vercingétorix » (dicté, avec majuscule) et « bleuet » (après « et ») désignent bien ses personnages.
+        assertEquals(listOf("Vercingérix", "Bluet"),
+            Personnages.cites(l, "Crée-moi une vidéo TikTok de Noël avec Vercingétorix et bleuet").map { it.nom })
+        assertEquals(listOf("Vercingérix", "Bluet"), Personnages.cites(l, "une vidéo avec le personnage vercingetorix et bleuet").map { it.nom })
+        // Un mot courant proche, qui ne désigne pas un personnage : rien.
+        assertTrue(Personnages.cites(l, "une vidéo sur les blues de Noël").isEmpty())
+        assertTrue(Personnages.cites(l, "une fleur bleue dans le pré").isEmpty())
+        assertEquals(2, Personnages.distance("vercingetorix", "vercingerix"))
+    }
+
     @Test fun seulementLesImagesLibres() {
         assertTrue(Personnages.licenceLibre("pd", "Public domain"))
         assertTrue(Personnages.licenceLibre("cc0", "CC0"))

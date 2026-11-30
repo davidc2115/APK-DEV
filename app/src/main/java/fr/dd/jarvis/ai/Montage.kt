@@ -163,27 +163,37 @@ object Montage {
     private data class Storyboard(val titre: String, val analyse: String, val plans: List<Plan>, val voixOff: String, val musique: String, val paroles: String, val legende: String,
                                   val signature: String = "", val bandeau: String = "")
     /** Réglages du montage « pro » (voir [MontagePro]). */
-    private class Pro(val enveloppe: FloatArray?, val niveauxBouche: ByteArray?, val bouches: Map<String, MontagePro.Bouche>, val avatar: Boolean, val effetsSonores: File?)
+    private class Pro(val enveloppe: FloatArray?, val niveauxBouche: ByteArray?, val bouches: Map<String, MontagePro.Bouche>, val avatar: Boolean, val effetsSonores: File?,
+                      /** Parties qui bougent (ailes, queue, bonnet…) de chaque pose de l'avatar. */
+                      val parties: Map<String, List<Parties.Partie>> = emptyMap())
 
     private const val CONSIGNE_BOUCHE = "Repère la BOUCHE du personnage principal de cette image (lèvres, gueule ou bec), fermée. Réponds en JSON : " +
         "{\"bouche\": [ymin, xmin, ymax, xmax]} — boîte serrée autour de la bouche seule : d'une commissure à l'autre, de la lèvre du haut " +
         "à la lèvre du bas ; pour un oiseau : le bec entier ; pour un animal : la ligne de la gueule sous la truffe (pas la truffe). " +
-        "Coordonnées normalisées de 0 à 1000 par rapport à toute l'image. Si aucune bouche n'est visible (vu de dos, bouche cachée) : {\"bouche\": null}."
+        "Coordonnées normalisées de 0 à 1000 par rapport à toute l'image. Si aucune bouche n'est visible (vu de dos, bouche cachée) : \"bouche\": null. " +
+        "Ajoute " + Parties.CONSIGNE + " Réponds par un seul objet : {\"bouche\": [...], \"parties\": [...]}."
 
-    /** Gemini repère la bouche (ou le bec) du personnage sur [pose] : (x0, y0, x1, y1) en pixels de l'image ; null sinon. */
-    private suspend fun localiserBouche(app: JarvisApp, pose: File): IntArray? = withContext(Dispatchers.IO) {
-        if (app.store.geminiKeys.none { it.isNotBlank() }) return@withContext null
-        val b = runCatching { android.graphics.BitmapFactory.decodeFile(pose.absolutePath) }.getOrNull() ?: return@withContext null
+    /**
+     * Gemini regarde la pose de l'avatar : sa bouche (ou son bec) en pixels de l'image — (x0, y0, x1, y1), null si cachée —
+     * et ses parties qui peuvent bouger (ailes, queue, bonnet…), en un seul appel.
+     */
+    private suspend fun analyserPose(app: JarvisApp, pose: File): Pair<IntArray?, List<Parties.Partie>> = withContext(Dispatchers.IO) {
+        val rien = null to emptyList<Parties.Partie>()
+        if (app.store.geminiKeys.none { it.isNotBlank() }) return@withContext rien
+        val b = runCatching { android.graphics.BitmapFactory.decodeFile(pose.absolutePath) }.getOrNull() ?: return@withContext rien
         val w = b.width; val h = b.height
         val octets = runCatching {
             val e = 1024f / max(w, h)
             val r = if (e < 1f) Bitmap.createScaledBitmap(b, max(1, (w * e).toInt()), max(1, (h * e).toInt()), true) else b
             java.io.ByteArrayOutputStream().also { r.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
-        }.getOrNull() ?: return@withContext null
+        }.getOrNull() ?: return@withContext rien
         val rep = runCatching {
             app.llm.gemini.visionJson("Tu repères précisément des éléments dans une image. Réponds uniquement par l'objet JSON demandé.", octets, "image/jpeg", CONSIGNE_BOUCHE)
-        }.getOrNull() ?: return@withContext null
-        MontagePro.boiteBouche(rep, w, h)
+        }.getOrNull() ?: return@withContext rien
+        // Seulement la valeur de « bouche » (sinon la boîte d'une aile pourrait passer pour la bouche).
+        val bouche = runCatching { org.json.JSONObject(rep.substring(rep.indexOf('{'), rep.lastIndexOf('}') + 1)).optJSONArray("bouche")?.toString() }
+            .getOrNull() ?: if (rep.contains("\"parties\"")) "" else rep
+        MontagePro.boiteBouche(bouche, w, h) to Parties.depuis(rep)
     }
 
     /** Un morceau de la timeline : vidéo (de [debutMs], rognée à [dureeMs]) ou image affichée [dureeMs]. */
@@ -736,6 +746,7 @@ object Montage {
 
         // 4b. Montage pro (TikTok) : bouche de l'avatar synchronisée, sons (impact, whoosh), nappe d'ambiance discrète.
         val bouches = HashMap<String, MontagePro.Bouche>()
+        val partiesPoses = HashMap<String, List<Parties.Partie>>()
         val niveauxBouche = if (avatar != null && enveloppe != null) MontagePro.niveauxBouche(enveloppe) else null
         suspend fun preparerBouches() {
         if (avatar != null && niveauxBouche != null) {
@@ -750,7 +761,8 @@ object Montage {
             for ((k, pose) in poses.withIndex()) {
                 verifierAnnulation()
                 progres("👄 Bouche de ${avatar.nom} : pose ${k + 1}/${poses.size}…")
-                val boite = localiserBouche(app, pose)
+                val (boite, mobiles) = analyserPose(app, pose)
+                if (mobiles.isNotEmpty()) partiesPoses[pose.absolutePath] = mobiles
                 var b: MontagePro.Bouche? = boite?.let { withContext(Dispatchers.IO) { MontagePro.boucheDessinee(pose, it) } }
                 if (b == null && iaPossible) {
                     val ref = ImageGen.reference(pose, File(travail, "ref_bouche_$k.jpg"))
@@ -808,7 +820,7 @@ object Montage {
         }
         mettreA30ips()
         data class Essai(val avecTexte: Boolean, val avecSon: Boolean, val l: Int, val h: Int, val libelle: String, val logiciel: Boolean = true, val portrait: Boolean = true,
-                         val texteDansImages: Boolean = false, val hevc: Boolean = false, val pro: Boolean = true, val forcer: Boolean = false)
+                         val texteDansImages: Boolean = false, val hevc: Boolean = false, val pro: Boolean = true, val forcer: Boolean = false, val animer: Boolean = true)
         val (l720, h720) = if (vertical) 720 to 1280 else 1280 to 720
         // Encodeur logiciel (fiable) : la plus grande taille qu'il accepte ici ; sur certains téléphones, pas la HD.
         val tailleSw = tailleLogicielle(largeur, hauteur)
@@ -819,6 +831,9 @@ object Montage {
             // un montage n'est pas en temps réel : il encode plus grand, juste plus lentement. Taille imposée (sans le repli
             // de Media3 qui réduisait en silence), d'abord la pleine taille puis le 720p ; s'il refuse, on passe à la suite.
             if (pleineSw == null) Essai(true, true, largeur, hauteur, "pleine taille (encodeur logiciel)", forcer = true) else null,
+            // Animation du personnage (ailes, queue…) refusée par la carte graphique : même vidéo, personnage immobile qui parle.
+            if (partiesPoses.isEmpty()) null else pleineSw?.let { Essai(true, true, it.first, it.second, "sans animation du personnage", portrait = it.third, animer = false) }
+                ?: Essai(true, true, largeur, hauteur, "sans animation du personnage", forcer = true, animer = false),
             if (pleineSw == null && min(largeur, hauteur) > 720) Essai(true, true, l720, h720, "en 720p (encodeur logiciel)", forcer = true) else null,
             Essai(true, true, largeur, hauteur, "encodeur matériel", logiciel = false),
             // Autre bloc d'encodage du téléphone (H.265, accepté par TikTok) quand le H.264 matériel abîme des images.
@@ -830,7 +845,7 @@ object Montage {
             Essai(false, true, l720, h720, "sans texte à l'écran", logiciel = false),
             Essai(false, false, l720, h720, "sans texte ni son", logiciel = false)
         )
-        val complets = setOf("complet", "pleine taille (encodeur logiciel)", "encodeur matériel", "encodeur matériel HEVC", "avec le texte dessiné dans les images", "sans effets visuels")
+        val complets = setOf("complet", "pleine taille (encodeur logiciel)", "sans animation du personnage", "encodeur matériel", "encodeur matériel HEVC", "avec le texte dessiné dans les images", "sans effets visuels")
         var abandons = ""
         var raisonAbandon = ""
         var ok = false
@@ -840,6 +855,8 @@ object Montage {
         var meilleurLibelle = ""
         var meilleurCote = 0
         var meilleurComplet = false
+        var sansAnimation = false
+        var meilleurSansAnimation = false
         suspend fun essayerExports() {
         for (essai in essais) {
             val (avecTexte, avecSon, l, h, libelle, logiciel, portrait, texteDansImages, hevc) = essai
@@ -854,7 +871,8 @@ object Montage {
                     // Bandeau : du texte à l'écran, donc seulement quand tu as demandé du texte.
                     bandeau = if ((avecTexte || texteDansImages) && d.tiktok && d.textes) sb.bandeau.ifBlank { if (d.suitLaChaine) app.store.tiktokBandeau.value.trim() else "" } else "",
                     logiciel = logiciel, portrait = portrait, texteDansImages = texteDansImages, hevc = hevc, forcer = essai.forcer,
-                    pro = if (pro) Pro(enveloppe, niveauxBouche, bouches, avatar != null, if (avecSon) effetsSonores else null) else null)
+                    pro = if (pro) Pro(enveloppe, niveauxBouche, bouches, avatar != null, if (avecSon) effetsSonores else null,
+                        parties = if (essai.animer) partiesPoses else emptyMap()) else null)
             }
             if (r.isFailure) {
                 val raison = r.exceptionOrNull()?.let { e -> (e.message ?: e.javaClass.simpleName) + (e.cause?.message?.let { " ($it)" } ?: "") }.orEmpty()
@@ -864,7 +882,7 @@ object Montage {
             progres("🔎 Vérification de la vidéo…")
             val (abimees, cote) = withContext(Dispatchers.IO) { analyser(sortie) }
             val pleineTaille = cote == 0 || cote >= min(largeur, hauteur) * 9 / 10
-            if (abimees == 0 && pleineTaille && complet) { ok = true; meilleur = null; break }
+            if (abimees == 0 && pleineTaille && complet) { ok = true; meilleur = null; sansAnimation = !essai.animer; break }
             val defaut = if (abimees > 0) "$abimees images abîmées par l'encodeur du téléphone" else "résolution réduite à ${cote}p par l'encodeur"
             if (raisonAbandon.isBlank()) raisonAbandon = defaut
             echecs += "montage $libelle : $defaut, refait autrement"
@@ -872,6 +890,7 @@ object Montage {
             if (score > meilleurScore) {
                 meilleur = File(travail, "meilleur.mp4").also { sortie.copyTo(it, overwrite = true) }
                 meilleurScore = score; meilleurAbimees = abimees; meilleurLibelle = libelle; meilleurCote = cote; meilleurComplet = complet
+                meilleurSansAnimation = !essai.animer
             }
         }
         }
@@ -880,6 +899,7 @@ object Montage {
         if (!ok && meilleurFichier != null) {
             meilleurFichier.copyTo(sortie, overwrite = true)
             ok = true
+            sansAnimation = meilleurSansAnimation
             if (meilleurLibelle !in complets && !meilleurLibelle.startsWith("en ")) abandons = meilleurLibelle
             echecs += when {
                 meilleurAbimees > 0 -> "vidéo gardée avec $meilleurAbimees image${if (meilleurAbimees > 1) "s" else ""} abîmée${if (meilleurAbimees > 1) "s" else ""} par l'encodeur vidéo du téléphone (bref défaut possible à l'image) : aucun export parfait n'était possible"
@@ -890,6 +910,7 @@ object Montage {
         if (!ok) return "❌ Le montage a échoué sur ce téléphone :\n- " + regrouper(echecs).joinToString("\n- ")
         // Export réussi : les essais ratés en chemin ne sont plus des échecs à signaler.
         echecs.removeAll { it.startsWith("montage ") }
+        if (sansAnimation && partiesPoses.isNotEmpty()) echecs += "animation de ${avatar?.nom ?: "l'avatar"} (ailes, queue…) refusée par la carte graphique du téléphone : il parle, mais sans bouger les ailes"
 
         val dossierCoffre = if (d.tiktok) "JARVIS/Vidéos TikTok" else "JARVIS/Vidéos"
         val loc = runCatching { app.obsidian.saveBytes(dossierCoffre, nom, sortie.readBytes(), "video/mp4") }.getOrDefault("")
@@ -1559,6 +1580,9 @@ object Montage {
             if (pro?.niveauxBouche != null && s.image) pro.bouches[s.fichier.absolutePath]?.let { b ->
                 effets += OverlayEffect(ImmutableList.of<androidx.media3.effect.TextureOverlay>(MontagePro.OverlayBouche(b, pro.niveauxBouche, debutUs)))
             }
+            // Ailes, queue, bonnet… qui bougent (plus fort quand il parle) : APRÈS la bouche, pour que la tête et la bouche
+            // bougent ensemble s'il respire.
+            if (pro != null && s.image) pro.parties[s.fichier.absolutePath]?.takeIf { it.isNotEmpty() }?.let { effets += Parties.Effet(it, pro.enveloppe, debutUs) }
             effets += presentation
             // Étalonnage : un peu plus de contraste et de couleur (rendu « pro »).
             if (pro != null) { effets += androidx.media3.effect.Contrast(0.12f); effets += androidx.media3.effect.HslAdjustment.Builder().adjustSaturation(12f).build() }

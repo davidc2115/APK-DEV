@@ -772,6 +772,11 @@ class Brain(
             Prompts.brain(userName(), avecDate = false) + (if (societeNeeded) "\n\n" + fr.dd.jarvis.societe.SocieteTools.PROMPT else "") +
                 app.memo.pourPrompt() + app.memo.hermesPourPrompt() + app.memo.capacitesPourPrompt() + notesUtiles +
                 runCatching { fr.dd.jarvis.device.Faits.bloc(app) }.getOrDefault("").let { if (it.isBlank()) "" else "\n\n$it" } +
+                // Personnages enregistrés : leur orthographe exacte, pour reconnaître un nom déformé par la dictée.
+                (if (TikTokTools.concerned(recent)) runCatching { Personnages.tous(app).map { it.nom } }.getOrDefault(emptyList()).takeIf { it.isNotEmpty() }?.let { noms ->
+                    "\n\nPersonnages enregistrés par l'utilisateur (orthographe exacte) : ${noms.joinToString(", ")}. S'il en nomme un, même déformé par la dictée " +
+                        "(un nom proche, un mot courant qui y ressemble), c'est CE personnage : écris son nom exact dans le sujet et le script."
+                } ?: "" else "") +
                 (if (plan != null && plan.note.isNotBlank()) "\n\nAnalyse préalable de la demande (Gemini) — suis ce plan, avec les outils fournis : ${plan.note}" else "") +
                 runCatching { fr.dd.jarvis.hermes.ServeurInventaire.bloc(app, texteUser) }.getOrDefault("") +
                 runCatching { fr.dd.jarvis.device.Contexte.consigne(fr.dd.jarvis.device.Contexte.actuel(app)) }.getOrDefault("") +

@@ -6,6 +6,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
+import kotlin.math.abs
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -117,7 +118,41 @@ object Personnages {
 
     internal fun cites(liste: List<Personnage>, texte: String): List<Personnage> {
         val t = " " + slug(texte).replace('-', ' ') + " "
-        return liste.filter { p -> slug(p.nom).replace('-', ' ').let { n -> n.isNotBlank() && t.contains(" $n ") } }
+        val exacts = liste.filter { p -> slug(p.nom).replace('-', ' ').let { n -> n.isNotBlank() && t.contains(" $n ") } }
+        // Nom approché (dictée vocale : « Vercingétorix » pour Vercingérix, « bleuet » pour Bluet) : accepté seulement
+        // s'il est désigné comme un personnage — majuscule, ou juste après « avec », « et », « personnage »…
+        val mots = Regex("[\\p{L}0-9]+").findAll(texte).map { it.value }.toList()
+        val normes = mots.map { slug(it).replace("-", "") }
+        val parPersonnage = Regex("(?i)\\bpersonnages?\\b").containsMatchIn(texte)
+        val approches = (liste - exacts.toSet()).filter { p ->
+            val n = slug(p.nom).split('-').filter { it.isNotBlank() }
+            val cible = phonetique(n.joinToString(""))
+            if (n.isEmpty() || cible.length < 5) return@filter false
+            val tolerance = if (cible.length >= 8) 2 else 1
+            (0..normes.size - n.size).any { i ->
+                val fenetre = phonetique(normes.subList(i, i + n.size).joinToString(""))
+                abs(fenetre.length - cible.length) <= tolerance && distance(fenetre, cible) <= tolerance &&
+                    (parPersonnage || mots[i].first().isUpperCase() || normes.getOrNull(i - 1) in DESIGNATIONS)
+            }
+        }
+        return liste.filter { it in exacts || it in approches }
+    }
+
+    /** Mots qui annoncent un personnage juste après eux. */
+    private val DESIGNATIONS = setOf("avec", "et", "personnage", "personnages", "utilise", "utiliser", "reprends", "reprendre", "mets", "mettre", "ajoute", "ajouter")
+
+    /** Écriture simplifiée pour comparer des noms dictés : ph → f, y → i, lettres doublées → simples. */
+    private fun phonetique(s: String) = s.replace("ph", "f").replace('y', 'i').replace(Regex("(.)\\1+"), "$1")
+
+    /** Distance d'édition (insertions, suppressions, remplacements). */
+    internal fun distance(a: String, b: String): Int {
+        var prec = IntArray(b.length + 1) { it }
+        for (i in 1..a.length) {
+            val cour = IntArray(b.length + 1); cour[0] = i
+            for (j in 1..b.length) cour[j] = minOf(prec[j] + 1, cour[j - 1] + 1, prec[j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1)
+            prec = cour
+        }
+        return prec[b.length]
     }
 
     /** Noms d'espèce ou de rôle (anglais et français) : « a phoenix » dans un plan désigne le phénix demandé. */

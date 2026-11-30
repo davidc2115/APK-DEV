@@ -304,8 +304,9 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                     // Signature de la chaîne (TikTok) : celle donnée maintenant est retenue pour les prochaines vidéos.
                     style = if (name == "tiktok_video") a.optString("style").trim().also { if (it.isNotBlank()) app.store.tiktokStyle.set(it) }.ifBlank { app.store.tiktokStyle.value.trim() } else "",
                     signature = if (name == "tiktok_video") app.store.tiktokSignature.value.trim() else "",
-                    // Personnages récurrents : seulement ceux que TU nommes dans ta demande (jamais ajoutés d'office).
-                    personnages = derniereDemande().let { phrase -> if (phrase.isBlank()) null else Personnages.cites(app, phrase).map { it.nom } },
+                    // Personnages récurrents : ceux que TU nommes dans ta demande (jamais ajoutés d'office). Ta dernière phrase n'en
+                    // nomme aucun (« oui vas-y » après une question) : ceux que nomment le sujet et le scénario tirés de la conversation.
+                    personnages = derniereDemande().let { phrase -> Personnages.cites(app, phrase).map { it.nom }.ifEmpty { null } },
                     // Ta phrase exacte : elle prime sur le sujet résumé par l'IA, et décide si la chaîne (niche, phénix…) s'applique.
                     demande = derniereDemande()
                 )
