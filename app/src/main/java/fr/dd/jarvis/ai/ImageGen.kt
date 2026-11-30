@@ -227,7 +227,10 @@ object ImageGen {
         }
         // Cloudflare impossible (quota du jour épuisé, compte refusé, panne) : image gratuite sur Hugging Face.
         val raisonCf = bilan(list, last?.message?.takeIf { last !is ApiException || !quotaJour((last as ApiException).code, it) })
-        if (!huggingFace || (referencesObligatoires && references.isNotEmpty())) throw IllegalStateException(raisonCf)
+        if (referencesObligatoires && references.isNotEmpty()) {
+            throw IllegalStateException("$raisonCf — pour conserver l'identité des personnages, un compte Cloudflare Workers AI compatible FLUX.2 est nécessaire ; le secours Hugging Face ne transmet pas les images de référence.")
+        }
+        if (!huggingFace) throw IllegalStateException(raisonCf)
         if (!hfOk) throw IllegalStateException("$raisonCf — ajoute ton jeton Hugging Face gratuit (Réglages › IA › Images & vidéo) pour continuer les images sur Hugging Face.")
         val octets = try { HfJetons.avec(app) { t -> HfImage.image(t, prompt, largeur, hauteur) } } catch (e: Exception) {
             throw IllegalStateException("$raisonCf ; Hugging Face : ${e.message?.take(160)}")
