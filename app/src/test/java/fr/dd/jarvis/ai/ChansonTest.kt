@@ -154,6 +154,27 @@ class ChansonTest {
         assertTrue(AudioOutils.voixUtile(s, f, 1_000L).size <= f + f / 10)  // durée maximale respectée
     }
 
+    @Test fun voixPlusRessemblante() {
+        // Chanteur généré dans ta tessiture (baryton si ta voix est grave), et en rap si le style est du rap.
+        assertEquals("french pop, deep baritone male vocals, clear expressive lead vocal", Chanson.avecVoix("french pop, tenor vocals", "male", 105.0))
+        assertEquals("french pop, baritone male vocals, clear expressive lead vocal", Chanson.avecVoix("french pop", "male", 135.0))
+        assertEquals("french rap, trap beat, male rap vocals, clear confident rap flow", Chanson.avecVoix("french rap, trap beat", "male", 170.0))
+        assertEquals("ballad, female alto vocals, clear expressive lead vocal", Chanson.avecVoix("ballad", "female", 185.0))
+        // Octave entière seulement si le chanteur est bien plus haut (ou bas) que toi.
+        assertEquals(0, AudioOutils.decalageOctave(220.0, 120.0))           // ≈ 10,5 demi-tons : normal pour du chant
+        assertEquals(-12, AudioOutils.decalageOctave(300.0, 110.0))         // ≈ 17 demi-tons : une octave plus bas
+        assertEquals(12, AudioOutils.decalageOctave(100.0, 200.0))
+        assertEquals(0, AudioOutils.decalageOctave(null, 120.0))
+        // Chaîne de la voix : même longueur, grondement retiré, pas de saturation ; référence ramenée à -1 dB.
+        val f = 22_050
+        val v = ShortArray(f) { (6000 * sin(2 * PI * 220.0 * it / f) + 4000).toInt().toShort() }   // voix + composante continue
+        val t = AudioOutils.traiterVoix(v, f)
+        assertEquals(v.size, t.size)
+        assertTrue("composante continue retirée", kotlin.math.abs(t.takeLast(f / 2).map { it.toDouble() }.average()) < 300)
+        val r = AudioOutils.preparerReference(sinus(150.0, f, 1.0, 3000), f)
+        assertEquals(0.89 * 32767, r.maxOf { it.toInt() }.toDouble(), 1500.0)
+    }
+
     @Test fun mixageEquilibre() {
         val instru = ShortArray(2_000) { if (it % 2 == 0) 3000 else -3000 }   // stéréo
         val voixOrigine = ShortArray(1_000) { 4000 }

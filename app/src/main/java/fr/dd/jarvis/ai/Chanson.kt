@@ -209,9 +209,18 @@ RÈGLES
     }
 
     /** Style musical avec la voix chantée du bon registre (une voix déjà décrite est remplacée). */
-    internal fun avecVoix(style: String, registre: String): String {
+    internal fun avecVoix(style: String, registre: String, hauteur: Double? = null): String {
         val sans = style.split(',').map { it.trim() }.filter { it.isNotBlank() && !Regex("(?i)vocal|voice|singer|chant").containsMatchIn(it) }
-        return (sans + "$registre vocals" + "clear expressive lead vocal").joinToString(", ")
+        val rap = Regex("(?i)\\b(rap|hip ?hop|trap|drill|grime)\\b").containsMatchIn(style)
+        // Le chanteur généré dans TA tessiture : sa voix se convertit mieux en la tienne (moins d'écart à combler).
+        val voix = when {
+            hauteur == null -> "$registre"
+            registre == "male" && hauteur < 120 -> "deep baritone male"
+            registre == "male" && hauteur < 150 -> "baritone male"
+            registre == "female" && hauteur < 200 -> "female alto"
+            else -> registre
+        }
+        return (sans + "$voix ${if (rap) "rap vocals" else "vocals"}" + if (rap) "clear confident rap flow" else "clear expressive lead vocal").joinToString(", ")
     }
 
     /** Durée demandée dans ta phrase (« 1 min 30 », « 45 secondes ») ; null sinon. */
@@ -330,7 +339,7 @@ RÈGLES
             repeat(2) { if (t == null) t = runCatching { app.llm.agent(consigne(d.dureeS), brief, temperature = 0.9, maxTokens = 2048) }.getOrNull()?.let { lire(it, d) } }
             if (t == null && d.paroles.isNotBlank()) t = Texte("Ma chanson", d.style.ifBlank { "french pop, catchy, 110 bpm" }, structurer(d.paroles))
             val ecrit = t ?: throw IllegalStateException("l'agent IA n'a pas pu écrire les paroles (réessaie dans un instant)")
-            texte = ecrit.copy(style = avecVoix(ecrit.style, registre(hauteur, d.demande + " " + d.voixChantee)))
+            texte = ecrit.copy(style = avecVoix(ecrit.style, registre(hauteur, d.demande + " " + d.voixChantee), hauteur))
             File(dossier, "texte.json").writeText(texte.json().toString())
             // 2. Musique complète (chant compris).
             progres("🎼 Composition de la musique — ACE-Step (2/5)…")
@@ -342,11 +351,19 @@ RÈGLES
         // 4. La voix chantée devient la tienne.
         progres("🎤 Ta voix sur la mélodie — Seed-VC (4/5)…")
         val reference = withContext(Dispatchers.Default) {
-            AudioOutils.ecrireWav(AudioOutils.voixUtile(monoVoix, maVoix.frequence, 14_000L), maVoix.frequence, 1, File(dossier, "reference.wav"))
+            AudioOutils.ecrireWav(AudioOutils.preparerReference(AudioOutils.voixUtile(monoVoix, maVoix.frequence, 16_000L), maVoix.frequence),
+                maVoix.frequence, 1, File(dossier, "reference.wav"))
+        }
+        // Le chanteur généré chante-t-il bien plus haut (ou bas) que toi ? Alors une octave de décalage (toujours juste).
+        val octave = withContext(Dispatchers.Default) {
+            runCatching {
+                val ia = AudioOutils.decoder(voixIa).let { p -> AudioOutils.mono(p).let { m -> m.copyOfRange(m.size / 4, minOf(m.size, m.size / 4 + p.frequence * 30)) } to p.frequence }
+                AudioOutils.decalageOctave(AudioOutils.hauteurMediane(ia.first, ia.second, fMax = 900), hauteur)
+            }.getOrDefault(0)
         }
         var raison = ""
         val convertie = withContext(Dispatchers.IO) {
-            runCatching { HfJetons.avec(app) { tok -> convertir(tok, voixIa, reference, File(dossier, "ta_voix.wav")) } }
+            runCatching { HfJetons.avec(app) { tok -> convertir(tok, voixIa, reference, File(dossier, "ta_voix.wav"), octave) } }
                 .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; raison = it.message?.take(200).orEmpty() }.getOrNull()
         }
         // 5. Mixage et fichier final.
@@ -365,7 +382,7 @@ RÈGLES
         val fichier = withContext(Dispatchers.Default) { mixer(app, instru, voixIa, convertie, File(exports, nom)) }
         ranger(app, fichier, texte.titre)
         return "🎵 **${texte.titre}** — ta chanson avec TA voix est prête !\n[▶ Écouter « ${texte.titre} »](jarvis-file:${fichier.name})\n\n" +
-            "🎼 ${texte.style.replace(Regex(",\\s*(fe)?male vocals.*$"), "").take(140)}\n" +
+            "🎼 ${texte.style.replace(Regex(",[^,]*\\bvocals\\b.*$"), "").take(140)}\n" +
             "📂 Aussi dans Musique › JARVIS sur ton téléphone. Une partie sonne faux ou ne te ressemble pas assez ? Refais ta voix avec 20 s de chant " +
             "([écran Ma voix](jarvis://ecran/ma_voix)) puis dis « remets ma voix sur la chanson ».\n\n$paroles"
     }
@@ -488,23 +505,26 @@ RÈGLES
         return telechargerAudio(SEPARATEUR, token, s, 0..0) { File(dossier, "voix_ia.$it") } to telechargerAudio(SEPARATEUR, token, s, 1..1) { File(dossier, "instru.$it") }
     }
 
-    /** Voix chantée [source] convertie vers ta voix ([reference]) : modèle chanté (F0), sans décalage de hauteur (reste juste). */
-    private fun convertir(token: String, source: File, reference: File, dest: File): File {
+    /**
+     * Voix chantée [source] convertie vers ta voix ([reference]) : modèle chanté (F0), mélodie gardée ([octave] : 0 ou ±12,
+     * reste juste), 40 étapes de diffusion (plus fidèle à ton timbre que 30).
+     */
+    private fun convertir(token: String, source: File, reference: File, dest: File, octave: Int = 0): File {
         val info = Gradio.info(SEED_VC, token)
         val point = Gradio.pointAvec(info, "f0 conditioned") ?: throw ApiException(0, "Seed-VC a changé d'interface")
         val ps = Gradio.parametres(info, point)!!
         fun essai(pas: Int): File {
             val data = Gradio.donnees(ps, mapOf("source_audio_path" to Gradio.envoyer(SEED_VC, token, source, mime(source)),
                 "target_audio_path" to Gradio.envoyer(SEED_VC, token, reference, "audio/wav"), "diffusion_steps" to pas, "length_adjust" to 1.0,
-                "inference_cfg_rate" to 0.7, "f0_condition" to true, "auto_f0_adjust" to false, "pitch_shift" to 0))
+                "inference_cfg_rate" to 0.7, "f0_condition" to true, "auto_f0_adjust" to false, "pitch_shift" to octave))
             val s = Gradio.appeler(SEED_VC, point, data, token)
             // La version complète (n° 1) : le flux (n° 0) et les morceaux vus pendant le calcul sont partiels.
             val url = s.son(SEED_VC, 1..1) ?: s.son(SEED_VC, 0..0) ?: throw ApiException(0, "Seed-VC n'a rendu aucune voix")
             return dest.apply { writeBytes(Gradio.telecharger(url, token)) }
         }
         // Temps GPU dépassé sur une longue chanson : un second essai plus rapide (moins d'étapes).
-        return runCatching { essai(30) }.getOrElse { e ->
-            if (e is ApiException && e.code != 429 && Regex("(?i)abort|timeout|time limit|duration").containsMatchIn(e.message.orEmpty())) essai(12) else throw e
+        return runCatching { essai(40) }.getOrElse { e ->
+            if (e is ApiException && e.code != 429 && Regex("(?i)abort|timeout|time limit|duration").containsMatchIn(e.message.orEmpty())) essai(20) else throw e
         }
     }
 
@@ -514,7 +534,8 @@ RÈGLES
         val f = instru.frequence
         val st = AudioOutils.stereo(instru)
         fun monoA(src: File): ShortArray = AudioOutils.decoder(src).let { MontagePro.reechantillonner(AudioOutils.mono(it), it.frequence, f) }
-        val mix = AudioOutils.mixer(st, monoA(convertieF), runCatching { monoA(voixIaF) }.getOrNull())
+        // Ta voix traitée comme en studio (passe-haut, compression, présence, petite réverbération) avant le mixage.
+        val mix = AudioOutils.mixer(st, AudioOutils.traiterVoix(monoA(convertieF), f), runCatching { monoA(voixIaF) }.getOrNull())
         val wav = AudioOutils.ecrireWav(mix, f, 2, File(base.parentFile, base.name + ".wav"))
         val m4a = File(base.parentFile, base.name + ".m4a")
         return if (enM4a(app, wav, m4a)) { wav.delete(); m4a } else wav
