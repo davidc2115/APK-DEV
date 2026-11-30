@@ -30,7 +30,7 @@ import kotlin.coroutines.resume
  *  1. paroles originales écrites par l'agent IA (ou tes paroles, mot pour mot) ;
  *  2. musique complète, chant compris, composée par ACE-Step 1.5 (ACE-Step 1 en secours) dans un registre adapté à ta
  *     voix (masculin / féminin, d'après la hauteur de ton enregistrement) ;
- *  3. séparation voix / musique (BS-RoFormer, UVR MDX en secours) ;
+ *  3. séparation voix / musique (UVR MDX, BS-RoFormer en secours) ;
  *  4. la voix chantée remplacée par TA voix (Seed-VC, conversion de voix chantée d'après ton enregistrement, mélodie et
  *     tonalité gardées : la voix reste juste sur la musique) ;
  *  5. mixage sur le téléphone (balance d'origine, sans saturation) → fichier m4a, aussi rangé dans Musique › JARVIS.
@@ -386,24 +386,28 @@ RÈGLES
 
     private fun mime(f: File) = when (f.extension.lowercase()) { "wav" -> "audio/wav"; "flac" -> "audio/flac"; "m4a" -> "audio/mp4"; "ogg" -> "audio/ogg"; else -> "audio/mpeg" }
 
-    /** Voix seule et musique seule ; BS-RoFormer, puis UVR MDX en secours (le quota épuisé, lui, passe au compte suivant). */
+    /**
+     * Voix seule et musique seule : UVR MDX (60 s de GPU demandées), puis BS-RoFormer (120 s) en secours — le quota GPU
+     * gratuit d'un compte va plus loin. Le quota épuisé, lui, passe au compte suivant.
+     */
     private fun separer(token: String, chanson: File, dossier: File): Pair<File, File> {
         val premier = runCatching {
-            val info = Gradio.info(SEPARATEUR, token)
-            val point = Gradio.parametres(info, "separate")?.let { "separate" } ?: Gradio.pointAvec(info, "input audio") ?: throw ApiException(0, "séparateur changé")
-            val data = Gradio.donnees(Gradio.parametres(info, point)!!, mapOf("#0" to Gradio.envoyer(SEPARATEUR, token, chanson, mime(chanson))))
-            val s = Gradio.appeler(SEPARATEUR, point, data, token)
-            telechargerAudio(SEPARATEUR, token, s, 0..0) { File(dossier, "voix_ia.$it") } to telechargerAudio(SEPARATEUR, token, s, 1..1) { File(dossier, "instru.$it") }
+            val info = Gradio.info(SEPARATEUR_2, token)
+            val ps = Gradio.parametres(info, "audio_sep") ?: throw ApiException(0, "séparateur UVR changé")
+            val data = Gradio.donnees(ps, mapOf("youtube_url" to "", "audio_path" to Gradio.envoyer(SEPARATEUR_2, token, chanson, mime(chanson)),
+                "separation_model" to "UVR-MDX-NET-Voc_FT", "separation_mode" to JSONArray().put("Instrument").put("Vocal")), obligatoires = setOf("audio_path"))
+            val s = Gradio.appeler(SEPARATEUR_2, "audio_sep", data, token)
+            telechargerAudio(SEPARATEUR_2, token, s, 1..1) { File(dossier, "voix_ia.$it") } to telechargerAudio(SEPARATEUR_2, token, s, 0..0) { File(dossier, "instru.$it") }
         }
         premier.getOrNull()?.let { return it }
         val e = premier.exceptionOrNull()
         if (e is ApiException && (e.code == 429 || e.code == 401 || e.code == 403)) throw e
-        val info = Gradio.info(SEPARATEUR_2, token)
-        val ps = Gradio.parametres(info, "audio_sep") ?: throw ApiException(0, "séparation impossible : ${e?.message?.take(160)}")
-        val data = Gradio.donnees(ps, mapOf("youtube_url" to "", "audio_path" to Gradio.envoyer(SEPARATEUR_2, token, chanson, mime(chanson)),
-            "separation_model" to "UVR-MDX-NET-Voc_FT", "separation_mode" to JSONArray().put("Instrument").put("Vocal")))
-        val s = Gradio.appeler(SEPARATEUR_2, "audio_sep", data, token)
-        return telechargerAudio(SEPARATEUR_2, token, s, 1..1) { File(dossier, "voix_ia.$it") } to telechargerAudio(SEPARATEUR_2, token, s, 0..0) { File(dossier, "instru.$it") }
+        val info = Gradio.info(SEPARATEUR, token)
+        val point = Gradio.parametres(info, "separate")?.let { "separate" } ?: Gradio.pointAvec(info, "input audio")
+            ?: throw ApiException(0, "séparation impossible : ${e?.message?.take(160)}")
+        val data = Gradio.donnees(Gradio.parametres(info, point)!!, mapOf("#0" to Gradio.envoyer(SEPARATEUR, token, chanson, mime(chanson))))
+        val s = Gradio.appeler(SEPARATEUR, point, data, token)
+        return telechargerAudio(SEPARATEUR, token, s, 0..0) { File(dossier, "voix_ia.$it") } to telechargerAudio(SEPARATEUR, token, s, 1..1) { File(dossier, "instru.$it") }
     }
 
     /** Voix chantée [source] convertie vers ta voix ([reference]) : modèle chanté (F0), sans décalage de hauteur (reste juste). */

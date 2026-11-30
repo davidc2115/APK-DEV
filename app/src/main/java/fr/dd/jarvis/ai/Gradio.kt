@@ -85,50 +85,111 @@ object Gradio {
         }
     }
 
+    /** Configuration du Space (composants et points d'appel), gardée 30 min. */
+    fun config(base: String, token: String?): JSONObject {
+        configs[base]?.let { (t, j) -> if (System.currentTimeMillis() - t < 30 * 60_000L) return j }
+        http.newCall(req("$base/config", token).build()).execute().use { r ->
+            val brut = r.body?.string().orEmpty()
+            if (r.code == 401 || r.code == 403) throw ApiException(r.code, "jeton Hugging Face refusé")
+            if (!r.isSuccessful) throw ApiException(r.code, "service ${nom(base)} indisponible (${r.code}) : il redémarre peut-être, réessaie dans quelques minutes")
+            val j = runCatching { JSONObject(brut) }.getOrNull() ?: throw ApiException(0, "configuration illisible du service ${nom(base)}")
+            configs[base] = System.currentTimeMillis() to j
+            return j
+        }
+    }
+    private val configs = ConcurrentHashMap<String, Pair<Long, JSONObject>>()
+
     /**
-     * Appel d'un point du Space, suivi jusqu'au bout ; renvoie les sorties (tableau JSON). Refus pour quota GPU (ou sans
-     * explication, presque toujours la même cause) : ApiException 429 — [HfJetons.avec] passe alors au compte suivant.
+     * Données complètes d'un point d'appel pour la file d'attente : les valeurs de l'API ([data]) aux composants visibles,
+     * null aux composants « state » (internes, absents de l'API). null si le point d'appel n'existe pas.
+     */
+    internal fun entreesFile(cfg: JSONObject, point: String, data: JSONArray): Triple<Int, Int?, JSONArray>? {
+        val deps = cfg.optJSONArray("dependencies") ?: return null
+        val dep = (0 until deps.length()).mapNotNull { deps.optJSONObject(it) }.firstOrNull { it.optString("api_name") == point } ?: return null
+        val composants = cfg.optJSONArray("components")
+        val types = HashMap<Int, String>()
+        if (composants != null) for (i in 0 until composants.length()) composants.optJSONObject(i)?.let { types[it.optInt("id")] = it.optString("type") }
+        val entrees = dep.optJSONArray("inputs") ?: JSONArray()
+        val complet = JSONArray()
+        var j = 0
+        for (i in 0 until entrees.length()) complet.put(if (types[entrees.optInt(i)] == "state") JSONObject.NULL else data.opt(j++) ?: JSONObject.NULL)
+        val declencheur = dep.optJSONArray("targets")?.optJSONArray(0)?.opt(0)?.let { (it as? Number)?.toInt() }
+        return Triple(dep.optInt("id", deps.length()), declencheur, complet)
+    }
+
+    /**
+     * Appel d'un point du Space par sa file d'attente (protocole de l'interface web), suivi jusqu'au bout ; renvoie les
+     * sorties (tableau JSON). Contrairement à l'API « call », la file donne le VRAI motif d'un refus (quota GPU du compte,
+     * aucun GPU libre, paramètre refusé…) : un compte n'est plus déclaré épuisé sur une supposition.
+     * Quota épuisé : ApiException 429 ([HfJetons.avec] passe au compte suivant) ; aucun GPU libre : deux nouveaux essais.
      */
     fun appeler(base: String, point: String, data: JSONArray, token: String?, attente: (String) -> Unit = {}): JSONArray {
-        val corps = JSONObject().put("data", data).toString().toRequestBody("application/json".toMediaType())
-        val eventId = http.newCall(req("$base/gradio_api/call/$point", token).post(corps).build()).execute().use { r ->
+        var essai = 0
+        while (true) {
+            try { return appelerUneFois(base, point, data, token, attente) }
+            catch (e: ApiException) {
+                if (e.code != 503 || ++essai > 2) throw e
+                attente("aucun GPU libre sur ${nom(base)}, nouvel essai dans 30 s")
+                Thread.sleep(30_000)
+            }
+        }
+    }
+
+    private fun appelerUneFois(base: String, point: String, data: JSONArray, token: String?, attente: (String) -> Unit): JSONArray {
+        val cfg = config(base, token)
+        val prefixe = cfg.optString("api_prefix").ifBlank { "/gradio_api" }
+        val (fn, declencheur, complet) = entreesFile(cfg, point, data) ?: throw ApiException(0, "${nom(base)} : point d'appel « $point » introuvable (le service a changé)")
+        val session = (1..11).map { "abcdefghijklmnopqrstuvwxyz0123456789".random() }.joinToString("")
+        val corps = JSONObject().put("data", complet).put("fn_index", fn).put("trigger_id", declencheur ?: JSONObject.NULL)
+            .put("session_hash", session).put("event_data", JSONObject.NULL).toString().toRequestBody("application/json".toMediaType())
+        http.newCall(req("$base$prefixe/queue/join", token).post(corps).build()).execute().use { r ->
             val brut = r.body?.string().orEmpty()
             when {
                 r.code == 401 || r.code == 403 -> throw ApiException(r.code, "jeton Hugging Face refusé")
-                r.code == 429 -> throw ApiException(429, "file d'attente de ${nom(base)} pleine (réessaie dans quelques minutes)")
+                r.code == 429 || r.code == 503 -> throw ApiException(503, "file d'attente de ${nom(base)} pleine")
                 !r.isSuccessful -> throw ApiException(r.code, "${nom(base)} refuse la demande (${r.code}) : ${brut.take(160)}")
             }
-            runCatching { JSONObject(brut).getString("event_id") }.getOrNull() ?: throw ApiException(0, "réponse inattendue de ${nom(base)} : ${brut.take(160)}")
         }
-        http.newCall(req("$base/gradio_api/call/$point/$eventId", token).build()).execute().use { r ->
+        http.newCall(req("$base$prefixe/queue/data?session_hash=$session", token).build()).execute().use { r ->
             if (!r.isSuccessful) throw ApiException(r.code, "suivi refusé par ${nom(base)} (${r.code})")
             val lecteur = r.body?.charStream()?.buffered() ?: throw ApiException(0, "réponse vide de ${nom(base)}")
-            var evenement = ""
             while (true) {
                 val ligne = lecteur.readLine() ?: break
-                if (ligne.startsWith("event:")) evenement = ligne.removePrefix("event:").trim()
-                else if (ligne.startsWith("data:")) {
-                    val donnee = ligne.removePrefix("data:").trim()
-                    when (evenement) {
-                        "complete" -> return runCatching { JSONArray(donnee) }.getOrNull() ?: throw ApiException(0, "résultat illisible de ${nom(base)}")
-                        "error" -> throw erreur(base, token, donnee)
-                        "generating" -> attente(donnee)
+                if (!ligne.startsWith("data:")) continue
+                val m = runCatching { JSONObject(ligne.removePrefix("data:").trim()) }.getOrNull() ?: continue
+                when (m.optString("msg")) {
+                    "estimation" -> if (m.optInt("rank", 0) > 0) attente("file d'attente de ${nom(base)} : position ${m.optInt("rank") + 1}")
+                    "process_starts" -> attente("${nom(base)} au travail")
+                    "progress" -> m.optJSONArray("progress_data")?.optJSONObject(0)?.let { p ->
+                        val n = p.optInt("index", -1); val t = p.optInt("length", 0)
+                        if (n >= 0 && t > 0) attente("${nom(base)} : ${n + 1}/$t")
                     }
+                    "process_completed" -> {
+                        val sortie = m.optJSONObject("output") ?: JSONObject()
+                        if (m.optBoolean("success")) return sortie.optJSONArray("data") ?: JSONArray()
+                        throw classer(base, sortie.optString("error").takeIf { it != "null" }, sortie.optString("title").ifBlank { m.optString("title") })
+                    }
+                    "unexpected_error" -> throw classer(base, m.optString("message"), "")
+                    "close_stream" -> break
                 }
             }
         }
         throw ApiException(0, "${nom(base)} a coupé la connexion sans résultat (service surchargé ?)")
     }
 
-    private fun erreur(base: String, token: String?, donnee: String): ApiException {
-        val detail = runCatching { JSONObject(donnee).let { it.optString("error").ifBlank { it.optString("title") } } }.getOrNull()
-            ?: donnee.trim().trim('"')
+    /**
+     * Motif d'un refus → ApiException : 429 = quota GPU du compte (« 120s requested vs. 40s left », « runs limit »),
+     * 503 = aucun GPU libre pour l'instant (à réessayer, le compte n'y est pour rien), 500 = autre erreur du service.
+     */
+    internal fun classer(base: String, erreur: String?, titre: String?): ApiException {
+        val m = listOfNotNull(titre?.takeIf { it.isNotBlank() }, erreur?.takeIf { it.isNotBlank() }).distinct().joinToString(" : ")
+            .replace(Regex("<[^>]+>"), " ").replace(Regex("\\s+"), " ").trim()
         return when {
-            HfImage.quota(detail) -> ApiException(429, "quota GPU gratuit du jour épuisé sur Hugging Face (${nom(base)})")
-            detail.isBlank() || detail == "null" ->
-                if (token.isNullOrBlank()) ApiException(429, "${nom(base)} refuse sans explication (quota GPU gratuit probablement épuisé)")
-                else ApiException(429, HfImage.diagnosticRefus(token))
-            else -> ApiException(500, "${nom(base)} : ${detail.take(220)}")
+            Regex("(?i)quota|runs limit|exceeded your|requested vs").containsMatchIn(m) -> ApiException(429, "quota GPU gratuit épuisé pour ce compte sur ${nom(base)} (${m.take(200)})")
+            Regex("(?i)no gpu (was |is )?available|gpu task aborted|queue is full|too many requests|try again later|retry later|overloaded").containsMatchIn(m) ->
+                ApiException(503, "${nom(base)} : aucun GPU libre pour l'instant (${m.take(160)})")
+            m.isBlank() -> ApiException(500, "${nom(base)} a échoué sans donner de raison")
+            else -> ApiException(500, "${nom(base)} : ${m.take(240)}")
         }
     }
 

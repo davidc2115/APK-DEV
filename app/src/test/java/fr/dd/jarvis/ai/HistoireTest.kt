@@ -59,7 +59,7 @@ class HistoireTest {
         val sc = Histoire.lire(reponse, persos)!!
         // Réplique de 2,4 s : le plan dure toute la réplique + une respiration.
         assertEquals(2_850L, Histoire.dureePlan(sc.plans[1], 2_400L))
-        assertEquals(6_000L, Histoire.dureePlan(sc.plans[0], null))
+        assertEquals(2_800L, Histoire.dureePlan(sc.plans[0], null))      // plan muet : bref, jamais un long « blanc »
         val pr = Histoire.prompt(sc, sc.plans[1], persos, vertical = true, decor = Histoire.Decor.PLAN_PRECEDENT)
         assertTrue(pr, pr.contains("a snowy Gaulish village at dusk"))
         assertTrue(pr, pr.contains("huge golden moustache"))             // apparence exacte du personnage

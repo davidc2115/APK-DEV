@@ -25,6 +25,15 @@ object HfJetons {
     internal fun refusDuCompte(message: String): Boolean =
         Regex("(?i)quota|épuisé|exceeded|runs limit|jeton hugging face refusé|token hugging face refusé").containsMatchIn(message)
 
+    /** Secondes de GPU qu'il reste au compte d'après le refus ZeroGPU (« 120s requested vs. 45s left ») ; null si non dit. */
+    internal fun secondesRestantes(message: String): Int? = Regex("(\\d+)\\s*s left").find(message)?.groupValues?.get(1)?.toIntOrNull()
+
+    /** Heures avant le retour du quota d'après le refus (« Try again in 5:12:03 ») ; null si non dit. */
+    internal fun heuresAvantRetour(message: String): Int? = Regex("(?i)try again in (\\d+):(\\d+):(\\d+)").find(message)?.let { m ->
+        val (h, mn, sec) = m.destructured
+        (h.toInt() + if (mn.toInt() > 0 || sec.toInt() > 0) 1 else 0).coerceIn(1, 24)
+    }
+
     private fun mettreDeCote(jeton: String, heures: Int) { pauses[jeton] = System.currentTimeMillis() + heures * 3_600_000L }
 
     /**
@@ -35,8 +44,8 @@ object HfJetons {
         val tous = tous(app)
         if (tous.isEmpty()) throw ApiException(401, "aucun jeton Hugging Face : ajoute-le dans Réglages › IA › Images & vidéo (gratuit, huggingface.co/settings/tokens)")
         val liste = disponibles(app)
-        if (liste.isEmpty()) throw ApiException(429, "quota gratuit épuisé sur ${if (tous.size > 1) "tes ${tous.size} comptes" else "ton compte"} Hugging Face " +
-            "(≈ 3 utilisations par jour et par compte, de retour 24 h après la première)")
+        if (liste.isEmpty()) throw ApiException(429, "quota GPU gratuit épuisé sur ${if (tous.size > 1) "tes ${tous.size} comptes" else "ton compte"} Hugging Face " +
+            "(quelques minutes de GPU par jour et par compte ; il se recharge au fil des heures — redémarrer JARVIS refait un essai sur tous les comptes)")
         var derniere: Exception? = null
         for (j in liste) {
             try { return bloc(j) }
@@ -46,15 +55,16 @@ object HfJetons {
                 val m = e.message.orEmpty()
                 when {
                     e is ApiException && (e.code == 401 || e.code == 403) -> mettreDeCote(j, 24)
-                    e is HfImage.QuotaEpuise || refusDuCompte(m) -> mettreDeCote(j, 6)
+                    // « 120s requested vs. 45s left » : le compte garde du quota pour un appel plus court (pas mis de côté).
+                    e is HfImage.QuotaEpuise || refusDuCompte(m) -> if ((secondesRestantes(m) ?: 0) < 20) mettreDeCote(j, heuresAvantRetour(m) ?: 6)
                     else -> throw e
                 }
             }
         }
         // Tous les comptes sont maintenant épuisés (certains l'étaient déjà avant cet essai) : le dire clairement.
         if (disponibles(app).isEmpty() && tous.size > 1)
-            throw ApiException(429, "quota gratuit épuisé sur tes ${tous.size} comptes Hugging Face (≈ 3 utilisations par jour et par compte, de retour 24 h après la première ; " +
-                "dernier refus : ${derniere?.message?.take(90)})")
+            throw ApiException(429, "quota GPU gratuit épuisé sur tes ${tous.size} comptes Hugging Face (quelques minutes de GPU par jour et par compte, rechargées au fil des heures ; " +
+                "dernier refus : ${derniere?.message?.take(220)})")
         val n = liste.size
         throw ApiException(429, (derniere?.message ?: "refus de Hugging Face") + if (n > 1) " (essayé sur tes $n comptes)" else "")
     }

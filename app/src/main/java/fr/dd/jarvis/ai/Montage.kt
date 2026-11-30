@@ -1071,7 +1071,7 @@ object Montage {
             fun ajouter(f: File, image: Boolean, ms: Long) { segments += Segment(f, image, ms, p.ecran); planDuSegment += i; t += ms }
             when {
                 clip == null -> ajouter(img, true, besoin)
-                repliqueMs == null -> ajouter(clip.fichier, false, clip.duree.coerceAtMost(6_000L))
+                repliqueMs == null -> ajouter(clip.fichier, false, min(clip.duree, besoin))   // plan muet : bref
                 else -> {
                     val dansClip = min(clip.duree, besoin)
                     ajouter(clip.fichier, false, dansClip)
@@ -1242,7 +1242,8 @@ object Montage {
             val p = sc.plans[i]
             progres("🎥 Animation IA du plan ${n + 1}/${candidats.size} (Hugging Face)…")
             val repliqueMs = repliques[i]?.let { (pcm, f) -> pcm.size * 1000L / f }
-            val secondes = if (repliqueMs != null) ceil((repliqueMs + 600) / 1000.0).toInt().coerceIn(2, 5) else 4
+            val secondes = if (repliqueMs != null) ceil((repliqueMs + 600) / 1000.0).toInt().coerceIn(2, 5)
+                else ceil(Histoire.dureePlan(p, null) / 1000.0).toInt().coerceIn(2, 3)   // plan muet : court (et moins de quota)
             var raison = ""
             val clip = withTimeoutOrNull(reste) {
                 runCatching { withContext(Dispatchers.IO) { VideoGen.genereClip(app, sansPersonnagesProteges(Histoire.promptAnimation(p)), secondes, vertical, image = images[i]) } }

@@ -51,7 +51,7 @@ RÈGLES
 - Environ ${nbPlans(dureeS)} plans pour ~$dureeS s ; chaque plan dure 2 à 5 s.
 - Premier plan = accroche (situation intrigante ou drôle dès la 1re seconde), tension qui monte, chute ou rebondissement à la fin.
 - Une seule voix par plan : « parle » = le nom de celui qui parle, « replique » = ce qu'il dit, en français oral et naturel, 3 à 12 mots, avec de l'émotion (une réplique plus longue = DEUX plans qui se suivent : la première moitié, puis la suite dans un autre cadrage). Pas de narration descriptive ; « parle »: "$NARRATEUR" seulement si c'est indispensable.
-- Plans sans parole (« parle »: "", « replique »: "") pour les actions ; « action »: true quand quelque chose bouge vraiment (courir, tomber, voler, manger…).
+- Les personnages parlent presque tout le temps : au plus un plan sur cinq sans parole (« parle »: "", « replique »: ""), et il dure 2 s au plus. Une action longue (examiner la terre, marcher…) est COMMENTÉE par celui qui la fait (« Regarde ce que j'ai trouvé ! »). « action »: true quand quelque chose bouge vraiment (courir, tomber, voler, manger…).
 - Découpage de VRAI film : alterne plans larges (action, les deux personnages), plans moyens et champ / contrechamp pendant un dialogue (celui qui parle cadré en plan rapproché, l'autre de dos ou de profil au bord de l'image, ou absent).
 - « visuel » EN ANGLAIS : qui est dans le plan (par son nom), ce qu'il fait, son expression, le cadrage (close-up, medium shot, wide shot), l'angle et un mouvement visible (gestes, marche, vent dans les cheveux…). Chaque personnage n'apparaît qu'UNE fois dans l'image. Celui qui parle est tourné vers la caméra ou de trois quarts, visage bien visible et grand, BOUCHE FERMÉE (sa bouche est animée ensuite). Jamais de texte dans l'image.
 - « personnages » : les personnages ENREGISTRÉS visibles dans le plan.
@@ -140,11 +140,17 @@ Réponds UNIQUEMENT par ce JSON :
             caractere + " Parle en français ; dis exactement le texte, sans rien ajouter ; ne prononce jamais la ponctuation ni les symboles."
     }
 
-    /** Durée d'un plan (ms) : sa réplique entière + une respiration, ou la durée prévue pour une action (1,8 à 6 s). */
+    /**
+     * Durée d'un plan (ms) : sa réplique entière + une respiration ; un plan SANS parole est bref (1,8 à 2,8 s) — un long
+     * plan muet donnait l'impression que les paroles avaient disparu.
+     */
     fun dureePlan(p: Plan, repliqueMs: Long?): Long {
         val prevue = (p.dureeS * 1000).toLong().coerceIn(1_800L, 6_000L)
-        return if (repliqueMs != null && repliqueMs > 0) maxOf(repliqueMs + 450L, if (p.action) prevue else 1_600L) else prevue
+        return if (repliqueMs != null && repliqueMs > 0) maxOf(repliqueMs + 450L, if (p.action) prevue else 1_600L) else prevue.coerceAtMost(MUET_MAX_MS)
     }
+
+    /** Durée maximale d'un plan sans parole. */
+    const val MUET_MAX_MS = 2_800L
 
     /**
      * Consigne d'ANIMATION IA d'un plan : le personnage qui parle parle vraiment (bouche, visage, gestes), tourné vers

@@ -73,6 +73,30 @@ class ChansonTest {
         assertNull(Gradio.url(base, JSONObject.NULL))
     }
 
+    @Test fun fileDAttenteEtVraisMotifs() {
+        // Point d'appel avec un composant interne (« state ») au milieu : absent de l'API, null dans la file.
+        val cfg = JSONObject("""{"components": [{"id": 4, "type": "textbox"}, {"id": 5, "type": "state"}, {"id": 6, "type": "audio"}],
+            "dependencies": [{"id": 0, "api_name": "autre", "inputs": []},
+                             {"id": 77, "api_name": "generation_wrapper", "inputs": [4, 5, 6], "targets": [[147, "click"]]}]}""")
+        val (fn, declencheur, complet) = Gradio.entreesFile(cfg, "generation_wrapper", JSONArray().put("pop").put("x.wav"))!!
+        assertEquals(77, fn); assertEquals(147, declencheur)
+        assertEquals("pop", complet.get(0)); assertTrue(complet.isNull(1)); assertEquals("x.wav", complet.get(2))
+        assertNull(Gradio.entreesFile(cfg, "inexistant", JSONArray()))
+        // Motifs réels de ZeroGPU : quota du compte (429), aucun GPU libre (503, réessayer), autre erreur (500).
+        val base = "https://ace-music-ace-step-v1-5.hf.space"
+        assertEquals(429, Gradio.classer(base, "You have exceeded your ZeroGPU runs limit. Authenticate with a Hugging Face token", "ZeroGPU quota exceeded").code)
+        assertEquals(429, Gradio.classer(base, "You have exceeded your free GPU quota (120s requested vs. 45s left). Try again in 3:12:00", "").code)
+        assertEquals(503, Gradio.classer(base, "No GPU was available after 60s. Retry later", "").code)
+        assertEquals(500, Gradio.classer(base, "Value: None is not in the list of choices", "Error").code)
+        assertEquals(500, Gradio.classer(base, null, null).code)
+        // Un compte qui garde 45 s n'est pas mis de côté ; « Try again in 3:12:00 » → 4 h.
+        assertEquals(45, HfJetons.secondesRestantes("(120s requested vs. 45s left)"))
+        assertEquals(4, HfJetons.heuresAvantRetour("Try again in 3:12:00"))
+        assertNull(HfJetons.heuresAvantRetour("quota"))
+        assertTrue(HfJetons.refusDuCompte(Gradio.classer(base, "You have exceeded your free GPU quota", "").message.orEmpty()))
+        assertFalse(HfJetons.refusDuCompte(Gradio.classer(base, "No GPU was available after 60s", "").message.orEmpty()))
+    }
+
     private fun sinus(hz: Double, freq: Int, secondes: Double, amplitude: Int = 8000) =
         ShortArray((freq * secondes).toInt()) { i -> (amplitude * sin(2 * PI * hz * i / freq)).toInt().toShort() }
 
