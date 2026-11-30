@@ -1,0 +1,146 @@
+package fr.dd.jarvis.ai
+
+import fr.dd.jarvis.voice.VoixNaturelle
+import org.json.JSONObject
+
+/**
+ * HISTOIRE : un vrai court-métrage d'animation à partir de l'histoire que tu donnes, avec tes personnages enregistrés.
+ * Le scénario est découpé en plans (lieu, cadrage, qui parle, réplique) ; chaque personnage a SA voix, sa bouche bouge
+ * quand il parle, ses ailes / sa queue bougent, les plans d'action sont animés par IA quand le quota le permet.
+ * Ici : la logique pure (consigne, lecture du scénario, voix, durées, prompts) ; le montage est dans [Montage].
+ */
+object Histoire {
+    data class Plan(val lieu: String, val visuel: String, val personnages: List<String>, val parle: String, val replique: String,
+                    val ton: String, val action: Boolean, val dureeS: Double)
+    data class Scenario(val titre: String, val legende: String, val style: String, val lieux: Map<String, String>,
+                        val figurants: Map<String, String>, val voix: Map<String, String>, val plans: List<Plan>)
+
+    const val NARRATEUR = "narrateur"
+    private const val STYLE_DEFAUT = "3D animated feature film style, expressive characters, soft cinematic lighting, rich colours, highly detailed"
+
+    /** Nombre de plans visé pour [dureeS] secondes (un plan toutes les ~3,5 s, de 6 à 20). */
+    fun nbPlans(dureeS: Int) = (dureeS / 3.5).toInt().coerceIn(6, 20)
+
+    /** Voix proposées au scénariste : celles du catalogue de JARVIS, avec leur caractère. */
+    private fun catalogueVoix() = VoixNaturelle.PERSONNAGES.joinToString("\n") { "- ${it.voix} : ${it.nom} (${it.groupe.lowercase()})" }
+
+    fun consigne(personnages: List<Personnages.Personnage>, dureeS: Int): String = """
+Tu es scénariste et réalisateur de courts-métrages d'animation pour TikTok : rendu de film d'animation 3D, personnages très expressifs, dialogues vivants et drôles, rythme rapide.
+L'utilisateur te donne une HISTOIRE : adapte-la fidèlement en une suite de PLANS, comme le découpage d'un vrai court-métrage, sans en changer le sens ni la fin.
+
+PERSONNAGES ENREGISTRÉS (écris EXACTEMENT ces noms ; leur apparence ne change jamais d'un plan à l'autre) :
+${personnages.joinToString("\n") { "- ${it.nom} : ${it.description.take(260)}" }.ifBlank { "(aucun : invente les personnages dont l'histoire a besoin, dans « figurants »)" }}
+Personnages secondaires (serveur, passant, voisin…) : invente-les si l'histoire en a besoin, décris leur apparence en anglais dans « figurants » (même style que le film) ; ils peuvent parler.
+
+RÈGLES
+- Environ ${nbPlans(dureeS)} plans pour ~$dureeS s ; chaque plan dure 2 à 5 s.
+- Premier plan = accroche (situation intrigante ou drôle dès la 1re seconde), tension qui monte, chute ou rebondissement à la fin.
+- Une seule voix par plan : « parle » = le nom de celui qui parle, « replique » = ce qu'il dit, en français oral et naturel, 3 à 18 mots, avec de l'émotion. Pas de narration descriptive ; « parle »: "$NARRATEUR" seulement si c'est indispensable.
+- Plans sans parole (« parle »: "", « replique »: "") pour les actions ; « action »: true quand quelque chose bouge vraiment (courir, tomber, voler, manger…).
+- « visuel » EN ANGLAIS : qui est dans le plan (par son nom), ce qu'il fait, son expression, le cadrage (close-up, medium shot, wide shot) et l'angle. Celui qui parle est tourné vers la caméra ou de trois quarts, visage bien visible et grand, BOUCHE FERMÉE (sa bouche est animée ensuite). Jamais de texte dans l'image.
+- « personnages » : les personnages ENREGISTRÉS visibles dans le plan.
+- « lieu » : identifiant court ; tous les plans d'un même lieu ont le même identifiant (même décor). Décris chaque lieu une seule fois dans « lieux », en anglais (décor, époque, lumière, couleurs).
+- « style » EN ANGLAIS : un seul rendu pour tout le film (ex. « $STYLE_DEFAUT »).
+- « voix » : pour chaque personnage qui parle (et "$NARRATEUR" s'il parle), une voix de cette liste ; des voix DIFFÉRENTES pour des personnages différents, assorties à leur âge et leur caractère :
+${catalogueVoix()}
+- « ton » : comment la réplique est dite (étonné, chuchoté, en colère, mort de rire, fier…).
+- Aucun personnage, marque ou œuvre existants protégés : seulement tes personnages et des figurants originaux.
+
+Réponds UNIQUEMENT par ce JSON :
+{"titre": "...", "legende": "légende TikTok accrocheuse + 3 à 5 hashtags", "style": "...", "lieux": {"rue": "..."}, "figurants": {"Le serveur": "..."},
+ "voix": {"Nom": "Puck"}, "plans": [{"lieu": "rue", "visuel": "...", "personnages": ["Nom"], "parle": "Nom", "replique": "...", "ton": "...", "action": false, "duree": 3}]}
+""".trim()
+
+    private fun cle(s: String) = Personnages.slug(s)
+
+    /** Nom canonique d'un personnage du scénario : enregistré, narrateur, figurant, ou tel quel. */
+    internal fun canonique(nom: String, personnages: List<Personnages.Personnage>, figurants: Collection<String>): String {
+        val n = nom.trim().trim('"', '«', '»').trim()
+        if (n.isBlank()) return ""
+        if (cle(n) in setOf("narrateur", "narrator", "voix-off", "voix-off-narrateur")) return NARRATEUR
+        personnages.firstOrNull { cle(it.nom) == cle(n) }?.let { return it.nom }
+        Personnages.cites(personnages, n).firstOrNull()?.let { return it.nom }
+        figurants.firstOrNull { cle(it) == cle(n) }?.let { return it }
+        return n
+    }
+
+    /** Scénario lu dans la réponse du scénariste ; null s'il est inexploitable. */
+    fun lire(reponse: String, personnages: List<Personnages.Personnage>): Scenario? = runCatching {
+        val o = JSONObject(reponse.substring(reponse.indexOf('{'), reponse.lastIndexOf('}') + 1))
+        fun dico(k: String): Map<String, String> = o.optJSONObject(k)?.let { j -> j.keys().asSequence().associateWith { j.optString(it).trim() } }.orEmpty()
+        val figurants = dico("figurants").filterKeys { it.isNotBlank() }
+        val lieux = dico("lieux")
+        val a = o.optJSONArray("plans") ?: return null
+        val plans = (0 until a.length()).mapNotNull { i ->
+            val p = a.optJSONObject(i) ?: return@mapNotNull null
+            val visuel = p.optString("visuel").trim()
+            if (visuel.isBlank()) return@mapNotNull null
+            var parle = canonique(p.optString("parle"), personnages, figurants.keys)
+            var replique = p.optString("replique").trim().trim('"', '«', '»', '“', '”').trim()
+            if (parle.isBlank() || replique.isBlank()) { parle = ""; replique = "" }
+            val noms = p.optJSONArray("personnages")?.let { l -> (0 until l.length()).map { l.optString(it) } }.orEmpty()
+            val presents = (noms + parle).map { canonique(it, personnages, figurants.keys) }.filter { n -> personnages.any { it.nom == n } }.distinct()
+            Plan(p.optString("lieu").trim().ifBlank { "lieu" }, visuel, presents, parle, replique, p.optString("ton").trim(),
+                p.optBoolean("action", false) && replique.isBlank(), p.optDouble("duree", 3.0).let { if (it.isNaN()) 3.0 else it }.coerceIn(1.5, 6.0))
+        }.take(24)
+        if (plans.isEmpty()) return null
+        val voix = dico("voix").mapKeys { (k, _) -> canonique(k, personnages, figurants.keys) }.filterKeys { it.isNotBlank() }
+        Scenario(o.optString("titre").trim().ifBlank { "Histoire" }, o.optString("legende").trim(), o.optString("style").trim().ifBlank { STYLE_DEFAUT },
+            lieux, figurants, voix, plans)
+    }.getOrNull()
+
+    /**
+     * Voix de chaque personnage qui parle : celle retenue pour un personnage enregistré, sinon celle proposée par le
+     * scénariste, sinon d'après sa description — et jamais la même voix pour deux personnages (même genre si possible).
+     */
+    fun voix(sc: Scenario, personnages: List<Personnages.Personnage>, narrateur: String = "Alnilam"): Map<String, String> {
+        val parlants = sc.plans.map { it.parle }.filter { it.isNotBlank() }.distinct()
+        val prises = mutableSetOf<String>()
+        val out = LinkedHashMap<String, String>()
+        fun valide(v: String?) = v?.trim()?.takeIf { it in VoixNaturelle.CATALOGUE }
+        for (qui in parlants) {
+            val p = personnages.firstOrNull { it.nom == qui }
+            val description = p?.let { it.resume + " " + it.description } ?: sc.figurants[qui].orEmpty()
+            val voulue = valide(p?.voix) ?: valide(sc.voix[qui]) ?: (if (qui == NARRATEUR) narrateur else null)
+                ?: VoixNaturelle.trouver("$qui $description")?.voix?.let { valide(it) } ?: "Achird"
+            val genre = VoixNaturelle.CATALOGUE[voulue]?.first
+            val choisie = if (voulue !in prises) voulue
+                else VoixNaturelle.CATALOGUE.entries.firstOrNull { it.key !in prises && it.value.first == genre }?.key
+                    ?: VoixNaturelle.CATALOGUE.keys.firstOrNull { it !in prises } ?: voulue
+            prises += choisie
+            out[qui] = choisie
+        }
+        return out
+    }
+
+    /** Consigne d'interprétation d'une réplique pour la voix Gemini. */
+    fun styleReplique(qui: String, description: String, ton: String, voix: String): String {
+        val caractere = VoixNaturelle.PERSONNAGES.firstOrNull { it.voix == voix }?.style.orEmpty()
+        return (if (qui == NARRATEUR) "Tu es le narrateur d'un court-métrage d'animation. " else "Tu es $qui${if (description.isNotBlank()) " (${description.take(160)})" else ""}, personnage d'un court-métrage d'animation. ") +
+            "Dis cette réplique${if (ton.isNotBlank()) " sur un ton $ton" else ""}, de façon très vivante, naturelle et expressive, comme un comédien de doublage. " +
+            caractere + " Parle en français ; dis exactement le texte, sans rien ajouter ; ne prononce jamais la ponctuation ni les symboles."
+    }
+
+    /** Durée d'un plan (ms) : sa réplique entière + une respiration, ou la durée prévue pour une action (1,8 à 6 s). */
+    fun dureePlan(p: Plan, repliqueMs: Long?): Long {
+        val prevue = (p.dureeS * 1000).toLong().coerceIn(1_800L, 6_000L)
+        return if (repliqueMs != null && repliqueMs > 0) maxOf(repliqueMs + 450L, if (p.action) prevue else 1_600L) else prevue
+    }
+
+    /** Prompt de l'image d'un plan : style du film, lieu, action, et apparence exacte des personnages présents. */
+    fun prompt(sc: Scenario, p: Plan, personnages: List<Personnages.Personnage>, vertical: Boolean, continuite: Boolean): String {
+        val presents = personnages.filter { it.nom in p.personnages }
+        val figurants = sc.figurants.filterKeys { Regex("(?i)\\b${Regex.escape(it)}\\b").containsMatchIn(p.visuel) || it == p.parle }
+        return buildString {
+            append("Frame of an animated short film. ${sc.style}. ")
+            sc.lieux[p.lieu]?.takeIf { it.isNotBlank() }?.let { append("Place: $it. ") }
+            append(Personnages.decrire(p.visuel, presents)).append(". ")
+            if (presents.isNotEmpty()) append("The characters from the reference images must look EXACTLY the same (species, body shape, face, colours, clothes, accessories). ")
+            if (continuite) append("The last reference image shows the same place in a previous shot: keep the same decor, colours and lighting, but use a NEW camera angle and new poses. ")
+            figurants.forEach { (n, desc) -> if (desc.isNotBlank()) append("$n: $desc. ") }
+            if (p.parle.isNotBlank() && p.parle != Histoire.NARRATEUR) append("${p.parle} is speaking: face large and clearly visible, mouth CLOSED. ")
+            append(if (vertical) "Vertical 9:16 composition. " else "Horizontal 16:9 composition. ")
+            append("No text, no letters, no subtitles.")
+        }
+    }
+}

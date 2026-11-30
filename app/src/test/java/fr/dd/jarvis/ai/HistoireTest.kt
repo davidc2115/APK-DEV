@@ -1,0 +1,85 @@
+package fr.dd.jarvis.ai
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class HistoireTest {
+    private fun p(nom: String, description: String, voix: String = "") =
+        Personnages.Personnage(nom, description, "original", "", "/x/$nom.png", "/x/$nom.jpg", 0L, "", voix)
+    private val bluet = p("Bluet", "a small cheerful spirit in a horizon-blue coat and a striped scarf")
+    private val verc = p("Vercingérix", "a bald Gaulish chief with a huge golden moustache and a winged LED helmet")
+    private val persos = listOf(bluet, verc)
+
+    private val reponse = """Voici le scénario :
+    {"titre": "Le banquet de Noël", "legende": "Le Noël le plus gaulois #noel", "style": "3D animated film",
+     "lieux": {"village": "a snowy Gaulish village at dusk", "taverne": "a cosy wooden tavern"},
+     "figurants": {"Le tavernier": "a round jolly innkeeper with a red apron"},
+     "voix": {"Bluet": "Leda", "Vercingétorix": "Leda", "Le tavernier": "Charon", "narrateur": "Alnilam"},
+     "plans": [
+       {"lieu": "village", "visuel": "Wide shot: Bluet runs in the snow", "personnages": ["Bluet"], "parle": "", "replique": "", "action": true, "duree": 9},
+       {"lieu": "village", "visuel": "Close-up of Vercingétorix, surprised", "personnages": ["vercingétorix"], "parle": "Vercingétorix", "replique": "« Par Toutatis, il neige des cadeaux ! »", "ton": "étonné", "duree": 3},
+       {"lieu": "taverne", "visuel": "Le tavernier wipes a glass", "personnages": [], "parle": "le tavernier", "replique": "Deux sangliers, comme d'hab ?", "action": true, "duree": 1},
+       {"lieu": "taverne", "visuel": "", "parle": "Bluet", "replique": "Plan sans visuel"},
+       {"lieu": "taverne", "visuel": "Bluet laughs", "personnages": ["Bluet"], "parle": "Narrateur", "replique": "Et ce fut le plus beau Noël.", "duree": 3}
+     ]}"""
+
+    @Test fun scenarioLuEtNomsRemisAuPropre() {
+        val sc = Histoire.lire(reponse, persos)!!
+        assertEquals("Le banquet de Noël", sc.titre)
+        assertEquals(4, sc.plans.size)                                   // le plan sans visuel est écarté
+        val (a, b, c, d) = sc.plans
+        assertTrue(a.action); assertEquals("", a.parle); assertEquals(6.0, a.dureeS, 0.0)   // durée bornée à 6 s
+        assertEquals("Vercingérix", b.parle)                             // nom dicté / déformé → personnage enregistré
+        assertEquals("Par Toutatis, il neige des cadeaux !", b.replique)   // guillemets retirés
+        assertEquals(listOf("Vercingérix"), b.personnages)
+        assertEquals("Le tavernier", c.parle)                            // figurant (casse ignorée)
+        assertFalse("une réplique n'est pas un plan d'action animé", c.action)
+        assertEquals(1.5, c.dureeS, 0.0)
+        assertEquals(Histoire.NARRATEUR, d.parle)
+        assertNull(Histoire.lire("rien d'exploitable", persos))
+    }
+
+    @Test fun chacunSaVoix() {
+        val sc = Histoire.lire(reponse, persos)!!
+        val v = Histoire.voix(sc, persos)
+        assertEquals(setOf("Vercingérix", "Le tavernier", Histoire.NARRATEUR), v.keys)
+        assertEquals("Charon", v["Le tavernier"])
+        assertEquals("Alnilam", v[Histoire.NARRATEUR])
+        assertEquals(v.size, v.values.toSet().size)                      // jamais deux personnages avec la même voix
+        // La voix retenue pour un personnage enregistré prime sur celle proposée par le scénariste.
+        val v2 = Histoire.voix(sc, listOf(bluet, p("Vercingérix", verc.description, voix = "Algenib")))
+        assertEquals("Algenib", v2["Vercingérix"])
+    }
+
+    @Test fun dureesEtPrompts() {
+        val sc = Histoire.lire(reponse, persos)!!
+        // Réplique de 2,4 s : le plan dure toute la réplique + une respiration.
+        assertEquals(2_850L, Histoire.dureePlan(sc.plans[1], 2_400L))
+        assertEquals(6_000L, Histoire.dureePlan(sc.plans[0], null))
+        val pr = Histoire.prompt(sc, sc.plans[1], persos, vertical = true, continuite = true)
+        assertTrue(pr, pr.contains("a snowy Gaulish village at dusk"))
+        assertTrue(pr, pr.contains("huge golden moustache"))             // apparence exacte du personnage
+        assertTrue(pr, pr.contains("mouth CLOSED"))                        // sa bouche sera animée
+        assertTrue(pr, pr.contains("same place in a previous shot"))
+        assertTrue(pr, pr.contains("No text"))
+        val pt = Histoire.prompt(sc, sc.plans[2], persos, vertical = true, continuite = false)
+        assertTrue(pt, pt.contains("round jolly innkeeper"))             // figurant décrit
+        val consigne = Histoire.consigne(persos, 45)
+        assertTrue(consigne.contains("Bluet : a small cheerful spirit") && consigne.contains("Leda"))
+        assertNotEquals(0, Histoire.nbPlans(45))
+    }
+
+    @Test fun pisteAudio() {
+        val stereo = byteArrayOf(10, 0, 30, 0, -1, -1, 1, 0)                // (10, 30), (-1, 1)
+        assertEquals(listOf<Short>(20, 0), MontagePro.pcmMono(stereo, 2).toList())
+        val s = ShortArray(240) { (it * 10).toShort() }
+        val r = MontagePro.reechantillonner(s, 24_000, 48_000)
+        assertEquals(480, r.size)
+        assertEquals(5, r[1].toInt())                                       // interpolé entre 0 et 10
+        assertEquals(s.toList(), MontagePro.reechantillonner(s, 24_000, 24_000).toList())
+    }
+}

@@ -14,7 +14,7 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
         // VRAIMENT générer une vidéo (tiktok_video) — sans ce mot-clé large, une demande du type « crée-moi une vidéo
         // sur X » (sans dire « tiktok ») ne proposait pas l'outil au modèle, qui répondait alors en inventant un faux
         // succès au lieu d'appeler quoi que ce soit.
-        val KEYWORDS = Regex("tiktok|tik tok|vid[ée]o|montage|clip|reels?|shorts?|niches?|concurren\\w*|hashtags?|tendances?|brouillons? tiktok|id[ée]es? de (vid[ée]os?|contenus?)|heures? (pour |de )?(poster|publier|publication)|moments? pour (poster|publier)|personnages?|avatar|r[ée]cite|fais[- ](le |la )?(parler|dire)", RegexOption.IGNORE_CASE)
+        val KEYWORDS = Regex("tiktok|tik tok|vid[ée]o|montage|clip|reels?|shorts?|niches?|concurren\\w*|hashtags?|tendances?|brouillons? tiktok|id[ée]es? de (vid[ée]os?|contenus?)|heures? (pour |de )?(poster|publier|publication)|moments? pour (poster|publier)|personnages?|avatar|r[ée]cite|fais[- ](le |la )?(parler|dire)|courts?[- ]?m[ée]trages?", RegexOption.IGNORE_CASE)
         fun concerned(t: String) = KEYWORDS.containsMatchIn(t)
         /** « les paroles à l'écran », « paroles affichées », « paroles en sous-titres » : du texte affiché, pas une chanson. */
         private val PAROLES_ECRAN = Regex("(?i)paroles? (à|a|sur) l['’ ]?[ée]cran|paroles? affich[ée]e?s?|paroles? en sous[- ]?titres?|paroles? écrites?")
@@ -70,7 +70,7 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                 "duree" to prop("Durée visée en secondes (optionnel, ex. 30)."),
                 "objectif" to prop("Ce que la vidéo doit privilégier : vues, abonnés, ventes, notoriété… (optionnel).")
             ), listOf("sujet")),
-        tool("tiktok_video", "TikTok : APPELLE-LE DIRECTEMENT, sans jamais demander « voulez-vous que je lance… ? » (le montage se lance en arrière-plan et peut être annulé). « En lien avec ma niche » : le sujet est pris dans la niche enregistrée. « Avec Pixabay / Pexels / plans libres de droits » : plans = stock. Crée VRAIMENT une ou plusieurs vidéos TikTok montées (pas juste un script), d'une durée précise : plans générés par IA (fal.ai) et/ou vidéos et images existantes, texte incrusté, voix off, musique ou chanson avec paroles. Le montage tourne en arrière-plan (quelques minutes) et le résultat arrive dans le chat. Ne demande pas de précisions inutiles : valeurs par défaut raisonnables.",
+        tool("tiktok_video", "TikTok : APPELLE-LE DIRECTEMENT, sans jamais demander « voulez-vous que je lance… ? » (le montage se lance en arrière-plan et peut être annulé). « En lien avec ma niche » : le sujet est pris dans la niche enregistrée. « Avec Pixabay / Pexels / plans libres de droits » : plans = stock. Crée VRAIMENT une ou plusieurs vidéos TikTok montées (pas juste un script), d'une durée précise : plans générés par IA (fal.ai) et/ou vidéos et images existantes, texte incrusté, voix off, musique ou chanson avec paroles. Le montage tourne en arrière-plan (quelques minutes) et le résultat arrive dans le chat. Ne demande pas de précisions inutiles : valeurs par défaut raisonnables. VRAIE HISTOIRE / court-métrage d'animation avec ses personnages (scènes, dialogues, chacun sa voix) : remplis « histoire ».",
             mapOf(
                 "sujet" to prop("Le sujet / ce que doit raconter la vidéo."),
                 "script" to prop("Script déjà écrit à suivre (optionnel, ex. sortie de tiktok_script)."),
@@ -99,6 +99,9 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                 "garder_son" to prop("« true » pour garder le son d'origine des vidéos existantes (mixé sous la musique/voix)."),
                 "plans" to prop("« auto » (défaut : images générées pour les symboles comme le phénix, plans réels Pixabay/Pexels pour les scènes filmables), « images » (uniquement des images générées puis animées), « stock » (uniquement des plans réels libres de droits) ou « ia » (clips vidéo générés)."),
                 "sous_titres" to prop("« false » (défaut). Les sous-titres (texte de la voix off) ne sont ajoutés que si l'utilisateur les demande lui-même."),
+                "histoire" to prop("HISTOIRE / court-métrage : quand l'utilisateur veut une vraie histoire (scènes, dialogues) avec ses personnages, " +
+                    "le récit à adapter — MOT POUR MOT s'il l'a écrit, sinon ce qu'il en a dit. Chaque personnage aura sa voix et sa bouche animée. " +
+                    "Durée par défaut 45 s. Vide pour une vidéo classique."),
                 "style" to prop("Signature et ton de la chaîne quand l'utilisateur les décrit (ex. « phénix bleu blanc rouge comme mes anciennes vidéos, ton engagé ») : retenu pour ses prochaines vidéos. Vide = signature enregistrée.")
             )),
         tool("tiktok_tendances", "TikTok : ce qui marche EN CE MOMENT en France (vidéos tendance réelles, hashtags, sons repris, durées, accroches), via tikwm (gratuit, non officiel), puis comment s'en servir dans la niche de l'utilisateur. Avec « theme », cherche les vidéos qui marchent sur ce thème.",
@@ -261,11 +264,15 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                 a.optString("sources").split(';', '\n').firstNotNullOfOrNull { TikTokEtude.auteurConcurrent(it.trim().trim('"', '\'')) }
                     ?.let { return ToolResult(refusConcurrent(it)) }
                 val script = a.optString("script").trim()
-                if (sujet.isBlank() && script.isBlank() && a.optString("sources").isBlank()) return ToolResult("Précise le sujet de la vidéo (ou enregistre ta niche dans Réglages › TikTok).")
+                if (sujet.isBlank() && script.isBlank() && a.optString("sources").isBlank() && a.optString("histoire").isBlank()) return ToolResult("Précise le sujet de la vidéo (ou enregistre ta niche dans Réglages › TikTok).")
                 fun vrai(k: String, def: Boolean) = a.optString(k).trim().lowercase().let { if (it.isBlank()) def else it in setOf("true", "oui", "1", "yes") }
+                // Histoire : TES mots (récit compris) priment sur le résumé de l'IA qui appelle l'outil.
+                val histoire = a.optString("histoire").trim().let { h ->
+                    if (h.isBlank()) "" else derniereDemande().takeIf { it.length > h.length + 40 }?.let { "$it\n\n(Résumé : $h)" } ?: h
+                }
                 val d = Montage.Demande(
-                    sujet = sujet.ifBlank { script.take(80) }, script = script,
-                    dureeS = a.optString("duree").filter { it.isDigit() }.toIntOrNull() ?: 30,
+                    sujet = sujet.ifBlank { script.take(80).ifBlank { histoire.take(80) } }, script = script, histoire = histoire,
+                    dureeS = a.optString("duree").filter { it.isDigit() }.toIntOrNull() ?: if (histoire.isNotBlank()) 45 else 30,
                     format = if (name == "tiktok_video") "vertical" else a.optString("format").ifBlank { "vertical" },
                     nombre = a.optString("nombre").filter { it.isDigit() }.toIntOrNull() ?: 1,
                     musique = a.optString("musique").ifBlank { "auto" },

@@ -757,6 +757,28 @@ object MontagePro {
     }
 
     /** Écrit une piste mono 16 bits en WAV. */
+    /** PCM 16 bits petit-boutiste ([canaux] entrelacés) → échantillons mono. */
+    internal fun pcmMono(pcm: ByteArray, canaux: Int): ShortArray {
+        val c = canaux.coerceAtLeast(1)
+        val n = pcm.size / (2 * c)
+        return ShortArray(n) { i ->
+            var somme = 0
+            for (k in 0 until c) { val o = (i * c + k) * 2; somme += (pcm[o].toInt() and 0xff) or (pcm[o + 1].toInt() shl 8) }
+            (somme / c).toShort()
+        }
+    }
+
+    /** Change la fréquence d'échantillonnage (interpolation linéaire). */
+    internal fun reechantillonner(s: ShortArray, de: Int, vers: Int): ShortArray {
+        if (de == vers || s.isEmpty() || de <= 0 || vers <= 0) return s
+        val n = (s.size.toLong() * vers / de).toInt()
+        return ShortArray(n) { i ->
+            val x = i.toDouble() * de / vers
+            val a = x.toInt().coerceAtMost(s.size - 1); val b = (a + 1).coerceAtMost(s.size - 1)
+            (s[a] + (s[b] - s[a]) * (x - a)).toInt().toShort()
+        }
+    }
+
     fun ecrireMono(s: ShortArray, frequence: Int, f: File): File {
         val b = ByteBuffer.allocate(s.size * 2).order(ByteOrder.LITTLE_ENDIAN)
         s.forEach { b.putShort(it) }

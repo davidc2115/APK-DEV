@@ -110,7 +110,9 @@ object Montage {
         val voixAvatar: String = "",
         val styleAvatar: String = "",
         /** Avatar : décor (vide = fond simple assorti au personnage). */
-        val decor: String = ""
+        val decor: String = "",
+        /** HISTOIRE : le récit à adapter en court-métrage d'animation avec tes personnages (voir [Histoire]). */
+        val histoire: String = ""
     )
 
     /** Allongement (ms) pour que la voix off finisse 0,6 s avant la fin de la vidéo ; 0 si elle tient déjà, 12 s au plus. */
@@ -155,7 +157,7 @@ object Montage {
     /** Personnages enregistrés à utiliser pour ce montage (voir [Demande.personnages]). */
     private fun personnagesDe(app: JarvisApp, d: Demande): List<Personnages.Personnage> = d.personnages?.let { noms ->
         Personnages.tous(app).filter { p -> noms.any { Personnages.slug(it) == Personnages.slug(p.nom) } }
-    } ?: Personnages.cites(app, d.sujet + " " + d.script)
+    } ?: Personnages.cites(app, d.sujet + " " + d.script + " " + d.histoire)
 
     private data class Plan(val visuel: String, val texte: String, val recherche: String = "", val source: String = "")
     /** Un plan prêt : image (animée au montage) ou vidéo ; [i] = rang dans le scénario. */
@@ -177,7 +179,7 @@ object Montage {
      * Gemini regarde la pose de l'avatar : sa bouche (ou son bec) en pixels de l'image — (x0, y0, x1, y1), null si cachée —
      * et ses parties qui peuvent bouger (ailes, queue, bonnet…), en un seul appel.
      */
-    private suspend fun analyserPose(app: JarvisApp, pose: File): Pair<IntArray?, List<Parties.Partie>> = withContext(Dispatchers.IO) {
+    private suspend fun analyserPose(app: JarvisApp, pose: File, qui: String? = null): Pair<IntArray?, List<Parties.Partie>> = withContext(Dispatchers.IO) {
         val rien = null to emptyList<Parties.Partie>()
         if (app.store.geminiKeys.none { it.isNotBlank() }) return@withContext rien
         val b = runCatching { android.graphics.BitmapFactory.decodeFile(pose.absolutePath) }.getOrNull() ?: return@withContext rien
@@ -188,7 +190,10 @@ object Montage {
             java.io.ByteArrayOutputStream().also { r.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
         }.getOrNull() ?: return@withContext rien
         val rep = runCatching {
-            app.llm.gemini.visionJson("Tu repères précisément des éléments dans une image. Réponds uniquement par l'objet JSON demandé.", octets, "image/jpeg", CONSIGNE_BOUCHE)
+            app.llm.gemini.visionJson("Tu repères précisément des éléments dans une image. Réponds uniquement par l'objet JSON demandé.", octets, "image/jpeg",
+                // Plusieurs personnages (histoire) : la bouche de CELUI qui parle.
+                if (qui == null) CONSIGNE_BOUCHE else CONSIGNE_BOUCHE.replace("la BOUCHE du personnage principal de cette image", "la BOUCHE de $qui dans cette image")
+                    .replace("les parties du personnage principal", "les parties de $qui"))
         }.getOrNull() ?: return@withContext rien
         // Seulement la valeur de « bouche » (sinon la boîte d'une aile pourrait passer pour la bouche).
         val bouche = runCatching { org.json.JSONObject(rep.substring(rep.indexOf('{'), rep.lastIndexOf('}') + 1)).optJSONArray("bouche")?.toString() }
@@ -260,6 +265,10 @@ object Montage {
         travaux += job
         val plans = ceil(duree / 5.0).toInt()
         val agent = if (app.store.geminiKeys.isNotEmpty()) "l'agent Gemini" else "l'agent IA"
+        if (d.histoire.isNotBlank() && position == 1) return "📖 Histoire lancée : je découpe ton récit en plans (environ ${Histoire.nbPlans(duree)}), " +
+            "puis je dessine chaque plan avec tes personnages identiques, je donne à chacun SA voix, j'anime sa bouche quand il parle et ses ailes / sa queue, " +
+            "et j'anime par IA les plans d'action si le quota gratuit le permet" + (if (d.sousTitres) ", avec les sous-titres" else " (sans texte à l'écran — dis « avec sous-titres » si tu en veux)") +
+            ". Ça prend plusieurs minutes : résultat ici (suivi dans la notification)."
         if (d.avatar.isNotBlank() && position == 1) return "🗣️ Avatar lancé : ${d.avatar} va dire ton texte face caméra (vidéo d'environ $duree s, avec sa voix" +
             (if (d.sousTitres) " et les sous-titres" else ", sans texte à l'écran — dis « avec sous-titres » si tu en veux") + "). " +
             "Je dessine ses poses, j'anime celles que le quota gratuit permet (bouche qui bouge), puis je monte le tout : quelques minutes, résultat ici."
@@ -291,6 +300,8 @@ object Montage {
         // TikTok : 1080 × 1920 (format recommandé par TikTok) ; sinon 720p. Repli en 720p si le téléphone refuse.
         val (largeur, hauteur) = if (d.tiktok) 1080 to 1920 else if (vertical) 720 to 1280 else 1280 to 720
         val travail = File(app.cacheDir, "montage_${System.currentTimeMillis()}").apply { mkdirs() }
+        // Histoire : un court-métrage d'après TON récit, avec tes personnages (son propre découpage, mêmes finitions).
+        if (d.histoire.isNotBlank()) return creerHistoire(app, d, travail, largeur, hauteur, vertical, progres)
 
         // 0. TikTok : niche, style, bandeau, concurrents et images modèles détectés depuis tes vidéos (chaque semaine).
         var d = d
@@ -790,10 +801,34 @@ object Montage {
         }
         }
         preparerBouches()
+        return finirMontage(app, Fin(d, sb, segments, voix, reperes, musique, avecParoles, enveloppe, niveauxBouche, bouches, partiesPoses,
+            avatar != null, avatar?.nom.orEmpty(), credits, echecs, animees, travail, largeur, hauteur, vertical), progres)
+    }
+
+    /** Ce qu'il faut pour finir un montage (sons, export vérifié, coffre, brouillon TikTok, message) : montage classique ou histoire. */
+    private class Fin(
+        val d: Demande, val sb: Storyboard, val segments: MutableList<Segment>, val voix: List<File>, val reperes: List<SousTitres.Repere>,
+        val musique: File?, val avecParoles: Boolean, val enveloppe: FloatArray?, val niveauxBouche: ByteArray?,
+        val bouches: Map<String, MontagePro.Bouche>, val partiesPoses: Map<String, List<Parties.Partie>>,
+        /** Avatar face caméra (rebond sur la voix, cadrages alternés). */
+        val avatar: Boolean, val nomAvatar: String,
+        val credits: List<Stock.Clip>, val echecs: MutableList<String>, val animees: Int, val travail: File,
+        val largeur: Int, val hauteur: Int, val vertical: Boolean
+    )
+
+    /**
+     * Fin commune des montages : effets sonores, nappe, cadence, exports essayés l'un après l'autre (le meilleur gardé),
+     * coffre, brouillon TikTok et message de fin. Fonction à part (et pas dans creer) : voir la note sur la taille de creer.
+     */
+    private suspend fun finirMontage(app: JarvisApp, f: Fin, progres: (String) -> Unit): String {
+        val d = f.d; val sb = f.sb; val segments = f.segments; val voix = f.voix; val reperes = f.reperes; val musique = f.musique
+        val avecParoles = f.avecParoles; val enveloppe = f.enveloppe; val niveauxBouche = f.niveauxBouche; val bouches = f.bouches
+        val partiesPoses = f.partiesPoses; val credits = f.credits; val echecs = f.echecs; val animees = f.animees; val travail = f.travail
+        val largeur = f.largeur; val hauteur = f.hauteur; val vertical = f.vertical
         val totalFinal = segments.sumOf { it.dureeMs }
         val coupes = segments.runningFold(0L) { acc, sg -> acc + sg.dureeMs }.drop(1).dropLast(1)
         suspend fun faireEffets(): File? = if (d.tiktok) runCatching {
-            withContext(Dispatchers.IO) { MontagePro.ecrireMono(MontagePro.genererEffets(totalFinal, if (avatar != null) coupes.filterIndexed { i, _ -> i % 2 == 1 } else coupes), 44_100, File(travail, "effets.wav")) }
+            withContext(Dispatchers.IO) { MontagePro.ecrireMono(MontagePro.genererEffets(totalFinal, if (f.avatar) coupes.filterIndexed { i, _ -> i % 2 == 1 } else coupes), 44_100, File(travail, "effets.wav")) }
         }.getOrNull() else null
         val effetsSonores = faireEffets()
         suspend fun faireFond(): File? = musique ?: if (d.tiktok && d.musique.trim().lowercase() !in setOf("aucune", "non", "false", "sans")) runCatching {
@@ -871,7 +906,7 @@ object Montage {
                     // Bandeau : du texte à l'écran, donc seulement quand tu as demandé du texte.
                     bandeau = if ((avecTexte || texteDansImages) && d.tiktok && d.textes) sb.bandeau.ifBlank { if (d.suitLaChaine) app.store.tiktokBandeau.value.trim() else "" } else "",
                     logiciel = logiciel, portrait = portrait, texteDansImages = texteDansImages, hevc = hevc, forcer = essai.forcer,
-                    pro = if (pro) Pro(enveloppe, niveauxBouche, bouches, avatar != null, if (avecSon) effetsSonores else null,
+                    pro = if (pro) Pro(enveloppe, niveauxBouche, bouches, f.avatar, if (avecSon) effetsSonores else null,
                         parties = if (essai.animer) partiesPoses else emptyMap()) else null)
             }
             if (r.isFailure) {
@@ -910,7 +945,7 @@ object Montage {
         if (!ok) return "❌ Le montage a échoué sur ce téléphone :\n- " + regrouper(echecs).joinToString("\n- ")
         // Export réussi : les essais ratés en chemin ne sont plus des échecs à signaler.
         echecs.removeAll { it.startsWith("montage ") }
-        if (sansAnimation && partiesPoses.isNotEmpty()) echecs += "animation de ${avatar?.nom ?: "l'avatar"} (ailes, queue…) refusée par la carte graphique du téléphone : il parle, mais sans bouger les ailes"
+        if (sansAnimation && partiesPoses.isNotEmpty()) echecs += "animation de ${f.nomAvatar.ifBlank { "l'avatar" }} (ailes, queue…) refusée par la carte graphique du téléphone : il parle, mais sans bouger les ailes"
 
         val dossierCoffre = if (d.tiktok) "JARVIS/Vidéos TikTok" else "JARVIS/Vidéos"
         val loc = runCatching { app.obsidian.saveBytes(dossierCoffre, nom, sortie.readBytes(), "video/mp4") }.getOrDefault("")
@@ -949,6 +984,225 @@ object Montage {
             if (envoi.isNotBlank()) append("\n\n$envoi")
             if (abandons.isNotBlank()) append("\n⚠️ Montage fait $abandons (refusé par le téléphone" + (if (raisonAbandon.isNotBlank()) " : $raisonAbandon" else "") + ").")
             if (echecs.isNotEmpty()) append("\n⚠️ " + regrouper(echecs).joinToString("\n⚠️ "))
+        }
+    }
+
+    // ------------------------------------------------------------------ histoire (court-métrage avec tes personnages)
+
+    /**
+     * HISTOIRE : ton récit découpé en plans par l'IA, une image par plan avec tes personnages identiques (images de
+     * référence) et le même décor d'un plan à l'autre, chaque personnage avec SA voix, sa bouche qui bouge quand il parle,
+     * ses ailes / sa queue qui bougent, les plans d'action animés par IA si le quota le permet ; puis les mêmes finitions
+     * que les autres montages (sons, export vérifié, brouillon TikTok). Fonctions à part : creer doit rester petite.
+     */
+    private suspend fun creerHistoire(app: JarvisApp, d0: Demande, travail: File, largeur: Int, hauteur: Int, vertical: Boolean, progres: (String) -> Unit): String {
+        var d = d0.copy(style = "", signature = "", suitLaChaine = false, textes = false)
+        val echecs = mutableListOf<String>()
+        val persos = personnagesDe(app, d)
+        progres("✍️ Découpage de ton histoire en plans…")
+        val sc = ecrireHistoire(app, d, persos) ?: run {
+            travail.deleteRecursively()
+            return "❌ Le scénario de ton histoire n'a pas pu être écrit (agent IA indisponible ou réponse illisible). Réessaie dans un instant."
+        }
+        val voixDe = Histoire.voix(sc, persos)
+        val repliques = synthetiserRepliques(app, sc, persos, voixDe, travail, echecs, progres)
+        val images = dessinerPlans(app, sc, persos, travail, vertical, echecs, progres)
+        if (images.all { it == null }) {
+            travail.deleteRecursively()
+            return "❌ Aucune image de ton histoire n'a pu être dessinée :\n- " + regrouper(echecs).joinToString("\n- ")
+        }
+        val clips = animerActions(app, sc, images, travail, vertical, echecs, progres)
+        // Timeline : un plan par image, la durée de sa réplique (ou de son action) ; piste de voix calée plan par plan.
+        val segments = mutableListOf<Segment>()
+        val debuts = mutableListOf<Long>()
+        val parleurs = mutableListOf<Int>()
+        var t = 0L
+        for ((i, p) in sc.plans.withIndex()) {
+            val img = images.getOrNull(i) ?: continue
+            val repliqueMs = repliques[i]?.let { (pcm, f) -> pcm.size * 1000L / f }
+            // Clip IA trop court : l'image fixe (animée au montage) plutôt qu'un plan qui finirait avant sa durée.
+            val clip = clips[i]?.takeIf { repliqueMs == null && it.second >= 1_500L }
+            val duree = if (clip != null) clip.second.coerceAtMost(6_000L) else Histoire.dureePlan(p, repliqueMs)
+            segments += Segment(clip?.first ?: img, clip == null, duree, "")
+            debuts += t; parleurs += i
+            t += duree
+        }
+        val piste = pisteHistoire(repliques, parleurs, debuts, t, File(travail, "voix_histoire.wav"))
+        d = d.copy(dureeS = ((t + 500) / 1000).toInt().coerceAtLeast(1))
+        val enveloppe = piste?.let { withContext(Dispatchers.IO) { MontagePro.enveloppe(listOf(it)) } }
+        val niveaux = enveloppe?.let { MontagePro.niveauxBouche(it) }
+        // Bouche de CELUI qui parle sur chaque image, et parties qui bougent (ailes, queue…).
+        val bouches = HashMap<String, MontagePro.Bouche>()
+        val parties = HashMap<String, List<Parties.Partie>>()
+        bouchesHistoire(app, sc, persos, segments, parleurs, bouches, parties, progres)
+        val reperes = if (!d.sousTitres) emptyList() else parleurs.withIndex().flatMap { (k, i) ->
+            val r = repliques[i] ?: return@flatMap emptyList()
+            val ms = r.first.size * 1000L / r.second
+            SousTitres.reperes(listOf(sc.plans[i].replique), listOf(ms), motsMax = 3).map { it.copy(debutMs = it.debutMs + debuts[k] + DECALAGE_REPLIQUE, finMs = it.finMs + debuts[k] + DECALAGE_REPLIQUE) }
+        }
+        val musique = if (d.musique.isNotBlank() && d.musique.trim().lowercase() !in setOf("auto", "aucune", "non", "false", "sans"))
+            resoudreSources(app, d.musique, travail).firstOrNull()?.first else null
+        val sb = Storyboard(titre = sc.titre, analyse = "Histoire en ${segments.size} plans" + (if (persos.isNotEmpty()) " avec " + persos.joinToString(" et ") { it.nom } else "") +
+                "\n\nVoix : " + voixDe.entries.joinToString(" · ") { "${it.key} = ${it.value}" } + "\n\nLieux :\n" + sc.lieux.entries.joinToString("\n") { "- ${it.key} : ${it.value}" },
+            plans = sc.plans.map { Plan(it.visuel, if (it.replique.isNotBlank()) "${it.parle} : ${it.replique}" else "") },
+            voixOff = sc.plans.filter { it.replique.isNotBlank() }.joinToString("\n") { "${it.parle} : ${it.replique}" }, musique = "", paroles = "", legende = sc.legende)
+        return finirMontage(app, Fin(d, sb, segments, listOfNotNull(piste), reperes, musique, false, enveloppe, niveaux, bouches, parties,
+            avatar = false, nomAvatar = persos.joinToString(" et ") { it.nom }, credits = emptyList(), echecs = echecs, animees = clips.size,
+            travail = travail, largeur = largeur, hauteur = hauteur, vertical = vertical), progres)
+    }
+
+    /** La réplique commence un peu après la coupe (le temps de voir qui parle). */
+    private const val DECALAGE_REPLIQUE = 120L
+
+    /** Scénario de l'histoire (deux essais : une réponse illisible arrive parfois). */
+    private suspend fun ecrireHistoire(app: JarvisApp, d: Demande, persos: List<Personnages.Personnage>): Histoire.Scenario? {
+        val user = buildString {
+            append("HISTOIRE DE L'UTILISATEUR (à adapter fidèlement) :\n${d.histoire.take(6000)}\n\n")
+            if (d.demande.isNotBlank()) append("SA DEMANDE EXACTE : ${d.demande.take(800)}\n")
+            append("Durée visée : environ ${d.dureeS.coerceIn(20, 120)} s.")
+        }
+        repeat(2) {
+            val r = runCatching { app.llm.agent(Histoire.consigne(persos, d.dureeS.coerceIn(20, 120)), user, temperature = 0.9, maxTokens = 8192) }.getOrDefault("")
+            Histoire.lire(sansPersonnagesProteges(r), persos)?.let { return it }
+        }
+        return null
+    }
+
+    /** Chaque réplique dite par la voix de son personnage (Gemini) ; voix du téléphone en secours. Index du plan → (PCM mono, fréquence). */
+    private suspend fun synthetiserRepliques(app: JarvisApp, sc: Histoire.Scenario, persos: List<Personnages.Personnage>, voixDe: Map<String, String>,
+                                             travail: File, echecs: MutableList<String>, progres: (String) -> Unit): Map<Int, Pair<ShortArray, Int>> {
+        val out = HashMap<Int, Pair<ShortArray, Int>>()
+        val gemini = app.store.geminiKeys.any { it.isNotBlank() && !KeyRing.estCleOpenAi(it) }
+        val lignes = sc.plans.withIndex().filter { it.value.replique.isNotBlank() }
+        var secours = 0
+        for ((n, iv) in lignes.withIndex()) {
+            verifierAnnulation()
+            val (i, p) = iv
+            progres("🗣️ Voix : ${p.parle} (${n + 1}/${lignes.size})…")
+            val voix = voixDe[p.parle] ?: "Achird"
+            val description = persos.firstOrNull { it.nom == p.parle }?.let { it.resume.ifBlank { it.description } } ?: sc.figurants[p.parle].orEmpty()
+            var audio: Pair<ShortArray, Int>? = null
+            if (gemini) repeat(2) {
+                if (audio == null) audio = runCatching {
+                    withContext(Dispatchers.IO) { fr.dd.jarvis.voice.VoixNaturelle.enregistrement(app, p.replique, voix, Histoire.styleReplique(p.parle, description, p.ton, voix)) }
+                }.getOrNull()?.takeIf { it.pcm.size > 2_000 }?.let { a -> MontagePro.pcmMono(a.pcm, a.canaux) to a.frequence }
+            }
+            if (audio == null) {
+                audio = synthesePhrases(app, listOf(p.replique), File(travail, "tts_$i").apply { mkdirs() }).firstOrNull()?.first?.let { MontagePro.lireWav(it) }
+                if (audio != null) secours++
+            }
+            audio?.let { out[i] = it } ?: run { echecs += "réplique de ${p.parle} « ${p.replique.take(40)} » : aucune voix n'a pu la dire" }
+        }
+        if (secours > 0) echecs += "$secours réplique${if (secours > 1) "s" else ""} dite${if (secours > 1) "s" else ""} par la voix du téléphone (voix Gemini indisponible" +
+            (if (!gemini) " : ajoute une clé Gemini pour que chaque personnage ait sa voix" else "") + ")"
+        return out
+    }
+
+    /**
+     * Une image par plan : tes personnages en images de référence (identiques), le plan précédent du même lieu en référence
+     * de décor. Personnage méconnaissable : un second essai. Échec : l'image précédente du même lieu (ou sa fiche).
+     */
+    private suspend fun dessinerPlans(app: JarvisApp, sc: Histoire.Scenario, persos: List<Personnages.Personnage>, travail: File, vertical: Boolean,
+                                      echecs: MutableList<String>, progres: (String) -> Unit): List<File?> {
+        val (w, h) = if (vertical) 768 to 1344 else 1344 to 768
+        val parLieu = HashMap<String, File>()
+        val out = mutableListOf<File?>()
+        var horsService = !ImageGen.disponible(app)
+        var ratees = 0
+        for ((i, p) in sc.plans.withIndex()) {
+            verifierAnnulation()
+            progres("🎨 Plan ${i + 1}/${sc.plans.size} de ton histoire…")
+            val presents = persos.filter { it.nom in p.personnages }
+            val refs = presents.mapNotNull { pr -> File(pr.reference).takeIf { it.isFile } }.take(3).toMutableList()
+            val decor = parLieu[p.lieu]?.let { ImageGen.reference(it, File(travail, "decor_$i.jpg")) }
+            if (decor != null && refs.size < 4) refs += decor
+            val prompt = sansPersonnagesProteges(Histoire.prompt(sc, p, persos, vertical, continuite = decor != null))
+            suspend fun dessiner(pr: String): File = ImageGen.generate(app, pr, "flux-2-klein-4b", w, h, huggingFace = refs.isEmpty(), references = refs,
+                coffre = false, referencesObligatoires = refs.isNotEmpty()).first
+            var f: File? = null
+            if (!horsService) {
+                f = runCatching { dessiner(prompt) }.recoverCatching { e ->
+                    // Refus du filtre : la même scène décrite plus sobrement.
+                    if (ImageGen.refusFiltre(e.message.orEmpty())) dessiner("Frame of an animated short film. ${sc.style}. " +
+                        (sc.lieux[p.lieu]?.let { "Place: $it. " } ?: "") + "${p.personnages.joinToString(" and ").ifBlank { "The characters" }} in a calm, friendly scene. No text.")
+                    else throw e
+                }.onFailure { e ->
+                    if (ImageGen.cloudflareHorsService(app)) { horsService = true; echecs += "images de l'histoire : ${e.message?.take(220)}" }
+                    else echecs += "image ${i + 1} : ${e.message?.take(160)}"
+                }.getOrNull()
+                // Un seul personnage enregistré dans le plan : vérifie qu'il est reconnaissable, sinon un second essai.
+                val seul = presents.singleOrNull()
+                if (f != null && seul != null && Personnages.memePersonnage(app, File(seul.reference).takeIf { it.isFile } ?: File(seul.image), f) == false) {
+                    f = runCatching { dessiner("IMPORTANT: ${seul.nom} must look EXACTLY like reference image 1 (same species, colours, clothes, accessories). $prompt") }.getOrNull() ?: f
+                    if (Personnages.memePersonnage(app, File(seul.reference).takeIf { it.isFile } ?: File(seul.image), f) == false) ratees++
+                }
+            }
+            if (f == null) f = parLieu[p.lieu] ?: out.lastOrNull { it != null } ?: presents.firstNotNullOfOrNull { pr -> File(pr.image).takeIf { it.isFile } }
+            if (f != null) parLieu[p.lieu] = f
+            out += f
+        }
+        if (ratees > 0) echecs += "$ratees plan${if (ratees > 1) "s" else ""} où un personnage reste peu ressemblant malgré un second essai"
+        return out
+    }
+
+    /** Plans d'action sans réplique animés par IA (Hugging Face Wan, quota gratuit : 3 au plus, 10 min en tout). Index → (clip, durée). */
+    private suspend fun animerActions(app: JarvisApp, sc: Histoire.Scenario, images: List<File?>, travail: File, vertical: Boolean,
+                                      echecs: MutableList<String>, progres: (String) -> Unit): Map<Int, Pair<File, Long>> {
+        val candidats = sc.plans.withIndex().filter { (i, p) -> p.action && p.replique.isBlank() && images.getOrNull(i) != null }.take(3)
+        if (candidats.isEmpty() || !HfJetons.configure(app)) return emptyMap()
+        val out = HashMap<Int, Pair<File, Long>>()
+        val limite = System.currentTimeMillis() + 10 * 60_000L
+        for ((n, iv) in candidats.withIndex()) {
+            val (i, p) = iv
+            val reste = limite - System.currentTimeMillis()
+            if (reste < 60_000L) break
+            progres("🎥 Animation IA du plan d'action ${n + 1}/${candidats.size}…")
+            val prompt = "Animate this exact image: " + sansPersonnagesProteges(p.visuel) + ". Lively natural motion of the characters, slight camera movement, " +
+                "keep exactly the same characters, style, colours and decor, no text."
+            val clip = withTimeoutOrNull(reste) {
+                runCatching { withContext(Dispatchers.IO) { VideoGen.genereClip(app, prompt, 4, vertical, image = images[i]) } }
+                    .onFailure { echecs += "animation IA du plan ${i + 1} : ${it.message?.take(110)}" }.getOrNull()
+            }
+            if (clip == null || clip.size <= 10_000) break   // quota épuisé ou service indisponible : inutile d'insister
+            val brut = File(travail, "action_${i}_16.mp4").apply { writeBytes(clip) }
+            val f = runCatching { en30ips(app, brut, travail) }.getOrNull() ?: brut
+            out[i] = f to (dureeMs(f) ?: 4_000L)
+        }
+        return out
+    }
+
+    /** Piste de voix de toute l'histoire : chaque réplique au début de son plan, silence ailleurs (mono 24 kHz). */
+    private fun pisteHistoire(repliques: Map<Int, Pair<ShortArray, Int>>, parleurs: List<Int>, debuts: List<Long>, totalMs: Long, f: File): File? {
+        if (repliques.isEmpty()) return null
+        val freq = 24_000
+        val piste = ShortArray((totalMs * freq / 1000).toInt())
+        for ((k, i) in parleurs.withIndex()) {
+            val (pcm, fr) = repliques[i] ?: continue
+            val s = MontagePro.reechantillonner(pcm, fr, freq)
+            val debut = ((debuts[k] + DECALAGE_REPLIQUE) * freq / 1000).toInt()
+            for (j in s.indices) { val x = debut + j; if (x in piste.indices) piste[x] = s[j] }
+        }
+        return MontagePro.ecrireMono(piste, freq, f)
+    }
+
+    /** Bouche de celui qui parle (repérée par Gemini sur chaque image) et parties mobiles des personnages. */
+    private suspend fun bouchesHistoire(app: JarvisApp, sc: Histoire.Scenario, persos: List<Personnages.Personnage>, segments: List<Segment>, parleurs: List<Int>,
+                                        bouches: HashMap<String, MontagePro.Bouche>, parties: HashMap<String, List<Parties.Partie>>, progres: (String) -> Unit) {
+        if (app.store.geminiKeys.none { it.isNotBlank() }) return
+        for ((k, sg) in segments.withIndex()) {
+            if (!sg.image) continue
+            verifierAnnulation()
+            val p = sc.plans[parleurs[k]]
+            val chemin = sg.fichier.absolutePath
+            if (chemin in parties || chemin in bouches) continue
+            progres("👄 Animation des personnages : plan ${k + 1}/${segments.size}…")
+            val qui = p.parle.takeIf { it.isNotBlank() && it != Histoire.NARRATEUR }?.let { n ->
+                val desc = persos.firstOrNull { it.nom == n }?.description ?: sc.figurants[n].orEmpty()
+                if (desc.isNotBlank()) "$n (${desc.take(160)})" else n
+            }
+            val (boite, mobiles) = analyserPose(app, sg.fichier, qui ?: p.personnages.firstOrNull())
+            if (mobiles.isNotEmpty()) parties[chemin] = mobiles
+            if (qui != null) boite?.let { withContext(Dispatchers.IO) { MontagePro.boucheDessinee(sg.fichier, it) } }?.let { bouches[chemin] = it }
         }
     }
 

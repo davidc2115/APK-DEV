@@ -52,4 +52,17 @@ class DemandeBibliothequeTest {
         assertEquals("Sport 💪", MusiqueBibliotheque.playlistParmi(connues, "Sport"))
         assertNull(MusiqueBibliotheque.playlistParmi(connues, "daft punk"))
     }
+
+    @Test fun playlistLanceeQuandUnMorceauJouaitDeja() {
+        // Le morceau d'avant (de la même playlist) joue encore à 1:20 : pas encore lancée.
+        assertEquals(false, MusiqueBibliotheque.lectureChangee(true, "Titre A", "Sport", 80_000, "Titre A", "Sport", 82_000))
+        // Nouveau titre : lancée.
+        assertEquals(true, MusiqueBibliotheque.lectureChangee(true, "Titre A", "Sport", 80_000, "Titre B", "Sport", 1_000))
+        // Même premier titre, mais reparti du début : lancée.
+        assertEquals(true, MusiqueBibliotheque.lectureChangee(true, "Titre A", "Sport", 80_000, "Titre A", "Sport", 600))
+        // Autre file d'attente : lancée.
+        assertEquals(true, MusiqueBibliotheque.lectureChangee(true, "Titre A", "Sport", 80_000, "Titre A", "Chill", 80_500))
+        // Rien ne jouait avant : la lecture suffit.
+        assertEquals(true, MusiqueBibliotheque.lectureChangee(false, "Titre A", "Sport", 80_000, "Titre A", "Sport", 80_000))
+    }
 }

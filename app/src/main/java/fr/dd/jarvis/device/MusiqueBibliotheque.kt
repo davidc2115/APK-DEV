@@ -84,29 +84,45 @@ object MusiqueBibliotheque {
      */
     suspend fun demarrerLecture(ctx: Context, paquet: String, aleatoire: Boolean = false, repetition: String = "aucune"): Boolean {
         preparerLecture(paquet)
-        val avant = titre(controleur(ctx, paquet))
+        val c0 = controleur(ctx, paquet)
+        val avant = titre(c0)
+        // Un morceau jouait déjà (souvent un titre de CETTE playlist, écoutée avant) : « ça joue » ne prouve rien, il faut
+        // que la lecture ait vraiment changé — autre titre, autre file, ou retour au début. Sinon JARVIS annonçait le
+        // morceau d'avant au lieu de celui qui démarre.
+        val jouaitAvant = joue(c0)
+        val fileAvant = c0?.queueTitle?.toString()
+        val positionAvant = c0?.playbackState?.position ?: 0L
+        fun nouvelle(c: MediaController): Boolean =
+            lectureChangee(jouaitAvant, avant, fileAvant, positionAvant, titre(c), c.queueTitle?.toString(), c.playbackState?.position)
         // Ne jamais cliquer sur le bouton « Aléatoire » pour démarrer : dans YT Music il peut basculer
         // un état déjà actif et produire exactement l'inverse du mode demandé. Le mode est envoyé à la session.
         // Correspondance exacte : « Lecture » ne doit surtout pas correspondre à « Lecture aléatoire ».
         val bouton = attendre(paquet, BOUTONS_LECTURE, 2200, exact = true)
         if (bouton != null) cliquer(bouton)
         var modeEnvoye = false
-        val fin = System.currentTimeMillis() + 4000
+        val fin = System.currentTimeMillis() + if (jouaitAvant) 8000 else 4000
         while (System.currentTimeMillis() < fin) {
             val c = controleur(ctx, paquet)
             if (c != null) {
-                if (!modeEnvoye && titre(c) != null) { appliquerMode(ctx, c, aleatoire, repetition); modeEnvoye = true }
-                if (joue(c)) return true
-            } else if (attendre(paquet, listOf("Pause", "Mettre en pause", "Pause la lecture"), 180, exact = false) != null) return true
+                if (!modeEnvoye && titre(c) != null && nouvelle(c)) { appliquerMode(ctx, c, aleatoire, repetition); modeEnvoye = true }
+                if (joue(c) && nouvelle(c)) return true
+            } else if (!jouaitAvant && attendre(paquet, listOf("Pause", "Mettre en pause", "Pause la lecture"), 180, exact = false) != null) return true
             delay(400)
         }
         val c = controleur(ctx, paquet) ?: return false
+        // Toujours l'ancien morceau : la playlist n'a pas démarré (« lecture » relancerait l'ANCIEN morceau).
+        if (!nouvelle(c)) return false
         if (!modeEnvoye) appliquerMode(ctx, c, aleatoire, repetition)
         // Ni bouton Lecture ni nouveau morceau : « lecture » relancerait l'ANCIEN morceau → pas de fausse réussite.
         if (bouton == null && titre(c) == avant) return false
         val app = ctx.applicationContext as? fr.dd.jarvis.JarvisApp ?: return false
         return app.phone.forcerLecture(paquet, "bibliothèque")
     }
+
+    /** Vrai si la lecture a changé depuis l'état [avant] (titre, file, ou morceau reparti du début) — pour les tests. */
+    internal fun lectureChangee(jouaitAvant: Boolean, titreAvant: String?, fileAvant: String?, positionAvant: Long,
+                                titre: String?, file: String?, position: Long?): Boolean =
+        !jouaitAvant || titreAvant == null || titre != titreAvant || file != fileAvant || (position ?: Long.MAX_VALUE) < minOf(positionAvant, 2500L)
 
     enum class Lancement { LECTURE, OUVERT, ECHEC }
 
