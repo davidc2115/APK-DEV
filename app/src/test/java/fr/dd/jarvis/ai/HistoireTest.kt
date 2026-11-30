@@ -89,6 +89,10 @@ class HistoireTest {
             "« De la boue, père ? » (Texte à l'écran : Épisode 2 demain)."
         assertEquals(2, Personnages.cites(persos, dd).size)              // « vercingerux » (faute de frappe) reconnu
         assertTrue(Histoire.demandee(dd, 2))
+        val dd2 = "utilise les personnage vercingérix et bluet pour créé une vidéo histoire Tik Tok: Épisode 1 : La Terre et les Racines " +
+            "0-3s (Accroche): Gros plan sur les mains de Vercingétorix plongeant dans la terre, puis il la tend à Bluet. < Tu sais ce que tu tiens là,bluet ?"
+        assertEquals(2, Personnages.cites(persos, dd2).size)
+        assertTrue(Histoire.demandee(dd2, 2))
         assertTrue(Histoire.demandee("fais un court-métrage : « Bonjour ! » dit le chat", 0))
         assertFalse(Histoire.demandee("une vidéo sur l'histoire de France et le patrimoine", 0))
         assertFalse(Histoire.demandee("une vidéo TikTok avec Bluet pour Noël", 1))

@@ -1077,6 +1077,12 @@ class Brain(
         if (!direct && !suite) return null
         // Ni analyse, ni lecture, ni recherche, ni simple script : le cerveau garde la main.
         if (Regex("\\b(analyse|regarde|lis|lire|cherche|trouve|statistiques?|stats|vues|abonnes|script seul|juste le script)\\b").containsMatchIn(n)) return null
+        // HISTOIRE avec tes personnages (« crée une vidéo histoire avec Bluet et Vercingérix : épisode 1… ») : mode histoire
+        // directement, sans l'analyse ci-dessous (qui prenait parfois le récit pour une demande de script).
+        if (direct && Histoire.demandee(dernier, Personnages.cites(app, dernier).size)) {
+            onStatus("📖 Préparation de ton histoire…")
+            return tools.execute("tiktok_video", JSONObject().put("sujet", dernier.take(200)).put("histoire", dernier)).text
+        }
         onStatus("🎬 Préparation de la vidéo…")
         val contexte = history.takeLast(6).joinToString("\n") { (if (it.fromUser) "Utilisateur : " else "Jarvis : ") + it.text.take(600) }
         val sys = """Tu analyses une demande de CRÉATION DE VIDÉO pour le moteur de montage de JARVIS. Réponds UNIQUEMENT par un objet JSON :
@@ -1091,6 +1097,16 @@ class Brain(
         if (!j.optBoolean("creer")) return null
         val sujet = j.optString("sujet").trim().ifBlank { dernier }
         val format = j.optString("format").trim().lowercase().ifBlank { "vertical" }
+        // TikTok : par l'outil TikTok, qui applique TES règles (texte et sous-titres seulement si demandés, tes personnages,
+        // brouillon, images dans le style de la chaîne, mode histoire…).
+        if (j.optBoolean("tiktok", false) && !format.startsWith("hori")) {
+            val args = JSONObject().put("sujet", sujet).put("script", j.optString("script").trim())
+                .put("duree", (j.optInt("duree", 0).takeIf { it > 0 } ?: 30).toString()).put("nombre", j.optInt("nombre", 1).coerceAtLeast(1).toString())
+                .put("musique", j.optString("musique").trim().ifBlank { "auto" }).put("paroles", j.optString("paroles").trim())
+                .put("voix_off", j.optString("voix_off").trim().ifBlank { "auto" }).put("sources", j.optString("sources").trim())
+                .put("garder_son", j.optBoolean("garder_son", false).toString())
+            return tools.execute("tiktok_video", args).text
+        }
         val d = Montage.Demande(
             sujet = sujet, script = j.optString("script").trim(),
             dureeS = j.optInt("duree", 0).takeIf { it > 0 } ?: 20,
