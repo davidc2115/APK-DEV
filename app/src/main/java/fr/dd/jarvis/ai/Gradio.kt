@@ -134,6 +134,13 @@ object Gradio {
                 ?: if (vusPermis) vus.lastOrNull { estSon(it) } else null
     }
 
+    /** Valeur initiale d'un champ texte de la page (par son libellé), ex. le « Status » du chargement du modèle ; vide sinon. */
+    internal fun valeurInitiale(cfg: JSONObject, libelle: String): String {
+        val c = cfg.optJSONArray("components") ?: return ""
+        return (0 until c.length()).asSequence().mapNotNull { c.optJSONObject(it)?.optJSONObject("props") }
+            .firstOrNull { it.optString("label") == libelle && it.opt("value") is String }?.optString("value").orEmpty()
+    }
+
     /** Texte d'une sortie (texte simple, mise à jour {"value": "…"} ou différence d'un générateur) ; vide sinon. */
     internal fun texte(v: Any?): String = when (v) {
         is String -> v

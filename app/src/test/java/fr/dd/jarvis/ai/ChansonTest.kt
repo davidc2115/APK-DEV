@@ -119,6 +119,15 @@ class ChansonTest {
         assertEquals("❌ LM generation failed", Gradio.texte(JSONObject().put("__type__", "update").put("value", "❌ LM generation failed")))
         assertEquals("Generation Complete", Gradio.texte(JSONArray().put(JSONArray().put("replace").put(JSONArray()).put("Generation Complete"))))
         assertEquals("", Gradio.texte(JSONObject.NULL))
+        // Copie d'ACE-Step en panne (modèle non chargé) : une autre copie prend le relais ; état lu dans sa page.
+        assertTrue(Chanson.panneDuService("ACE-Step n'a pas produit de musique : Model not fully initialized. Missing components: ['model', 'vae']"))
+        assertFalse(Chanson.panneDuService("ACE-Step : GPU task aborted"))
+        val page = JSONObject().put("components", JSONArray()
+            .put(JSONObject().put("props", JSONObject().put("label", "Data Status").put("value", "❌ No dataset imported")))
+            .put(JSONObject().put("props", JSONObject().put("label", "Status").put("value", "❌ Error initializing model: 401 Client Error"))))
+        assertTrue(Gradio.valeurInitiale(page, "Status").startsWith("❌ Error initializing"))
+        assertEquals("", Gradio.valeurInitiale(page, "Inconnu"))
+        assertTrue(Chanson.ACE15.size >= 5 && Chanson.ACE15.all { it.startsWith("https://") && it.endsWith(".hf.space") && "ace-step" in it })
     }
 
     private fun sinus(hz: Double, freq: Int, secondes: Double, amplitude: Int = 8000) =

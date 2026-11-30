@@ -37,7 +37,19 @@ import kotlin.coroutines.resume
  * Ta voix vient d'un enregistrement fait dans JARVIS (écran « Ma voix ») ou d'un fichier audio / vidéo que tu donnes.
  */
 object Chanson {
-    private const val ACE15 = "https://ace-music-ace-step-v1-5.hf.space"
+    /**
+     * ACE-Step 1.5 : le Space officiel, puis des copies publiques identiques (même code, même interface) — l'officiel peut
+     * tomber en panne (« Model not fully initialized » : son jeton Hugging Face a expiré, son modèle ne se charge plus).
+     * Chacune est vérifiée avant usage (« Status » de sa page : ✅ modèle chargé / ❌ erreur). Ton quota GPU est le même
+     * sur toutes.
+     */
+    internal val ACE15 = listOf(
+        "https://ace-music-ace-step-v1-5.hf.space", "https://multimodalart-ace-step-v1-5.hf.space", "https://blursed-ace-step-v1-5.hf.space",
+        "https://kansasfan-ace-step-v1-5.hf.space", "https://abelinoo-ace-step-v1-5.hf.space", "https://timmy2433-ace-step-v1-5.hf.space",
+        "https://fiditenemini-ace-step-v1-5.hf.space", "https://agentllms-ace-step-v1-5.hf.space", "https://tech03-ace-step-v1-5.hf.space",
+        "https://mblf-ace-step-1-5.hf.space", "https://akilleuz86-ace-step-v1-5.hf.space", "https://abramovichroman-ace-step-v1-5.hf.space")
+    /** Copies d'ACE-Step trouvées en panne pendant cette session. */
+    private val acePannes = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private const val SEPARATEUR = "https://hugging-apps-bs-roformer-leap-audio-separator.hf.space"
     private const val SEPARATEUR_2 = "https://mohamedrashad-audio-separator.hf.space"
     private const val SEED_VC = "https://plachta-seed-vc.hf.space"
@@ -360,26 +372,54 @@ RÈGLES
         return dest(ext).apply { writeBytes(Gradio.telecharger(url, token)) }
     }
 
-    /** Le mode « réflexion » d'ACE-Step (plan de la chanson par son modèle de langage) a échoué : on s'en passe ensuite. */
+    /** Le mode « réflexion » d'ACE-Step (plan de la chanson par son modèle de langage) a dépassé le temps GPU : on s'en passe ensuite. */
     @Volatile private var sansReflexion = false
 
+    /** Panne du service lui-même (modèle non chargé, dépôt introuvable…) : une autre copie fera l'affaire. */
+    internal fun panneDuService(message: String) =
+        Regex("(?i)not (fully )?initiali|missing components|repository ?not ?found|error initializing|introuvable|a changé d'interface").containsMatchIn(message)
+
+    /** Musique via la première copie d'ACE-Step 1.5 en état de marche ; le quota épuisé passe au compte suivant. */
     private fun composerAce15(token: String, t: Texte, dureeS: Int, dossier: File): File {
-        val info = Gradio.info(ACE15, token)
+        val erreurs = mutableListOf<String>()
+        var essais = 0
+        for (base in ACE15) {
+            if (base in acePannes) continue
+            // Page du Space : son « Status » dit si le modèle est chargé (✅) ou en erreur (❌).
+            val cfg = runCatching { Gradio.config(base, token) }.getOrElse { e ->
+                if (e is ApiException && (e.code == 401 || e.code == 403)) throw e
+                null
+            } ?: continue
+            if (Gradio.valeurInitiale(cfg, "Status").trimStart().startsWith("❌")) { acePannes += base; continue }
+            try { return composerSur(base, token, t, dureeS, dossier) }
+            catch (e: ApiException) {
+                if (e.code == 429 || e.code == 401 || e.code == 403) throw e
+                if (panneDuService(e.message.orEmpty())) acePannes += base
+                erreurs += "${base.removePrefix("https://").substringBefore(".hf.space")} : ${e.message?.take(120)}"
+                // Au plus 3 essais qui ont tourné (chacun consomme du quota GPU).
+                if (++essais >= 3) break
+            }
+        }
+        throw ApiException(500, "aucune copie d'ACE-Step n'a pu composer la musique" + if (erreurs.isEmpty()) " (toutes en panne ou endormies, réessaie dans quelques minutes)" else " : " + erreurs.joinToString(" ; "))
+    }
+
+    private fun composerSur(base: String, token: String, t: Texte, dureeS: Int, dossier: File): File {
+        val info = Gradio.info(base, token)
         val ps = Gradio.parametres(info, "generation_wrapper") ?: throw ApiException(0, "ACE-Step 1.5 a changé d'interface")
         fun essai(reflexion: Boolean): File {
             val data = Gradio.donnees(ps, linkedMapOf("generation_mode" to "custom", "simple_query_input" to "", "Prompt" to t.style, "Lyrics" to t.paroles,
                 "Vocal Language" to "fr", "Audio Duration (seconds)" to dureeS, "batch size" to 1, "Audio Format" to "mp3", "Thinking" to reflexion),
                 obligatoires = setOf("Prompt", "Lyrics"))
-            val sortie = Gradio.appeler(ACE15, "generation_wrapper", data, token)
+            val sortie = Gradio.appeler(base, "generation_wrapper", data, token)
             // Les 8 lecteurs (souvent une simple mise à jour à la fin), puis la liste « tous les fichiers » (n° 8), puis le flux.
-            if (sortie.son(ACE15, 0..8, vusPermis = true) != null) return telechargerAudio(ACE15, token, sortie, 0..8, vusPermis = true) { File(dossier, "ia.$it") }
+            if (sortie.son(base, 0..8, vusPermis = true) != null) return telechargerAudio(base, token, sortie, 0..8, vusPermis = true) { File(dossier, "ia.$it") }
             // Pas de musique : le service dit pourquoi dans « Generation Status » (n° 10).
             val statut = listOf(10, 9).map { Gradio.texte(sortie.data.opt(it)) }.firstOrNull { it.isNotBlank() && !it.startsWith("Clearing") }
             throw ApiException(500, "ACE-Step n'a pas produit de musique" + (statut?.let { " : ${it.replace(Regex("\\s+"), " ").take(220)}" } ?: " (aucune explication du service)"))
         }
         if (sansReflexion) return essai(false)
         return runCatching { essai(true) }.getOrElse { e ->
-            if (e is kotlinx.coroutines.CancellationException || e !is ApiException || e.code !in setOf(500, 503)) throw e
+            if (e is kotlinx.coroutines.CancellationException || e !is ApiException || e.code !in setOf(500, 503) || panneDuService(e.message.orEmpty())) throw e
             // Le plan par le modèle de langage est l'étape la plus longue sur un GPU gratuit (temps dépassé) : sans elle.
             sansReflexion = true
             runCatching { essai(false) }.getOrElse { e2 -> if (e2 is ApiException && e2.code == 500) throw ApiException(500, "${e2.message} — 1er essai : ${e.message?.take(160)}") else throw e2 }
