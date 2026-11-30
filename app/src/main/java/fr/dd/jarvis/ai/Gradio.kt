@@ -134,6 +134,15 @@ object Gradio {
                 ?: if (vusPermis) vus.lastOrNull { estSon(it) } else null
     }
 
+    /** Texte d'une sortie (texte simple, mise à jour {"value": "…"} ou différence d'un générateur) ; vide sinon. */
+    internal fun texte(v: Any?): String = when (v) {
+        is String -> v
+        is JSONObject -> (v.opt("value") as? String).orEmpty()
+        // Différence envoyée par un générateur : [["replace", [], "texte"]].
+        is JSONArray -> (0 until v.length()).asSequence().mapNotNull { (v.opt(it) as? JSONArray)?.opt(2) as? String }.lastOrNull().orEmpty()
+        else -> ""
+    }
+
     /** Fichier son d'après son adresse (extension). */
     internal fun estSon(url: String) = Regex("(?i)\\.(mp3|wav|flac|m4a|ogg|opus|aac)(\\?|$)").containsMatchIn(url)
 

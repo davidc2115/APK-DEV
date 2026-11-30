@@ -114,6 +114,11 @@ class ChansonTest {
         assertNull(vu.son(base, 0..0))
         assertEquals("$base/gradio_api/file=/tmp/a.mp3", vu.son(base, 0..0, vusPermis = true))
         assertFalse(Gradio.estSon("https://x/infos.json"))
+        // Motif d'un échec d'ACE-Step (« Generation Status ») sous ses différentes formes.
+        assertEquals("Error: CUDA out of memory", Gradio.texte("Error: CUDA out of memory"))
+        assertEquals("❌ LM generation failed", Gradio.texte(JSONObject().put("__type__", "update").put("value", "❌ LM generation failed")))
+        assertEquals("Generation Complete", Gradio.texte(JSONArray().put(JSONArray().put("replace").put(JSONArray()).put("Generation Complete"))))
+        assertEquals("", Gradio.texte(JSONObject.NULL))
     }
 
     private fun sinus(hz: Double, freq: Int, secondes: Double, amplitude: Int = 8000) =
