@@ -278,7 +278,8 @@ object Fichiers {
         "pdf" -> "application/pdf"; "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"; "zip" -> "application/zip"
         "vcf" -> "text/x-vcard"; "csv" -> "text/csv"; "json" -> "application/json"; "html", "htm" -> "text/html"; "xml" -> "text/xml"
-        "ics" -> "text/calendar"; "md" -> "text/markdown"; "svg" -> "image/svg+xml"; "rtf" -> "application/rtf"; else -> "text/plain"
+        "ics" -> "text/calendar"; "md" -> "text/markdown"; "svg" -> "image/svg+xml"; "rtf" -> "application/rtf"
+        "m4a", "aac" -> "audio/mp4"; "mp3" -> "audio/mpeg"; "wav" -> "audio/wav"; "flac" -> "audio/flac"; "ogg", "opus" -> "audio/ogg"; else -> "text/plain"
     }
 
     fun mimeDe(nom: String) = mime(nom.substringAfterLast('.', "").lowercase())

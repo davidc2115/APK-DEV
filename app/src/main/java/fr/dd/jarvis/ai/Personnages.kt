@@ -472,6 +472,27 @@ Réponds UNIQUEMENT en JSON : {"trop_proches":[numéros], "hors_demande":[numér
         when { t.startsWith("OUI") -> true; t.startsWith("NON") -> false; else -> null }
     }
 
+    /**
+     * Image d'un plan ratée par le générateur : un même personnage dessiné deux fois (clone, jumeau au second plan) ou
+     * collé sans s'intégrer au décor (taille ou lumière incohérentes). true = à refaire ; null = pas de vision disponible.
+     */
+    suspend fun planRate(app: JarvisApp, image: File, noms: List<String>): Boolean? = withContext(Dispatchers.IO) {
+        if (app.store.geminiKeys.none { it.isNotBlank() } || noms.isEmpty()) return@withContext null
+        val octets = runCatching {
+            val b = android.graphics.BitmapFactory.decodeFile(image.absolutePath) ?: return@withContext null
+            val h = 768
+            val r = android.graphics.Bitmap.createScaledBitmap(b, b.width * h / b.height, h, true)
+            java.io.ByteArrayOutputStream().also { r.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
+        }.getOrNull() ?: return@withContext null
+        val r = runCatching {
+            app.llm.gemini.analyserImage(octets, "image/jpeg", "Image d'un film d'animation où doivent apparaître UNE SEULE FOIS : ${noms.joinToString(", ")}. " +
+                "Y a-t-il un défaut grave : le même personnage dessiné deux fois ou plus (clone, jumeau, copie plus petite au second plan), " +
+                "ou un personnage visiblement collé sur l'image (taille absurde, lumière ou netteté différentes du décor) ? Réponds uniquement OUI ou NON.")
+        }.getOrNull() ?: return@withContext null
+        val t = r.trim().uppercase()
+        when { t.startsWith("OUI") -> true; t.startsWith("NON") -> false; else -> null }
+    }
+
     // ------------------------------------------------------------------ montage
 
     /** Consigne du scénario : personnages enregistrés que la demande nomme (ils doivent apparaître, sous ce nom exact). */

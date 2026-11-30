@@ -780,6 +780,9 @@ fun SettingsScreen(app: JarvisApp, onAsk: (String) -> Unit = {}) {
         VoletReglages("ia", "medias", "Vidéo IA", "video fal wan generation animation") {
             PollinationsPanel(store)
         },
+        VoletReglages("ia", "medias", "Ma voix (chansons)", "ma voix chanson chanter enregistrer micro seed vc musique ace step") {
+            MaVoixPanel(app)
+        },
         VoletReglages("ia", "medias", "Plans libres de droits (Pexels, Pixabay)", "pexels pixabay plans libres de droits montage gratuit video stock cle api tiktok") {
             PlansLibresPanel(store)
         },

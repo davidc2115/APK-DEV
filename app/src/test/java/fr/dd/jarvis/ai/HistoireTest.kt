@@ -60,14 +60,20 @@ class HistoireTest {
         // Réplique de 2,4 s : le plan dure toute la réplique + une respiration.
         assertEquals(2_850L, Histoire.dureePlan(sc.plans[1], 2_400L))
         assertEquals(6_000L, Histoire.dureePlan(sc.plans[0], null))
-        val pr = Histoire.prompt(sc, sc.plans[1], persos, vertical = true, continuite = true)
+        val pr = Histoire.prompt(sc, sc.plans[1], persos, vertical = true, decor = Histoire.Decor.PLAN_PRECEDENT)
         assertTrue(pr, pr.contains("a snowy Gaulish village at dusk"))
         assertTrue(pr, pr.contains("huge golden moustache"))             // apparence exacte du personnage
         assertTrue(pr, pr.contains("mouth CLOSED"))                        // sa bouche sera animée
-        assertTrue(pr, pr.contains("same place in a previous shot"))
+        assertTrue(pr, pr.contains("previous shot of the same place") && pr.contains("do NOT copy the characters"))
+        assertTrue(pr, pr.contains("Exactly ONE character in the picture: Vercingérix"))   // jamais de clone
         assertTrue(pr, pr.contains("No text"))
-        val pt = Histoire.prompt(sc, sc.plans[2], persos, vertical = true, continuite = false)
+        val pt = Histoire.prompt(sc, sc.plans[2], persos, vertical = true, decor = Histoire.Decor.VIDE, strict = true)
         assertTrue(pt, pt.contains("round jolly innkeeper"))             // figurant décrit
+        assertTrue(pt, pt.contains("EMPTY decor of this place") && pt.startsWith("IMPORTANT: each character appears ONLY ONCE"))
+        val decor = Histoire.promptDecor(sc, sc.plans[0].lieu, vertical = true)
+        assertTrue(decor, decor.contains("NO character") && decor.contains("a snowy Gaulish village at dusk"))
+        assertEquals("Exactly 2 characters in the picture: Bluet, Vercingérix — each one shown ONCE; no duplicates, no extra characters. ",
+            Histoire.effectif(listOf("Bluet", "Vercingérix")))
         val consigne = Histoire.consigne(persos, 45)
         assertTrue(consigne.contains("Bluet : a small cheerful spirit") && consigne.contains("Leda"))
         assertNotEquals(0, Histoire.nbPlans(45))
@@ -107,6 +113,23 @@ class HistoireTest {
         val a = Histoire.promptAnimation(sc.plans[0])
         assertTrue(a, a.contains("Vercingérix is talking to Bluet") && a.contains("mouth opening and closing") && a.contains("Bluet listening"))
         assertTrue(a, a.contains("Keep exactly the same characters"))
+    }
+
+    @Test fun clipEtireSansImageFigee() {
+        // Clip IA de 5 s (80 images à 16 i/s) : durée naturelle → 150 trames à 30 i/s, dans l'ordre.
+        val naturel = Montage.ordreTrames(80, 16.0, null)
+        assertEquals(80, naturel.size); assertEquals(150, naturel.sumOf { it.second })
+        // Réplique de 5,5 s : léger ralenti, toujours dans l'ordre.
+        val ralenti = Montage.ordreTrames(80, 16.0, 5_500L)
+        assertEquals((0 until 80).toList(), ralenti.map { it.first }.distinct())
+        assertTrue(ralenti.zipWithNext().all { (a, b) -> b.first >= a.first })
+        assertEquals(165.0, ralenti.sumOf { it.second }.toDouble(), 3.0)
+        // Réplique de 9 s : aller-retour ralenti — le personnage bouge jusqu'au bout, sans saut d'image.
+        val allerRetour = Montage.ordreTrames(80, 16.0, 9_000L)
+        val ordre = allerRetour.map { it.first }
+        assertTrue(ordre.zipWithNext().all { (a, b) -> kotlin.math.abs(a - b) == 1 })
+        assertTrue(ordre.indexOf(79) in 1 until ordre.size - 1 && ordre.last() < 79)
+        assertEquals(270.0, allerRetour.sumOf { it.second }.toDouble(), 3.0)
     }
 
     @Test fun barreDeProgression() {

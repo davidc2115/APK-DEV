@@ -246,6 +246,7 @@ object Montage {
         if (position == 1) {
             debutMontage = System.currentTimeMillis()
             // Service au premier plan : JARVIS n'est plus gelé par le téléphone pendant le montage, la barre reste affichée.
+            fr.dd.jarvis.work.MontageService.titre = "🎬 Montage vidéo en cours"
             fr.dd.jarvis.work.MontageService.debut = debutMontage
             fr.dd.jarvis.work.MontageService.demarrer(app)
             notifier(app, "✍️ Préparation du scénario…", enCours = true)
@@ -272,7 +273,8 @@ object Montage {
            } finally {
                montageEnCours.set(false)
                etape = ""
-               if (enAttente.get() == 0) fr.dd.jarvis.work.MontageService.arreter(app)
+               // Une chanson en préparation garde le service au premier plan.
+               if (enAttente.get() == 0 && !Chanson.enCours()) fr.dd.jarvis.work.MontageService.arreter(app)
            }
           }
         }
@@ -313,6 +315,9 @@ object Montage {
         val a = m.groupValues[1].toInt(); val b = m.groupValues[2].toInt()
         if (b in 1..500 && a in 0..b) a to b else null
     }
+
+    /** Un montage tourne ou attend son tour. */
+    fun occupe() = montageEnCours.get() || enAttente.get() > 0
 
     /** Où en est le montage : étape en cours, depuis combien de temps, montages en attente. */
     fun etat(app: JarvisApp): String {
@@ -1147,24 +1152,36 @@ object Montage {
     }
 
     /**
-     * Une image par plan : tes personnages en images de référence (identiques), le plan précédent du même lieu en référence
-     * de décor. Personnage méconnaissable : un second essai. Échec : l'image précédente du même lieu (ou sa fiche).
+     * Une image par plan : tes personnages en images de référence (identiques) et le DÉCOR VIDE du lieu (dessiné une fois
+     * par lieu, sans personnage) en référence de décor — le plan précédent, qui contient déjà les personnages, faisait
+     * apparaître des clones (deux Bluet). Clone, personnage collé ou méconnaissable : un second essai. Échec : l'image
+     * précédente du même lieu (ou sa fiche).
      */
     private suspend fun dessinerPlans(app: JarvisApp, sc: Histoire.Scenario, persos: List<Personnages.Personnage>, travail: File, vertical: Boolean,
                                       echecs: MutableList<String>, progres: (String) -> Unit): List<File?> {
         val (w, h) = if (vertical) 768 to 1344 else 1344 to 768
         val parLieu = HashMap<String, File>()
+        val decors = HashMap<String, File?>()
         val out = mutableListOf<File?>()
         var horsService = !ImageGen.disponible(app)
         var ratees = 0
+        var clones = 0
         for ((i, p) in sc.plans.withIndex()) {
             verifierAnnulation()
             progres("🎨 Plan ${i + 1}/${sc.plans.size} de ton histoire…")
             val presents = persos.filter { it.nom in p.personnages }
             val refs = presents.mapNotNull { pr -> File(pr.reference).takeIf { it.isFile } }.take(3).toMutableList()
-            val decor = parLieu[p.lieu]?.let { ImageGen.reference(it, File(travail, "decor_$i.jpg")) }
-            if (decor != null && refs.size < 4) refs += decor
-            val prompt = sansPersonnagesProteges(Histoire.prompt(sc, p, persos, vertical, continuite = decor != null))
+            // Décor vide du lieu (une seule fois par lieu) ; à défaut, le plan précédent du même lieu.
+            if (!horsService && refs.isNotEmpty() && p.lieu !in decors) decors[p.lieu] = runCatching {
+                val brut = ImageGen.generate(app, sansPersonnagesProteges(Histoire.promptDecor(sc, p.lieu, vertical)), "flux-2-klein-4b", w, h,
+                    huggingFace = false, coffre = false).first   // quota Hugging Face gardé pour l'animation
+                ImageGen.reference(brut, File(travail, "decor_${Personnages.slug(p.lieu)}.jpg"))
+            }.getOrNull()
+            val vide = decors[p.lieu]
+            val precedent = if (vide == null) parLieu[p.lieu]?.let { ImageGen.reference(it, File(travail, "decor_$i.jpg")) } else null
+            val decor = when { refs.size >= 4 -> Histoire.Decor.AUCUN; vide != null -> Histoire.Decor.VIDE; precedent != null -> Histoire.Decor.PLAN_PRECEDENT; else -> Histoire.Decor.AUCUN }
+            when (decor) { Histoire.Decor.VIDE -> refs += vide!!; Histoire.Decor.PLAN_PRECEDENT -> refs += precedent!!; Histoire.Decor.AUCUN -> {} }
+            val prompt = sansPersonnagesProteges(Histoire.prompt(sc, p, persos, vertical, decor))
             suspend fun dessiner(pr: String): File = ImageGen.generate(app, pr, "flux-2-klein-4b", w, h, huggingFace = refs.isEmpty(), references = refs,
                 coffre = false, referencesObligatoires = refs.isNotEmpty()).first
             var f: File? = null
@@ -1178,6 +1195,13 @@ object Montage {
                     if (ImageGen.cloudflareHorsService(app)) { horsService = true; echecs += "images de l'histoire : ${e.message?.take(220)}" }
                     else echecs += "image ${i + 1} : ${e.message?.take(160)}"
                 }.getOrNull()
+                // Un personnage en double (clone au second plan) ou collé sans s'intégrer au décor : un second essai, plus strict.
+                if (f != null && Personnages.planRate(app, f, p.personnages) == true) {
+                    val strict = sansPersonnagesProteges(Histoire.prompt(sc, p, persos, vertical, decor, strict = true))
+                    val autre = runCatching { dessiner(strict) }.getOrNull()
+                    if (autre != null) f = autre
+                    if (autre == null || Personnages.planRate(app, autre, p.personnages) == true) clones++
+                }
                 // Un seul personnage enregistré dans le plan : vérifie qu'il est reconnaissable, sinon un second essai.
                 val seul = presents.singleOrNull()
                 if (f != null && seul != null && Personnages.memePersonnage(app, File(seul.reference).takeIf { it.isFile } ?: File(seul.image), f) == false) {
@@ -1190,6 +1214,7 @@ object Montage {
             out += f
         }
         if (ratees > 0) echecs += "$ratees plan${if (ratees > 1) "s" else ""} où un personnage reste peu ressemblant malgré un second essai"
+        if (clones > 0) echecs += "$clones plan${if (clones > 1) "s" else ""} où un personnage reste dessiné en double malgré un second essai"
         return out
     }
 
@@ -1230,7 +1255,8 @@ object Montage {
                 break
             }
             val brut = File(travail, "plan_${i}_16.mp4").apply { writeBytes(clip) }
-            val f = runCatching { en30ips(app, brut, travail) }.getOrNull() ?: brut
+            // Réplique plus longue que le clip : le clip s'étire sur toute la réplique (jamais d'image figée).
+            val f = runCatching { en30ips(app, brut, travail, repliqueMs?.let { Histoire.dureePlan(p, it) }) }.getOrNull() ?: brut
             out[i] = ClipPlan(f, dureeMs(f) ?: (secondes * 1000L), derniereImage(f, File(travail, "fin_plan_$i.png")))
         }
         return out
@@ -1517,14 +1543,35 @@ object Montage {
     }.getOrNull()
 
     /**
+     * Ordre des images d'un clip de [n] images à [ips] i/s pour durer [cibleMs] (null : sa durée naturelle) : (image, nombre
+     * de trames à 30 i/s). Un peu plus long : léger ralenti (au plus ×1,4) ; bien plus long : aller-retour ralenti
+     * (0 → fin → 0…) — le personnage continue de bouger au lieu de se figer sur la dernière image du clip.
+     */
+    internal fun ordreTrames(n: Int, ips: Double, cibleMs: Long?): List<Pair<Int, Int>> {
+        val naturelMs = n * 1000.0 / ips
+        if (n < 3 || cibleMs == null || cibleMs <= naturelMs * 1.05) return repartitionTrames(n, ips).mapIndexed { k, t -> k to t }
+        val source = ips / (cibleMs / naturelMs).coerceAtMost(1.4)
+        val besoin = ceil(cibleMs / 1000.0 * source - 1e-6).toInt()
+        val ordre = ArrayList<Int>(besoin)
+        var k = 0; var sens = 1
+        while (ordre.size < besoin) {
+            ordre += k
+            if (k + sens !in 0 until n) sens = -sens
+            k += sens
+        }
+        return repartitionTrames(ordre.size, source).mapIndexed { j, t -> ordre[j] to t }
+    }
+
+    /**
      * Clip à moins de 23 images/s (animation IA à 16 i/s, refusée par TikTok) → copie à 30 images/s CONSTANTES : chaque
-     * image du clip est reprise 1 ou 2 fois, la durée et le mouvement restent identiques. null si impossible.
+     * image du clip est reprise 1 ou 2 fois, la durée et le mouvement restent identiques — ou, avec [cibleMs], étirés à cette
+     * durée (ralenti, puis aller-retour : voir [ordreTrames]). null si impossible.
      */
     @OptIn(UnstableApi::class)
-    private suspend fun en30ips(app: JarvisApp, clip: File, dossier: File): File? {
+    private suspend fun en30ips(app: JarvisApp, clip: File, dossier: File, cibleMs: Long? = null): File? {
         if (android.os.Build.VERSION.SDK_INT < 28) return null
         val ips = ipsVideo(clip) ?: return null
-        if (ips >= 23.0) return clip
+        if (ips >= 23.0 && cibleMs == null) return clip
         val images = withContext(Dispatchers.IO) {
             val mmr = android.media.MediaMetadataRetriever()
             try {
@@ -1542,10 +1589,9 @@ object Montage {
             } finally { runCatching { mmr.release() } }
         }
         if (images.size < 3) return null
-        val trames = repartitionTrames(images.size, ips)
-        val items = images.mapIndexed { k, f ->
-            val ms = trames[k] * 1000L / 30
-            EditedMediaItem.Builder(MediaItem.Builder().setUri(Uri.fromFile(f)).setImageDurationMs(ms).build())
+        val items = ordreTrames(images.size, ips, cibleMs).map { (k, trames) ->
+            val ms = trames * 1000L / 30
+            EditedMediaItem.Builder(MediaItem.Builder().setUri(Uri.fromFile(images[k])).setImageDurationMs(ms).build())
                 .setDurationUs(ms * 1000).setFrameRate(30).setRemoveAudio(true).build()
         }
         val sortie = File(dossier, clip.nameWithoutExtension.removeSuffix("_16") + "_30.mp4")

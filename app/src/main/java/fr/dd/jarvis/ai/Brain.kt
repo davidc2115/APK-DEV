@@ -631,6 +631,8 @@ class Brain(
                 rangementDirect(history, onStatus)?.let { return reflexe(it) }
                 if (!multi && !suite) rechercheDirecte(texteUser, onStatus)?.let { return reflexe(it) }
                 if (!multi && !suite) freeboxDirect(texteUser, onStatus)?.let { return reflexe(it) }
+                // Chanson avec ta voix AVANT la vidéo : « enregistre ma vidéo pour créer une chanson avec ma voix » n'est pas un montage.
+                if (!multi) chansonDirecte(texteUser, onStatus)?.let { return reflexe(it) }
                 if (!multi) videoDirecte(history, onStatus)?.let { return reflexe(it) }
                 if (!multi && !suite) installationDirecte(texteUser, onStatus)?.let { return reflexe(it) }
             }
@@ -1059,6 +1061,16 @@ class Brain(
      * le montage (Montage) — scénario et prompts précis écrits d'abord par l'agent Gemini, puis plans générés et montés à
      * la durée exacte. Aucun modèle ne peut répondre « seulement 5 secondes ».
      */
+    /** Chanson avec ta voix : créée, suivie, annulée, reprise, ou ta voix importée — sans passer par le modèle (qui écrivait des paroles à la place). */
+    private suspend fun chansonDirecte(texte: String, onStatus: (String) -> Unit): String? {
+        val action = Chanson.intention(texte) ?: return null
+        return when (action) {
+            "creer" -> { onStatus("🎵 Préparation de ta chanson…"); tools.execute("chanson_creer", JSONObject().put("demande", texte)).text }
+            "etat", "annuler", "reprendre" -> tools.execute("chanson_suivi", JSONObject().put("action", action)).text
+            else -> tools.execute("chanson_voix", JSONObject().put("action", action).put("fichier", "")).text
+        }
+    }
+
     private suspend fun videoDirecte(history: List<ChatMsg>, onStatus: (String) -> Unit): String? {
         val users = history.filter { it.fromUser }.takeLast(3)
         val dernier = users.lastOrNull()?.text ?: return null

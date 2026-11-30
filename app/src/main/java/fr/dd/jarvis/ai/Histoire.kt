@@ -50,9 +50,10 @@ Personnages secondaires (serveur, passant, voisin…) : invente-les si l'histoir
 RÈGLES
 - Environ ${nbPlans(dureeS)} plans pour ~$dureeS s ; chaque plan dure 2 à 5 s.
 - Premier plan = accroche (situation intrigante ou drôle dès la 1re seconde), tension qui monte, chute ou rebondissement à la fin.
-- Une seule voix par plan : « parle » = le nom de celui qui parle, « replique » = ce qu'il dit, en français oral et naturel, 3 à 18 mots, avec de l'émotion. Pas de narration descriptive ; « parle »: "$NARRATEUR" seulement si c'est indispensable.
+- Une seule voix par plan : « parle » = le nom de celui qui parle, « replique » = ce qu'il dit, en français oral et naturel, 3 à 12 mots, avec de l'émotion (une réplique plus longue = DEUX plans qui se suivent : la première moitié, puis la suite dans un autre cadrage). Pas de narration descriptive ; « parle »: "$NARRATEUR" seulement si c'est indispensable.
 - Plans sans parole (« parle »: "", « replique »: "") pour les actions ; « action »: true quand quelque chose bouge vraiment (courir, tomber, voler, manger…).
-- « visuel » EN ANGLAIS : qui est dans le plan (par son nom), ce qu'il fait, son expression, le cadrage (close-up, medium shot, wide shot) et l'angle. Celui qui parle est tourné vers la caméra ou de trois quarts, visage bien visible et grand, BOUCHE FERMÉE (sa bouche est animée ensuite). Jamais de texte dans l'image.
+- Découpage de VRAI film : alterne plans larges (action, les deux personnages), plans moyens et champ / contrechamp pendant un dialogue (celui qui parle cadré en plan rapproché, l'autre de dos ou de profil au bord de l'image, ou absent).
+- « visuel » EN ANGLAIS : qui est dans le plan (par son nom), ce qu'il fait, son expression, le cadrage (close-up, medium shot, wide shot), l'angle et un mouvement visible (gestes, marche, vent dans les cheveux…). Chaque personnage n'apparaît qu'UNE fois dans l'image. Celui qui parle est tourné vers la caméra ou de trois quarts, visage bien visible et grand, BOUCHE FERMÉE (sa bouche est animée ensuite). Jamais de texte dans l'image.
 - « personnages » : les personnages ENREGISTRÉS visibles dans le plan.
 - « lieu » : identifiant court ; tous les plans d'un même lieu ont le même identifiant (même décor). Décris chaque lieu une seule fois dans « lieux », en anglais (décor, époque, lumière, couleurs).
 - « style » EN ANGLAIS : un seul rendu pour tout le film (ex. « $STYLE_DEFAUT »).
@@ -159,20 +160,45 @@ Réponds UNIQUEMENT par ce JSON :
         return "Animate this exact image: $jeu${p.visuel}. Keep exactly the same characters, faces, colours, style and decor; subtle camera movement; no text."
     }
 
-    /** Prompt de l'image d'un plan : style du film, lieu, action, et apparence exacte des personnages présents. */
-    fun prompt(sc: Scenario, p: Plan, personnages: List<Personnages.Personnage>, vertical: Boolean, continuite: Boolean): String {
+    /** Référence de décor d'un plan : aucune, le décor VIDE du lieu (dessiné une fois), ou un plan précédent du même lieu. */
+    enum class Decor { AUCUN, VIDE, PLAN_PRECEDENT }
+
+    /**
+     * Prompt de l'image d'un plan : style du film, lieu, action, et apparence exacte des personnages présents — chacun
+     * UNE seule fois (un plan précédent donné en référence de décor faisait apparaître des clones : deux Bluet…).
+     */
+    fun prompt(sc: Scenario, p: Plan, personnages: List<Personnages.Personnage>, vertical: Boolean, decor: Decor, strict: Boolean = false): String {
         val presents = personnages.filter { it.nom in p.personnages }
         val figurants = sc.figurants.filterKeys { Regex("(?i)\\b${Regex.escape(it)}\\b").containsMatchIn(p.visuel) || it == p.parle }
+        val noms = (presents.map { it.nom } + figurants.keys).distinct()
         return buildString {
+            if (strict && noms.isNotEmpty()) append("IMPORTANT: each character appears ONLY ONCE in the picture — no duplicate, no clone, no twin, no second copy in the background. ")
             append("Frame of an animated short film. ${sc.style}. ")
             sc.lieux[p.lieu]?.takeIf { it.isNotBlank() }?.let { append("Place: $it. ") }
             append(Personnages.decrire(p.visuel, presents)).append(". ")
             if (presents.isNotEmpty()) append("The characters from the reference images must look EXACTLY the same (species, body shape, face, colours, clothes, accessories). ")
-            if (continuite) append("The last reference image shows the same place in a previous shot: keep the same decor, colours and lighting, but use a NEW camera angle and new poses. ")
+            when (decor) {
+                Decor.VIDE -> append("The last reference image is the EMPTY decor of this place: set the scene in exactly this decor (same layout, colours and lighting), with a camera angle that fits the action. ")
+                Decor.PLAN_PRECEDENT -> append("The last reference image is a previous shot of the same place: reuse ONLY its decor, colours and lighting with a NEW camera angle; " +
+                    "do NOT copy the characters of that image (they come from the other reference images). ")
+                Decor.AUCUN -> {}
+            }
             figurants.forEach { (n, desc) -> if (desc.isNotBlank()) append("$n: $desc. ") }
+            if (noms.isNotEmpty()) append(effectif(noms))
             if (p.parle.isNotBlank() && p.parle != Histoire.NARRATEUR) append("${p.parle} is speaking: face large and clearly visible, mouth CLOSED. ")
             append(if (vertical) "Vertical 9:16 composition. " else "Horizontal 16:9 composition. ")
-            append("No text, no letters, no subtitles.")
+            append("Characters fully integrated in the scene (same lighting, shadows and perspective, natural relative sizes). No text, no letters, no subtitles.")
         }
     }
+
+    /** « Exactement 2 personnages : A et B, chacun une seule fois. » */
+    internal fun effectif(noms: List<String>): String =
+        if (noms.size == 1) "Exactly ONE character in the picture: ${noms[0]}, shown once; nobody else. "
+        else "Exactly ${noms.size} characters in the picture: ${noms.joinToString(", ")} — each one shown ONCE; no duplicates, no extra characters. "
+
+    /** Décor vide d'un lieu (sans personnage) : référence commune à tous les plans de ce lieu. */
+    fun promptDecor(sc: Scenario, lieu: String, vertical: Boolean): String =
+        "Background plate of an animated short film. ${sc.style}. ${sc.lieux[lieu]?.takeIf { it.isNotBlank() } ?: lieu}. " +
+            "Empty scene: NO character, no person, no animal, no creature. Wide establishing shot, cinematic lighting. " +
+            (if (vertical) "Vertical 9:16 composition. " else "Horizontal 16:9 composition. ") + "No text, no letters."
 }
