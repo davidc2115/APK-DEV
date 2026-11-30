@@ -97,6 +97,25 @@ class ChansonTest {
         assertFalse(HfJetons.refusDuCompte(Gradio.classer(base, "No GPU was available after 60s", "").message.orEmpty()))
     }
 
+    @Test fun musiqueTrouveeDansLesSortiesDACEStep() {
+        val base = "https://ace-music-ace-step-v1-5.hf.space"
+        // Fin du générateur ACE-Step : les 8 lecteurs ne sont plus que des mises à jour ; la musique est dans la liste n° 8.
+        val data = JSONArray()
+        repeat(8) { data.put(JSONObject().put("__type__", "update").put("playback_position", 0)) }
+        data.put(JSONArray().put(JSONObject().put("path", "/tmp/gradio/abc/infos.json")).put(JSONObject().put("path", "/tmp/gradio/abc/chanson.mp3")
+            .put("meta", JSONObject().put("_type", "gradio.FileData"))))
+        data.put("Generation Complete")
+        val s = Gradio.Sortie(data, emptyList())
+        assertEquals("$base/gradio_api/file=/tmp/gradio/abc/chanson.mp3", s.son(base, 0..8))
+        // Mise à jour qui porte la valeur, et fichier vu seulement pendant le calcul.
+        val maj = Gradio.Sortie(JSONArray().put(JSONObject().put("__type__", "update").put("value", JSONObject().put("url", "https://x/y.wav"))), emptyList())
+        assertEquals("https://x/y.wav", maj.son(base, 0..0))
+        val vu = Gradio.Sortie(JSONArray().put(JSONObject.NULL), listOf("$base/gradio_api/file=/tmp/a.mp3"))
+        assertNull(vu.son(base, 0..0))
+        assertEquals("$base/gradio_api/file=/tmp/a.mp3", vu.son(base, 0..0, vusPermis = true))
+        assertFalse(Gradio.estSon("https://x/infos.json"))
+    }
+
     private fun sinus(hz: Double, freq: Int, secondes: Double, amplitude: Int = 8000) =
         ShortArray((freq * secondes).toInt()) { i -> (amplitude * sin(2 * PI * hz * i / freq)).toInt().toShort() }
 

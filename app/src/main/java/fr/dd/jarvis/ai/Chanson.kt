@@ -28,7 +28,7 @@ import kotlin.coroutines.resume
  * Une chanson chantée avec TA voix, dans le style et sur le thème que tu demandes — gratuitement, avec ton jeton
  * Hugging Face (plusieurs comptes : chacun prend le relais quand le quota GPU du précédent est épuisé) :
  *  1. paroles originales écrites par l'agent IA (ou tes paroles, mot pour mot) ;
- *  2. musique complète, chant compris, composée par ACE-Step 1.5 (ACE-Step 1 en secours) dans un registre adapté à ta
+ *  2. musique complète, chant compris, composée par ACE-Step 1.5 dans un registre adapté à ta
  *     voix (masculin / féminin, d'après la hauteur de ton enregistrement) ;
  *  3. séparation voix / musique (UVR MDX, BS-RoFormer en secours) ;
  *  4. la voix chantée remplacée par TA voix (Seed-VC, conversion de voix chantée d'après ton enregistrement, mélodie et
@@ -38,7 +38,6 @@ import kotlin.coroutines.resume
  */
 object Chanson {
     private const val ACE15 = "https://ace-music-ace-step-v1-5.hf.space"
-    private const val ACE1 = "https://ace-music-ace-step.hf.space"
     private const val SEPARATEUR = "https://hugging-apps-bs-roformer-leap-audio-separator.hf.space"
     private const val SEPARATEUR_2 = "https://mohamedrashad-audio-separator.hf.space"
     private const val SEED_VC = "https://plachta-seed-vc.hf.space"
@@ -348,22 +347,16 @@ RÈGLES
             "([écran Ma voix](jarvis://ecran/ma_voix)) puis dis « remets ma voix sur la chanson ».\n\n$paroles"
     }
 
-    /** Musique complète via ACE-Step 1.5, ACE-Step 1 en secours ; fichier « ia.mp3 / ia.wav » dans [dossier]. */
-    private suspend fun composer(app: JarvisApp, t: Texte, dureeS: Int, dossier: File): File {
-        val v15 = runCatching { HfJetons.avec(app) { tok -> composerAce15(tok, t, dureeS, dossier) } }
-        v15.getOrNull()?.let { return it }
-        val e = v15.exceptionOrNull()
-        if (e is kotlinx.coroutines.CancellationException) throw e
-        // Quota épuisé sur tous les comptes : ACE-Step 1 (même quota) ne ferait pas mieux.
-        if (e is ApiException && e.code == 429) throw e
-        return runCatching { HfJetons.avec(app) { tok -> composerAce1(tok, t, dureeS, dossier) } }
-            .getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it; throw ApiException(0, "composition impossible : ${e?.message?.take(140)} / ${it.message?.take(140)}") }
-    }
+    /**
+     * Musique complète via ACE-Step 1.5. (ACE-Step 1 n'est plus utilisable : son modèle a disparu de Hugging Face,
+     * « RepositoryNotFoundError ».) Un refus du service n'est pas un quota : il est dit tel quel.
+     */
+    private suspend fun composer(app: JarvisApp, t: Texte, dureeS: Int, dossier: File): File =
+        HfJetons.avec(app) { tok -> composerAce15(tok, t, dureeS, dossier) }
 
-    private fun telechargerAudio(base: String, token: String, sorties: JSONArray, indices: IntRange, dest: (String) -> File): File {
-        val url = indices.firstNotNullOfOrNull { Gradio.url(base, sorties.opt(it)) }
-            ?: throw ApiException(0, "${Gradio.nom(base)} n'a rendu aucun fichier son")
-        val ext = url.substringAfterLast('.', "mp3").substringBefore('?').lowercase().takeIf { it in setOf("mp3", "wav", "flac", "m4a", "ogg") } ?: "mp3"
+    private fun telechargerAudio(base: String, token: String, sortie: Gradio.Sortie, indices: IntRange, vusPermis: Boolean = false, dest: (String) -> File): File {
+        val url = sortie.son(base, indices, vusPermis) ?: throw ApiException(0, "${Gradio.nom(base)} n'a rendu aucun fichier son")
+        val ext = url.substringBefore('?').substringAfterLast('.', "mp3").lowercase().takeIf { it in setOf("mp3", "wav", "flac", "m4a", "ogg", "opus", "aac") } ?: "mp3"
         return dest(ext).apply { writeBytes(Gradio.telecharger(url, token)) }
     }
 
@@ -372,16 +365,9 @@ RÈGLES
         val ps = Gradio.parametres(info, "generation_wrapper") ?: throw ApiException(0, "ACE-Step 1.5 a changé d'interface")
         val data = Gradio.donnees(ps, linkedMapOf("generation_mode" to "custom", "simple_query_input" to "", "Prompt" to t.style, "Lyrics" to t.paroles,
             "Vocal Language" to "fr", "Audio Duration (seconds)" to dureeS, "batch size" to 1, "Audio Format" to "mp3"), obligatoires = setOf("Prompt", "Lyrics"))
-        val sorties = Gradio.appeler(ACE15, "generation_wrapper", data, token)
-        return telechargerAudio(ACE15, token, sorties, 0..7) { File(dossier, "ia.$it") }
-    }
-
-    private fun composerAce1(token: String, t: Texte, dureeS: Int, dossier: File): File {
-        val info = Gradio.info(ACE1, token)
-        val point = Gradio.parametres(info, "__call__")?.let { "__call__" } ?: Gradio.pointAvec(info, "tags", "lyrics", "audio duration")
-            ?: throw ApiException(0, "ACE-Step 1 a changé d'interface")
-        val data = Gradio.donnees(Gradio.parametres(info, point)!!, mapOf("Audio Duration" to dureeS.toDouble(), "Tags" to t.style, "Lyrics" to t.paroles))
-        return telechargerAudio(ACE1, token, Gradio.appeler(ACE1, point, data, token), 0..1) { File(dossier, "ia.$it") }
+        val sortie = Gradio.appeler(ACE15, "generation_wrapper", data, token)
+        // Les 8 lecteurs (souvent une simple mise à jour à la fin), puis la liste « tous les fichiers » (n° 8), puis le flux.
+        return telechargerAudio(ACE15, token, sortie, 0..8, vusPermis = true) { File(dossier, "ia.$it") }
     }
 
     private fun mime(f: File) = when (f.extension.lowercase()) { "wav" -> "audio/wav"; "flac" -> "audio/flac"; "m4a" -> "audio/mp4"; "ogg" -> "audio/ogg"; else -> "audio/mpeg" }
@@ -420,7 +406,8 @@ RÈGLES
                 "target_audio_path" to Gradio.envoyer(SEED_VC, token, reference, "audio/wav"), "diffusion_steps" to pas, "length_adjust" to 1.0,
                 "inference_cfg_rate" to 0.7, "f0_condition" to true, "auto_f0_adjust" to false, "pitch_shift" to 0))
             val s = Gradio.appeler(SEED_VC, point, data, token)
-            val url = Gradio.url(SEED_VC, s.opt(1)) ?: Gradio.url(SEED_VC, s.opt(0)) ?: throw ApiException(0, "Seed-VC n'a rendu aucune voix")
+            // La version complète (n° 1) : le flux (n° 0) et les morceaux vus pendant le calcul sont partiels.
+            val url = s.son(SEED_VC, 1..1) ?: s.son(SEED_VC, 0..0) ?: throw ApiException(0, "Seed-VC n'a rendu aucune voix")
             return dest.apply { writeBytes(Gradio.telecharger(url, token)) }
         }
         // Temps GPU dépassé sur une longue chanson : un second essai plus rapide (moins d'étapes).

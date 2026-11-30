@@ -123,7 +123,32 @@ object Gradio {
      * aucun GPU libre, paramètre refusé…) : un compte n'est plus déclaré épuisé sur une supposition.
      * Quota épuisé : ApiException 429 ([HfJetons.avec] passe au compte suivant) ; aucun GPU libre : deux nouveaux essais.
      */
-    fun appeler(base: String, point: String, data: JSONArray, token: String?, attente: (String) -> Unit = {}): JSONArray {
+    /**
+     * Résultat d'un appel : les sorties finales, et les fichiers vus pendant le calcul (un générateur comme ACE-Step
+     * envoie la musique dans un message intermédiaire, puis une sortie finale qui ne la contient plus).
+     */
+    class Sortie(val data: JSONArray, val vus: List<String>) {
+        /** Premier fichier son des sorties [indices] (y compris dans une mise à jour ou une liste), sinon ([vusPermis]) vu pendant le calcul. */
+        fun son(base: String, indices: IntRange, vusPermis: Boolean = false): String? =
+            indices.asSequence().flatMap { fichiers(base, data.opt(it)).asSequence() }.firstOrNull { estSon(it) }
+                ?: if (vusPermis) vus.lastOrNull { estSon(it) } else null
+    }
+
+    /** Fichier son d'après son adresse (extension). */
+    internal fun estSon(url: String) = Regex("(?i)\\.(mp3|wav|flac|m4a|ogg|opus|aac)(\\?|$)").containsMatchIn(url)
+
+    /** Tous les fichiers décrits dans une valeur de sortie : FileData, mise à jour {"value": …}, liste de fichiers. */
+    internal fun fichiers(base: String, v: Any?): List<String> = when (v) {
+        is JSONObject -> {
+            val direct = if (v.has("path") || v.optString("url").startsWith("http")) url(base, v) else null
+            if (direct != null) listOf(direct)
+            else v.keys().asSequence().toList().flatMap { k -> fichiers(base, v.opt(k)) }
+        }
+        is JSONArray -> (0 until v.length()).flatMap { fichiers(base, v.opt(it)) }
+        else -> emptyList()
+    }
+
+    fun appeler(base: String, point: String, data: JSONArray, token: String?, attente: (String) -> Unit = {}): Sortie {
         var essai = 0
         while (true) {
             try { return appelerUneFois(base, point, data, token, attente) }
@@ -135,7 +160,7 @@ object Gradio {
         }
     }
 
-    private fun appelerUneFois(base: String, point: String, data: JSONArray, token: String?, attente: (String) -> Unit): JSONArray {
+    private fun appelerUneFois(base: String, point: String, data: JSONArray, token: String?, attente: (String) -> Unit): Sortie {
         val cfg = config(base, token)
         val prefixe = cfg.optString("api_prefix").ifBlank { "/gradio_api" }
         val (fn, declencheur, complet) = entreesFile(cfg, point, data) ?: throw ApiException(0, "${nom(base)} : point d'appel « $point » introuvable (le service a changé)")
@@ -153,6 +178,7 @@ object Gradio {
         http.newCall(req("$base$prefixe/queue/data?session_hash=$session", token).build()).execute().use { r ->
             if (!r.isSuccessful) throw ApiException(r.code, "suivi refusé par ${nom(base)} (${r.code})")
             val lecteur = r.body?.charStream()?.buffered() ?: throw ApiException(0, "réponse vide de ${nom(base)}")
+            val vus = LinkedHashSet<String>()
             while (true) {
                 val ligne = lecteur.readLine() ?: break
                 if (!ligne.startsWith("data:")) continue
@@ -160,13 +186,14 @@ object Gradio {
                 when (m.optString("msg")) {
                     "estimation" -> if (m.optInt("rank", 0) > 0) attente("file d'attente de ${nom(base)} : position ${m.optInt("rank") + 1}")
                     "process_starts" -> attente("${nom(base)} au travail")
+                    "process_generating" -> vus += fichiers(base, m.optJSONObject("output")?.opt("data"))
                     "progress" -> m.optJSONArray("progress_data")?.optJSONObject(0)?.let { p ->
                         val n = p.optInt("index", -1); val t = p.optInt("length", 0)
                         if (n >= 0 && t > 0) attente("${nom(base)} : ${n + 1}/$t")
                     }
                     "process_completed" -> {
                         val sortie = m.optJSONObject("output") ?: JSONObject()
-                        if (m.optBoolean("success")) return sortie.optJSONArray("data") ?: JSONArray()
+                        if (m.optBoolean("success")) return Sortie(sortie.optJSONArray("data") ?: JSONArray(), vus.toList())
                         throw classer(base, sortie.optString("error").takeIf { it != "null" }, sortie.optString("title").ifBlank { m.optString("title") })
                     }
                     "unexpected_error" -> throw classer(base, m.optString("message"), "")
