@@ -266,8 +266,8 @@ object Montage {
         val plans = ceil(duree / 5.0).toInt()
         val agent = if (app.store.geminiKeys.isNotEmpty()) "l'agent Gemini" else "l'agent IA"
         if (d.histoire.isNotBlank() && position == 1) return "📖 Histoire lancée : je découpe ton récit en plans (environ ${Histoire.nbPlans(duree)}), " +
-            "puis je dessine chaque plan avec tes personnages identiques, je donne à chacun SA voix, j'anime sa bouche quand il parle et ses ailes / sa queue, " +
-            "et j'anime par IA les plans d'action si le quota gratuit le permet" + (if (d.sousTitres) ", avec les sous-titres" else " (sans texte à l'écran — dis « avec sous-titres » si tu en veux)") +
+            "puis je dessine chaque plan avec tes personnages identiques et je donne à chacun SA voix ; j'anime par IA autant de plans que le quota gratuit " +
+            "Hugging Face le permet (celui qui parle parle vraiment, gestes, visage), les autres en images animées (bouche synchronisée sur sa voix, ailes…)" + (if (d.sousTitres) ", avec les sous-titres" else " (sans texte à l'écran — dis « avec sous-titres » si tu en veux)") +
             ". Ça prend plusieurs minutes : résultat ici (suivi dans la notification)."
         if (d.avatar.isNotBlank() && position == 1) return "🗣️ Avatar lancé : ${d.avatar} va dire ton texte face caméra (vidéo d'environ $duree s, avec sa voix" +
             (if (d.sousTitres) " et les sous-titres" else ", sans texte à l'écran — dis « avec sous-titres » si tu en veux") + "). " +
@@ -1011,34 +1011,43 @@ object Montage {
             travail.deleteRecursively()
             return "❌ Aucune image de ton histoire n'a pu être dessinée :\n- " + regrouper(echecs).joinToString("\n- ")
         }
-        val clips = animerActions(app, sc, images, travail, vertical, echecs, progres)
-        // Timeline : un plan par image, la durée de sa réplique (ou de son action) ; piste de voix calée plan par plan.
+        val clips = animerPlans(app, sc, images, repliques, travail, vertical, echecs, progres)
+        // Timeline : chaque plan dure sa réplique entière (ou son action). Plan animé par IA : le clip, puis, si la réplique
+        // est plus longue, sa dernière image (bouche synchronisée) jusqu'à la fin de la réplique.
         val segments = mutableListOf<Segment>()
-        val debuts = mutableListOf<Long>()
-        val parleurs = mutableListOf<Int>()
+        val planDuSegment = mutableListOf<Int>()
+        val debutPlan = HashMap<Int, Long>()
         var t = 0L
         for ((i, p) in sc.plans.withIndex()) {
             val img = images.getOrNull(i) ?: continue
             val repliqueMs = repliques[i]?.let { (pcm, f) -> pcm.size * 1000L / f }
-            // Clip IA trop court : l'image fixe (animée au montage) plutôt qu'un plan qui finirait avant sa durée.
-            val clip = clips[i]?.takeIf { repliqueMs == null && it.second >= 1_500L }
-            val duree = if (clip != null) clip.second.coerceAtMost(6_000L) else Histoire.dureePlan(p, repliqueMs)
-            segments += Segment(clip?.first ?: img, clip == null, duree, "")
-            debuts += t; parleurs += i
-            t += duree
+            val besoin = Histoire.dureePlan(p, repliqueMs)
+            debutPlan[i] = t
+            val clip = clips[i]?.takeIf { it.duree >= 1_200L }
+            fun ajouter(f: File, image: Boolean, ms: Long) { segments += Segment(f, image, ms, p.ecran); planDuSegment += i; t += ms }
+            when {
+                clip == null -> ajouter(img, true, besoin)
+                repliqueMs == null -> ajouter(clip.fichier, false, clip.duree.coerceAtMost(6_000L))
+                else -> {
+                    val dansClip = min(clip.duree, besoin)
+                    ajouter(clip.fichier, false, dansClip)
+                    if (besoin - dansClip >= 300) ajouter(clip.derniere ?: img, true, besoin - dansClip)
+                }
+            }
         }
-        val piste = pisteHistoire(repliques, parleurs, debuts, t, File(travail, "voix_histoire.wav"))
+        if (segments.any { it.texte.isNotBlank() }) d = d.copy(textes = true)
+        val piste = pisteHistoire(repliques, debutPlan, t, File(travail, "voix_histoire.wav"))
         d = d.copy(dureeS = ((t + 500) / 1000).toInt().coerceAtLeast(1))
         val enveloppe = piste?.let { withContext(Dispatchers.IO) { MontagePro.enveloppe(listOf(it)) } }
         val niveaux = enveloppe?.let { MontagePro.niveauxBouche(it) }
         // Bouche de CELUI qui parle sur chaque image, et parties qui bougent (ailes, queue…).
         val bouches = HashMap<String, MontagePro.Bouche>()
         val parties = HashMap<String, List<Parties.Partie>>()
-        bouchesHistoire(app, sc, persos, segments, parleurs, bouches, parties, progres)
-        val reperes = if (!d.sousTitres) emptyList() else parleurs.withIndex().flatMap { (k, i) ->
+        bouchesHistoire(app, sc, persos, segments, planDuSegment, bouches, parties, progres)
+        val reperes = if (!d.sousTitres) emptyList() else debutPlan.toSortedMap().flatMap { (i, debut) ->
             val r = repliques[i] ?: return@flatMap emptyList()
             val ms = r.first.size * 1000L / r.second
-            SousTitres.reperes(listOf(sc.plans[i].replique), listOf(ms), motsMax = 3).map { it.copy(debutMs = it.debutMs + debuts[k] + DECALAGE_REPLIQUE, finMs = it.finMs + debuts[k] + DECALAGE_REPLIQUE) }
+            SousTitres.reperes(listOf(sc.plans[i].replique), listOf(ms), motsMax = 3).map { it.copy(debutMs = it.debutMs + debut + DECALAGE_REPLIQUE, finMs = it.finMs + debut + DECALAGE_REPLIQUE) }
         }
         val musique = if (d.musique.isNotBlank() && d.musique.trim().lowercase() !in setOf("auto", "aucune", "non", "false", "sans"))
             resoudreSources(app, d.musique, travail).firstOrNull()?.first else null
@@ -1145,41 +1154,70 @@ object Montage {
         return out
     }
 
-    /** Plans d'action sans réplique animés par IA (Hugging Face Wan, quota gratuit : 3 au plus, 10 min en tout). Index → (clip, durée). */
-    private suspend fun animerActions(app: JarvisApp, sc: Histoire.Scenario, images: List<File?>, travail: File, vertical: Boolean,
-                                      echecs: MutableList<String>, progres: (String) -> Unit): Map<Int, Pair<File, Long>> {
-        val candidats = sc.plans.withIndex().filter { (i, p) -> p.action && p.replique.isBlank() && images.getOrNull(i) != null }.take(3)
-        if (candidats.isEmpty() || !HfJetons.configure(app)) return emptyMap()
-        val out = HashMap<Int, Pair<File, Long>>()
-        val limite = System.currentTimeMillis() + 10 * 60_000L
-        for ((n, iv) in candidats.withIndex()) {
-            val (i, p) = iv
+    /** Plan animé par IA : le clip (30 images/s), sa durée, et sa dernière image (pour prolonger une longue réplique). */
+    private class ClipPlan(val fichier: File, val duree: Long, val derniere: File?)
+
+    /**
+     * Les plans animés par IA (Hugging Face Wan, quota gratuit : ≈ 3 par jour et par compte Hugging Face) : dans l'ordre de
+     * l'histoire, tant que le quota et le temps (20 min) le permettent — celui qui parle parle vraiment (visage, bouche,
+     * gestes), les plans d'action bougent. Les autres restent des images animées au montage (bouche synchronisée, ailes…).
+     */
+    private suspend fun animerPlans(app: JarvisApp, sc: Histoire.Scenario, images: List<File?>, repliques: Map<Int, Pair<ShortArray, Int>>, travail: File,
+                                    vertical: Boolean, echecs: MutableList<String>, progres: (String) -> Unit): Map<Int, ClipPlan> {
+        if (!HfJetons.configure(app)) {
+            echecs += "animation IA des plans : ajoute ton jeton Hugging Face gratuit (Réglages › IA › Images & vidéo) pour que les personnages bougent vraiment"
+            return emptyMap()
+        }
+        val out = HashMap<Int, ClipPlan>()
+        val candidats = sc.plans.indices.filter { images.getOrNull(it) != null }
+        val limite = System.currentTimeMillis() + 20 * 60_000L
+        for ((n, i) in candidats.withIndex()) {
+            verifierAnnulation()
             val reste = limite - System.currentTimeMillis()
-            if (reste < 60_000L) break
-            progres("🎥 Animation IA du plan d'action ${n + 1}/${candidats.size}…")
-            val prompt = "Animate this exact image: " + sansPersonnagesProteges(p.visuel) + ". Lively natural motion of the characters, slight camera movement, " +
-                "keep exactly the same characters, style, colours and decor, no text."
+            if (reste < 60_000L) { echecs += "animation IA : ${out.size} plan${if (out.size > 1) "s" else ""} animé${if (out.size > 1) "s" else ""} sur ${candidats.size} (20 min écoulées)"; break }
+            val p = sc.plans[i]
+            progres("🎥 Animation IA du plan ${n + 1}/${candidats.size} (Hugging Face)…")
+            val repliqueMs = repliques[i]?.let { (pcm, f) -> pcm.size * 1000L / f }
+            val secondes = if (repliqueMs != null) ceil((repliqueMs + 600) / 1000.0).toInt().coerceIn(2, 5) else 4
+            var raison = ""
             val clip = withTimeoutOrNull(reste) {
-                runCatching { withContext(Dispatchers.IO) { VideoGen.genereClip(app, prompt, 4, vertical, image = images[i]) } }
-                    .onFailure { echecs += "animation IA du plan ${i + 1} : ${it.message?.take(110)}" }.getOrNull()
+                runCatching { withContext(Dispatchers.IO) { VideoGen.genereClip(app, sansPersonnagesProteges(Histoire.promptAnimation(p)), secondes, vertical, image = images[i]) } }
+                    .onFailure { raison = it.message?.take(160).orEmpty() }.getOrNull()
             }
-            if (clip == null || clip.size <= 10_000) break   // quota épuisé ou service indisponible : inutile d'insister
-            val brut = File(travail, "action_${i}_16.mp4").apply { writeBytes(clip) }
+            if (clip == null || clip.size <= 10_000) {
+                // Quota du jour épuisé (ou service indisponible) : les plans suivants restent des images animées au montage.
+                echecs += "animation IA : ${out.size} plan${if (out.size > 1) "s" else ""} sur ${candidats.size} animé${if (out.size > 1) "s" else ""} " +
+                    "(les autres en images animées : bouche synchronisée, ailes…)" + if (raison.isNotBlank()) " — $raison" else ""
+                break
+            }
+            val brut = File(travail, "plan_${i}_16.mp4").apply { writeBytes(clip) }
             val f = runCatching { en30ips(app, brut, travail) }.getOrNull() ?: brut
-            out[i] = f to (dureeMs(f) ?: 4_000L)
+            out[i] = ClipPlan(f, dureeMs(f) ?: (secondes * 1000L), derniereImage(f, File(travail, "fin_plan_$i.png")))
         }
         return out
     }
 
+    /** Dernière image d'une vidéo (PNG), pour enchaîner sur une image fixe sans saut. */
+    private fun derniereImage(video: File, dest: File): File? = runCatching {
+        val r = android.media.MediaMetadataRetriever()
+        try {
+            r.setDataSource(video.absolutePath)
+            val us = (r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: return null) * 1000
+            val b = r.getFrameAtTime((us - 60_000).coerceAtLeast(0), android.media.MediaMetadataRetriever.OPTION_CLOSEST) ?: return null
+            dest.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            dest
+        } finally { r.release() }
+    }.getOrNull()
+
     /** Piste de voix de toute l'histoire : chaque réplique au début de son plan, silence ailleurs (mono 24 kHz). */
-    private fun pisteHistoire(repliques: Map<Int, Pair<ShortArray, Int>>, parleurs: List<Int>, debuts: List<Long>, totalMs: Long, f: File): File? {
+    private fun pisteHistoire(repliques: Map<Int, Pair<ShortArray, Int>>, debutPlan: Map<Int, Long>, totalMs: Long, f: File): File? {
         if (repliques.isEmpty()) return null
         val freq = 24_000
         val piste = ShortArray((totalMs * freq / 1000).toInt())
-        for ((k, i) in parleurs.withIndex()) {
+        for ((i, debutMs) in debutPlan) {
             val (pcm, fr) = repliques[i] ?: continue
             val s = MontagePro.reechantillonner(pcm, fr, freq)
-            val debut = ((debuts[k] + DECALAGE_REPLIQUE) * freq / 1000).toInt()
+            val debut = ((debutMs + DECALAGE_REPLIQUE) * freq / 1000).toInt()
             for (j in s.indices) { val x = debut + j; if (x in piste.indices) piste[x] = s[j] }
         }
         return MontagePro.ecrireMono(piste, freq, f)

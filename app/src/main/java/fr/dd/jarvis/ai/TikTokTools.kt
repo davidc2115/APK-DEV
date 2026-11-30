@@ -267,8 +267,15 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                 if (sujet.isBlank() && script.isBlank() && a.optString("sources").isBlank() && a.optString("histoire").isBlank()) return ToolResult("Précise le sujet de la vidéo (ou enregistre ta niche dans Réglages › TikTok).")
                 fun vrai(k: String, def: Boolean) = a.optString(k).trim().lowercase().let { if (it.isBlank()) def else it in setOf("true", "oui", "1", "yes") }
                 // Histoire : TES mots (récit compris) priment sur le résumé de l'IA qui appelle l'outil.
+                // Mode histoire aussi quand TA phrase (ou le script transmis) le demande et que l'IA a oublié le paramètre.
                 val histoire = a.optString("histoire").trim().let { h ->
-                    if (h.isBlank()) "" else derniereDemande().takeIf { it.length > h.length + 40 }?.let { "$it\n\n(Résumé : $h)" } ?: h
+                    val phrase = derniereDemande()
+                    when {
+                        h.isNotBlank() -> phrase.takeIf { it.length > h.length + 40 }?.let { "$it\n\n(Résumé : $h)" } ?: h
+                        Histoire.demandee(phrase, Personnages.cites(app, phrase).size) -> phrase
+                        script.isNotBlank() && Histoire.demandee(script, Personnages.cites(app, script).size) -> script
+                        else -> ""
+                    }
                 }
                 val d = Montage.Demande(
                     sujet = sujet.ifBlank { script.take(80).ifBlank { histoire.take(80) } }, script = script, histoire = histoire,

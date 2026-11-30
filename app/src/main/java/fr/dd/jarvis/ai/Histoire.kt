@@ -11,12 +11,27 @@ import org.json.JSONObject
  */
 object Histoire {
     data class Plan(val lieu: String, val visuel: String, val personnages: List<String>, val parle: String, val replique: String,
-                    val ton: String, val action: Boolean, val dureeS: Double)
+                    val ton: String, val action: Boolean, val dureeS: Double,
+                    /** Texte à afficher à l'écran dans ce plan : seulement quand ton histoire le demande (« Texte à l'écran : … »). */
+                    val ecran: String = "")
     data class Scenario(val titre: String, val legende: String, val style: String, val lieux: Map<String, String>,
                         val figurants: Map<String, String>, val voix: Map<String, String>, val plans: List<Plan>)
 
     const val NARRATEUR = "narrateur"
     private const val STYLE_DEFAUT = "3D animated feature film style, expressive characters, soft cinematic lighting, rich colours, highly detailed"
+
+    /**
+     * Ta phrase demande-t-elle une HISTOIRE (scènes, dialogues entre personnages) plutôt qu'une vidéo classique ?
+     * « histoire », « épisode », « court-métrage », « dialogue »… avec au moins un de tes personnages, ou des répliques
+     * entre guillemets avec un personnage. « Une vidéo sur l'histoire de France » (sans personnage) : non.
+     */
+    fun demandee(phrase: String, personnagesCites: Int): Boolean {
+        val p = phrase.lowercase()
+        val motCle = Regex("\\b(histoires?|[ée]pisodes?|courts?[- ]?m[ée]trages?|dessins? anim[ée]s?|dialogues?|r[ée]pliques?|sc[èe]nes?|saga|conte)\\b").containsMatchIn(p)
+        val repliques = Regex("«[^»]{3,}»|\"[^\"]{3,}\"|“[^”]{3,}”").findAll(phrase).count()
+        return personnagesCites > 0 && (motCle || repliques >= 2) ||
+            Regex("\\b([ée]pisodes?|courts?[- ]?m[ée]trages?)\\b").containsMatchIn(p) && repliques >= 1
+    }
 
     /** Nombre de plans visé pour [dureeS] secondes (un plan toutes les ~3,5 s, de 6 à 20). */
     fun nbPlans(dureeS: Int) = (dureeS / 3.5).toInt().coerceIn(6, 20)
@@ -44,11 +59,13 @@ RÈGLES
 - « voix » : pour chaque personnage qui parle (et "$NARRATEUR" s'il parle), une voix de cette liste ; des voix DIFFÉRENTES pour des personnages différents, assorties à leur âge et leur caractère :
 ${catalogueVoix()}
 - « ton » : comment la réplique est dite (étonné, chuchoté, en colère, mort de rire, fier…).
+- Si l'histoire donne des répliques entre guillemets, garde-les MOT POUR MOT ; si elle donne un minutage (0-3 s, 3-20 s…), respecte-le.
+- « ecran » : texte à afficher à l'écran dans ce plan UNIQUEMENT si l'histoire le demande explicitement (« Texte à l'écran : … ») ; sinon "".
 - Aucun personnage, marque ou œuvre existants protégés : seulement tes personnages et des figurants originaux.
 
 Réponds UNIQUEMENT par ce JSON :
 {"titre": "...", "legende": "légende TikTok accrocheuse + 3 à 5 hashtags", "style": "...", "lieux": {"rue": "..."}, "figurants": {"Le serveur": "..."},
- "voix": {"Nom": "Puck"}, "plans": [{"lieu": "rue", "visuel": "...", "personnages": ["Nom"], "parle": "Nom", "replique": "...", "ton": "...", "action": false, "duree": 3}]}
+ "voix": {"Nom": "Puck"}, "plans": [{"lieu": "rue", "visuel": "...", "personnages": ["Nom"], "parle": "Nom", "replique": "...", "ton": "...", "action": false, "duree": 3, "ecran": ""}]}
 """.trim()
 
     private fun cle(s: String) = Personnages.slug(s)
@@ -81,7 +98,8 @@ Réponds UNIQUEMENT par ce JSON :
             val noms = p.optJSONArray("personnages")?.let { l -> (0 until l.length()).map { l.optString(it) } }.orEmpty()
             val presents = (noms + parle).map { canonique(it, personnages, figurants.keys) }.filter { n -> personnages.any { it.nom == n } }.distinct()
             Plan(p.optString("lieu").trim().ifBlank { "lieu" }, visuel, presents, parle, replique, p.optString("ton").trim(),
-                p.optBoolean("action", false) && replique.isBlank(), p.optDouble("duree", 3.0).let { if (it.isNaN()) 3.0 else it }.coerceIn(1.5, 6.0))
+                p.optBoolean("action", false) && replique.isBlank(), p.optDouble("duree", 3.0).let { if (it.isNaN()) 3.0 else it }.coerceIn(1.5, 6.0),
+                p.optString("ecran").trim().trim('"', '«', '»').trim().take(80))
         }.take(24)
         if (plans.isEmpty()) return null
         val voix = dico("voix").mapKeys { (k, _) -> canonique(k, personnages, figurants.keys) }.filterKeys { it.isNotBlank() }
@@ -125,6 +143,20 @@ Réponds UNIQUEMENT par ce JSON :
     fun dureePlan(p: Plan, repliqueMs: Long?): Long {
         val prevue = (p.dureeS * 1000).toLong().coerceIn(1_800L, 6_000L)
         return if (repliqueMs != null && repliqueMs > 0) maxOf(repliqueMs + 450L, if (p.action) prevue else 1_600L) else prevue
+    }
+
+    /**
+     * Consigne d'ANIMATION IA d'un plan : le personnage qui parle parle vraiment (bouche, visage, gestes), tourné vers
+     * celui à qui il parle ; un plan d'action bouge ; personnages, style et décor gardés à l'identique.
+     */
+    fun promptAnimation(p: Plan): String {
+        val autres = p.personnages.filter { it != p.parle }
+        val jeu = if (p.parle.isNotBlank() && p.parle != NARRATEUR)
+            "${p.parle} is talking${if (autres.isNotEmpty()) " to ${autres.joinToString(" and ")}" else ""}: mouth opening and closing naturally as if speaking, " +
+                "expressive face${if (p.ton.isNotBlank()) " (${p.ton})" else ""}, natural hand gestures and head movements" +
+                (if (autres.isNotEmpty()) ", ${autres.joinToString(" and ")} listening and reacting" else "") + ". "
+        else "Lively natural motion of the characters. "
+        return "Animate this exact image: $jeu${p.visuel}. Keep exactly the same characters, faces, colours, style and decor; subtle camera movement; no text."
     }
 
     /** Prompt de l'image d'un plan : style du film, lieu, action, et apparence exacte des personnages présents. */

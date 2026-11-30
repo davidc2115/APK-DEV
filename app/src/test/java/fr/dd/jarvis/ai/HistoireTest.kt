@@ -82,4 +82,26 @@ class HistoireTest {
         assertEquals(5, r[1].toInt())                                       // interpolé entre 0 et 10
         assertEquals(s.toList(), MontagePro.reechantillonner(s, 24_000, 24_000).toList())
     }
+
+    @Test fun histoireReconnueDansTaPhrase() {
+        val dd = "Créer une histoire avec vercingerux et bluet : Épisode 1 : La Terre et les Racines 0-3s (Accroche) : Gros plan sur les mains de " +
+            "Vercingétorix plongeant dans la terre, puis il la tend à Bluet. « Tu sais ce que tu tiens là, Bluet ? » 3-20s : Bluet répond naïvement : " +
+            "« De la boue, père ? » (Texte à l'écran : Épisode 2 demain)."
+        assertEquals(2, Personnages.cites(persos, dd).size)              // « vercingerux » (faute de frappe) reconnu
+        assertTrue(Histoire.demandee(dd, 2))
+        assertTrue(Histoire.demandee("fais un court-métrage : « Bonjour ! » dit le chat", 0))
+        assertFalse(Histoire.demandee("une vidéo sur l'histoire de France et le patrimoine", 0))
+        assertFalse(Histoire.demandee("une vidéo TikTok avec Bluet pour Noël", 1))
+        assertTrue(Histoire.demandee("Bluet dit « Bonjour » et Vercingérix répond « Salut toi »", 2))
+    }
+
+    @Test fun texteALEcranEtAnimation() {
+        val sc = Histoire.lire("""{"plans": [
+            {"lieu": "foret", "visuel": "Bluet and Vercingérix at a campfire", "personnages": ["Bluet", "Vercingérix"], "parle": "Vercingérix",
+             "replique": "On la défend parce que c'est la nôtre.", "ton": "grave", "ecran": "« Épisode 2 demain »"}]}""", persos)!!
+        assertEquals("Épisode 2 demain", sc.plans[0].ecran)
+        val a = Histoire.promptAnimation(sc.plans[0])
+        assertTrue(a, a.contains("Vercingérix is talking to Bluet") && a.contains("mouth opening and closing") && a.contains("Bluet listening"))
+        assertTrue(a, a.contains("Keep exactly the same characters"))
+    }
 }
