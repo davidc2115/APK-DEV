@@ -175,6 +175,19 @@ class ChansonTest {
         assertEquals(0.89 * 32767, r.maxOf { it.toInt() }.toDouble(), 1500.0)
     }
 
+    @Test fun parolesComprises() {
+        val paroles = "[Verse 1]\nLa nuit efface nos repères\nTon souffle court sur ma peau\n\n[Chorus]\nPeau à peau, peau à peau"
+        // Ce que Whisper a entendu dans « Peau à peau » : une partie des mots, et un passage en anglais.
+        val entendu = "La nuit efface nos repères T'en souffle court sur ma porte Don't be worried about love"
+        val r = Chanson.ressemblance(entendu, paroles)
+        assertTrue("compréhension partielle : $r", r in 0.4..0.75)
+        assertEquals(1.0, Chanson.ressemblance("la nuit efface nos repères ton souffle court sur ma peau peau à peau peau à peau", paroles), 0.0)
+        assertTrue(Chanson.ressemblance("don't be worried about love", paroles) < 0.1)
+        assertEquals(1.0, Chanson.ressemblance("", "[Chorus]"), 0.0)                     // rien à comprendre
+        assertTrue(Chanson.styleFrancais("french pop").contains("sung in French") && Chanson.styleFrancais("x").contains("clear French diction"))
+        assertTrue(Chanson.consigne(60).contains("COHÉRENCE") && Chanson.consigne(60).contains("pas d'anglais"))
+    }
+
     @Test fun mixageEquilibre() {
         val instru = ShortArray(2_000) { if (it % 2 == 0) 3000 else -3000 }   // stéréo
         val voixOrigine = ShortArray(1_000) { 4000 }

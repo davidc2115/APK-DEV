@@ -165,7 +165,8 @@ Réponds UNIQUEMENT par ce JSON :
 RÈGLES
 - Respecte le thème, le style, l'ambiance et le tempo demandés ; à défaut, choisis ce qui sert le mieux le thème.
 - Durée visée : environ $dureeS s. ${structure(dureeS)}
-- Balises de structure sur leur propre ligne : [Verse 1], [Chorus], [Verse 2], [Bridge], [Outro]. Lignes courtes (6 à 10 syllabes), rimes, refrain très accrocheur et facile à chanter.
+- Balises de structure sur leur propre ligne : [Verse 1], [Chorus], [Verse 2], [Bridge], [Outro]. Lignes courtes (6 à 9 syllabes), rimes, refrain très accrocheur et facile à chanter.
+- COHÉRENCE ET COMPRÉHENSION : une histoire claire du début à la fin, chaque ligne est une phrase simple et logique qui suit la précédente ; mots courants et concrets, faciles à prononcer en chantant ; pas d'images absurdes ni de mots rares, pas d'anglais, pas d'abréviations ni de chiffres (écris-les en lettres) ; le refrain résume l'idée en mots simples et revient à l'identique.
 - Si l'utilisateur donne SES paroles, garde-les MOT POUR MOT (ajoute seulement les balises).
 - Aucun artiste, groupe ni chanson existants : un artiste ou un titre cité devient un genre et une ambiance (jamais de nom propre dans « style »), et aucune parole existante n'est reprise.
 """.trim()
@@ -310,6 +311,39 @@ RÈGLES
             "(mélodie et tonalité gardées). Compte 3 à 10 minutes selon l'affluence des services gratuits : résultat ici, suivi dans la notification."
     }
 
+    /** En dessous, la composition est refaite une fois (paroles chantées trop peu compréhensibles). */
+    private const val SEUIL_COMPREHENSION = 0.5
+
+    /** Part des mots des paroles retrouvés, dans l'ordre d'importance, dans ce qui est entendu (0 à 1) ; mots de 3 lettres et plus. */
+    internal fun ressemblance(entendu: String, paroles: String): Double {
+        fun mots(t: String) = fr.dd.jarvis.societe.core.normaliser(t.replace(Regex("\\[[^\\]]*]"), " ")).split(' ').filter { it.length >= 3 }
+        val attendus = mots(paroles)
+        if (attendus.isEmpty()) return 1.0
+        val reste = HashMap<String, Int>()
+        mots(entendu).forEach { reste[it] = (reste[it] ?: 0) + 1 }
+        var trouves = 0
+        for (m in attendus) { val n = reste[m] ?: 0; if (n > 0) { trouves++; reste[m] = n - 1 } }
+        return trouves.toDouble() / attendus.size
+    }
+
+    /** Ce que Gemini comprend des paroles chantées (voix seule, 3 min au plus), comparé aux paroles ; null sans Gemini. */
+    private suspend fun comprehension(app: JarvisApp, voix: File, paroles: String, dossier: File): Double? {
+        if (app.store.geminiKeys.none { it.isNotBlank() && !KeyRing.estCleOpenAi(it) }) return null
+        return runCatching {
+            val wav = withContext(Dispatchers.Default) {
+                val p = AudioOutils.decoder(voix)
+                val m = MontagePro.reechantillonner(AudioOutils.mono(p), p.frequence, 16_000)
+                AudioOutils.ecrireWav(m.copyOf(minOf(m.size, 16_000 * 180)), 16_000, 1, File(dossier, "controle.wav"))
+            }
+            val entendu = app.llm.gemini.analyserImage(wav.readBytes(), "audio/wav",
+                "Écoute ce chant (voix seule, sans musique). Écris EXACTEMENT les paroles que tu entends, dans l'ordre, sans les corriger " +
+                    "ni deviner ce qu'elles devraient dire : un passage incompréhensible s'écrit « … », un passage dans une autre langue est écrit " +
+                    "tel quel. Réponds uniquement par les paroles entendues.")
+            wav.delete()
+            ressemblance(entendu, paroles)
+        }.getOrNull()
+    }
+
     private fun dossierDerniere(ctx: Context) = File(ctx.filesDir, "chansons/derniere").apply { mkdirs() }
 
     // ------------------------------------------------------------------ fabrication
@@ -320,7 +354,7 @@ RÈGLES
         val monoVoix = AudioOutils.mono(maVoix)
         val hauteur = withContext(Dispatchers.Default) { AudioOutils.hauteurMediane(monoVoix, maVoix.frequence) }
         val texte: Texte
-        val iaFichier: File
+        var iaFichier: File
         if (reprendre) {
             val j = JSONObject(File(dossier, "texte.json").readText())
             texte = Texte.de(j)
@@ -336,7 +370,7 @@ RÈGLES
                 if (d.paroles.isNotBlank()) append("SES PAROLES (à garder mot pour mot) :\n${d.paroles.take(3000)}\n")
             }
             var t: Texte? = null
-            repeat(2) { if (t == null) t = runCatching { app.llm.agent(consigne(d.dureeS), brief, temperature = 0.9, maxTokens = 2048) }.getOrNull()?.let { lire(it, d) } }
+            repeat(2) { if (t == null) t = runCatching { app.llm.agent(consigne(d.dureeS), brief, temperature = 0.7, maxTokens = 2048) }.getOrNull()?.let { lire(it, d) } }
             if (t == null && d.paroles.isNotBlank()) t = Texte("Ma chanson", d.style.ifBlank { "french pop, catchy, 110 bpm" }, structurer(d.paroles))
             val ecrit = t ?: throw IllegalStateException("l'agent IA n'a pas pu écrire les paroles (réessaie dans un instant)")
             texte = ecrit.copy(style = avecVoix(ecrit.style, registre(hauteur, d.demande + " " + d.voixChantee), hauteur))
@@ -347,7 +381,24 @@ RÈGLES
         }
         // 3. Voix et musique séparées.
         progres("🎚️ Séparation de la voix et de la musique (3/5)…")
-        val (voixIa, instru) = withContext(Dispatchers.IO) { HfJetons.avec(app) { tok -> separer(tok, iaFichier, dossier) } }
+        var (voixIa, instru) = withContext(Dispatchers.IO) { HfJetons.avec(app) { tok -> separer(tok, iaFichier, dossier) } }
+        // Contrôle de compréhension : Gemini écoute la voix chantée seule et écrit ce qu'il entend. Paroles mal prononcées
+        // (mots avalés, passage en anglais…) : une seconde composition, gardée si elle se comprend mieux.
+        var comprisIa = comprehension(app, voixIa, texte.paroles, dossier)
+        if (!reprendre && comprisIa != null && comprisIa < SEUIL_COMPREHENSION) {
+            progres("🔁 Paroles peu compréhensibles (${(comprisIa * 100).toInt()} %) : nouvelle composition…")
+            runCatching {
+                val essai = File(dossier, "essai2").apply { deleteRecursively(); mkdirs() }
+                val autre = withContext(Dispatchers.IO) { composer(app, texte, d.dureeS.coerceIn(30, 180), essai) }
+                val (v2, i2) = withContext(Dispatchers.IO) { HfJetons.avec(app) { tok -> separer(tok, autre, essai) } }
+                val c2 = comprehension(app, v2, texte.paroles, dossier)
+                if (c2 != null && c2 > (comprisIa ?: 0.0)) {
+                    dossier.listFiles()?.filter { it.isFile && it.name.startsWith("ia.") }?.forEach { it.delete() }
+                    iaFichier = File(dossier, autre.name).also { autre.copyTo(it, overwrite = true) }
+                    voixIa = v2; instru = i2; comprisIa = c2
+                }
+            }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }   // quota… : la première version reste
+        }
         // 4. La voix chantée devient la tienne.
         progres("🎤 Ta voix sur la mélodie — Seed-VC (4/5)…")
         val reference = withContext(Dispatchers.Default) {
@@ -381,29 +432,37 @@ RÈGLES
         }
         val fichier = withContext(Dispatchers.Default) { mixer(app, instru, voixIa, convertie, File(exports, nom)) }
         ranger(app, fichier, texte.titre)
+        val comprisMoi = comprehension(app, convertie, texte.paroles, dossier)
+        val controle = comprisMoi?.let { c ->
+            "📝 Paroles comprises à l'écoute : ${(c * 100).toInt()} %" + (comprisIa?.let { " (voix de l'IA : ${(it * 100).toInt()} %)" } ?: "") +
+                (if (comprisIa != null && comprisIa - c > 0.2) " — ta voix perd en diction : refais-la en CHANTANT 20 s, bien articulé, au calme." else "") + "\n"
+        }.orEmpty()
         return "🎵 **${texte.titre}** — ta chanson avec TA voix est prête !\n[▶ Écouter « ${texte.titre} »](jarvis-file:${fichier.name})\n\n" +
-            "🎼 ${texte.style.replace(Regex(",[^,]*\\bvocals\\b.*$"), "").take(140)}\n" +
+            "🎼 ${texte.style.replace(Regex(",[^,]*\\bvocals\\b.*$"), "").take(140)}\n" + controle +
             "📂 Aussi dans Musique › JARVIS sur ton téléphone. Une partie sonne faux ou ne te ressemble pas assez ? Refais ta voix avec 20 s de chant " +
             "([écran Ma voix](jarvis://ecran/ma_voix)) puis dis « remets ma voix sur la chanson ».\n\n$paroles"
     }
 
     /**
-     * Musique complète via ACE-Step 1.5 : d'abord « Song Maker » (le même modèle, version turbo, qui ne demande que
-     * ~15 s + 0,2 s par seconde de chanson de GPU : 27 s pour une minute), puis les Spaces ACE-Step classiques (120 s de GPU
-     * demandées à chaque fois — refusés dès qu'il reste moins de 2 min de quota au compte). Le quota épuisé passe au compte
-     * suivant ; une panne du service passe au suivant.
+     * Musique complète via ACE-Step 1.5 : d'abord le modèle COMPLET (copies d'ACE-Step 1.5 XL, avec plan de la chanson :
+     * paroles mieux prononcées et mieux suivies, mais 120 s de GPU demandées), puis « Song Maker » (même modèle en version
+     * turbo allégée, ~27 s de GPU par minute) quand le compte n'a plus 2 min de quota ou que les copies sont en panne.
+     * Le quota épuisé (même pour Song Maker) passe au compte suivant.
      */
     private suspend fun composer(app: JarvisApp, t: Texte, dureeS: Int, dossier: File): File =
         HfJetons.avec(app) { tok ->
-            runCatching { composerSongMaker(tok, t, dureeS, dossier) }.getOrElse { e ->
+            runCatching { composerAce15(tok, t, dureeS, dossier) }.getOrElse { e ->
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                if (e is ApiException && (e.code == 429 || e.code == 401 || e.code == 403)) throw e
-                runCatching { composerAce15(tok, t, dureeS, dossier) }.getOrElse { e2 ->
+                if (e is ApiException && (e.code == 401 || e.code == 403)) throw e
+                runCatching { composerSongMaker(tok, t, dureeS, dossier) }.getOrElse { e2 ->
                     if (e2 is ApiException && (e2.code == 429 || e2.code == 401 || e2.code == 403)) throw e2
-                    throw ApiException(500, "${e2.message?.take(200)} (Song Maker : ${e.message?.take(140)})")
+                    throw ApiException(500, "${e2.message?.take(200)} (ACE-Step XL : ${e.message?.take(140)})")
                 }
             }
         }
+
+    /** Style donné au compositeur : chanté en français, diction claire (sinon il dérive parfois vers l'anglais). */
+    internal fun styleFrancais(style: String) = "$style, French lyrics sung in French, clear French diction, every word intelligible"
 
     private const val SONG_MAKER = "https://yuknassty-ace-step-1-5-song-maker.hf.space"
 
@@ -411,7 +470,7 @@ RÈGLES
     private fun composerSongMaker(token: String, t: Texte, dureeS: Int, dossier: File): File {
         val info = Gradio.info(SONG_MAKER, token)
         val ps = Gradio.parametres(info, "generate") ?: throw ApiException(0, "Song Maker a changé d'interface")
-        val valeurs = linkedMapOf<String, Any?>("tags" to t.style, "lyrics" to t.paroles, "duration" to dureeS, "randomize_seed" to true,
+        val valeurs = linkedMapOf<String, Any?>("tags" to styleFrancais(t.style), "lyrics" to t.paroles, "duration" to dureeS, "randomize_seed" to true,
             "language" to "fr", "plan_song" to true)
         t.bpm?.let { valeurs["bpm"] = it }
         if (t.tonalite in TONALITES) valeurs["keyscale"] = t.tonalite
@@ -460,7 +519,7 @@ RÈGLES
         val info = Gradio.info(base, token)
         val ps = Gradio.parametres(info, "generation_wrapper") ?: throw ApiException(0, "ACE-Step 1.5 a changé d'interface")
         fun essai(reflexion: Boolean): File {
-            val data = Gradio.donnees(ps, linkedMapOf("generation_mode" to "custom", "simple_query_input" to "", "Prompt" to t.style, "Lyrics" to t.paroles,
+            val data = Gradio.donnees(ps, linkedMapOf("generation_mode" to "custom", "simple_query_input" to "", "Prompt" to styleFrancais(t.style), "Lyrics" to t.paroles,
                 "Vocal Language" to "fr", "Audio Duration (seconds)" to dureeS, "batch size" to 1, "Audio Format" to "mp3", "Thinking" to reflexion),
                 obligatoires = setOf("Prompt", "Lyrics"))
             val sortie = Gradio.appeler(base, "generation_wrapper", data, token)
