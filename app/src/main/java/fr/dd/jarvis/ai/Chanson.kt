@@ -146,12 +146,22 @@ object Chanson {
     data class Demande(val demande: String, val theme: String = "", val style: String = "", val paroles: String = "",
                        val dureeS: Int = 60, val voixChantee: String = "")
 
-    data class Texte(val titre: String, val style: String, val paroles: String)
+    data class Texte(val titre: String, val style: String, val paroles: String, val bpm: Int? = null, val tonalite: String = "") {
+        fun json(): JSONObject = JSONObject().put("titre", titre).put("style", style).put("paroles", paroles).put("bpm", bpm ?: 0).put("tonalite", tonalite)
+        companion object {
+            fun de(j: JSONObject) = Texte(j.optString("titre"), j.optString("style"), j.optString("paroles"),
+                j.optInt("bpm", 0).takeIf { it in 40..220 }, j.optString("tonalite"))
+        }
+    }
+
+    /** Tonalités acceptées par ACE-Step (« A minor »…). */
+    internal val TONALITES: List<String> = listOf("C", "C#", "Db", "D", "D#", "Eb", "E", "F", "F#", "Gb", "G", "G#", "Ab", "A", "A#", "Bb", "B")
+        .flatMap { listOf("$it major", "$it minor") }
 
     internal fun consigne(dureeS: Int): String = """
 Tu es parolier et compositeur. Tu écris une chanson ORIGINALE en français que l'utilisateur chantera avec sa propre voix.
 Réponds UNIQUEMENT par ce JSON :
-{"titre": "titre court", "style": "tags musicaux EN ANGLAIS séparés par des virgules : genre, sous-genre, ambiance, instruments, tempo (ex. « french pop, upbeat, acoustic guitar, piano, claps, 118 bpm »)", "paroles": "les paroles"}
+{"titre": "titre court", "style": "tags musicaux EN ANGLAIS séparés par des virgules : genre, sous-genre, ambiance, instruments, production (ex. « french pop, upbeat, acoustic guitar, piano, claps, bright mix »)", "bpm": tempo en battements par minute (entier, 60 à 180), "tonalite": "tonalité en anglais, ex. « A minor », « G major »", "paroles": "les paroles"}
 RÈGLES
 - Respecte le thème, le style, l'ambiance et le tempo demandés ; à défaut, choisis ce qui sert le mieux le thème.
 - Durée visée : environ $dureeS s. ${structure(dureeS)}
@@ -171,9 +181,10 @@ RÈGLES
         val o = JSONObject(reponse.substring(reponse.indexOf('{'), reponse.lastIndexOf('}') + 1))
         val paroles = o.optString("paroles").trim().ifBlank { d.paroles.trim() }
         if (paroles.isBlank()) return null
+        val tonalite = o.optString("tonalite").trim().let { k -> TONALITES.firstOrNull { it.equals(k, true) }.orEmpty() }
         Texte(o.optString("titre").trim().trim('"', '«', '»').trim().ifBlank { "Ma chanson" }.take(60),
             o.optString("style").trim().ifBlank { d.style.ifBlank { "french pop, catchy, warm, 110 bpm" } }.take(300),
-            structurer(paroles))
+            structurer(paroles), o.optInt("bpm", 0).takeIf { it in 40..220 }, tonalite)
     }.getOrNull()
 
     /** Paroles sans balises : couplet / refrain ajoutés d'après les strophes (séparées par une ligne vide). */
@@ -303,7 +314,7 @@ RÈGLES
         val iaFichier: File
         if (reprendre) {
             val j = JSONObject(File(dossier, "texte.json").readText())
-            texte = Texte(j.optString("titre"), j.optString("style"), j.optString("paroles"))
+            texte = Texte.de(j)
             iaFichier = dossier.listFiles()?.firstOrNull { it.name.startsWith("ia.") } ?: throw IllegalStateException("la dernière chanson n'est plus disponible")
         } else {
             dossier.listFiles()?.forEach { it.delete() }
@@ -320,7 +331,7 @@ RÈGLES
             if (t == null && d.paroles.isNotBlank()) t = Texte("Ma chanson", d.style.ifBlank { "french pop, catchy, 110 bpm" }, structurer(d.paroles))
             val ecrit = t ?: throw IllegalStateException("l'agent IA n'a pas pu écrire les paroles (réessaie dans un instant)")
             texte = ecrit.copy(style = avecVoix(ecrit.style, registre(hauteur, d.demande + " " + d.voixChantee)))
-            File(dossier, "texte.json").writeText(JSONObject().put("titre", texte.titre).put("style", texte.style).put("paroles", texte.paroles).toString())
+            File(dossier, "texte.json").writeText(texte.json().toString())
             // 2. Musique complète (chant compris).
             progres("🎼 Composition de la musique — ACE-Step (2/5)…")
             iaFichier = withContext(Dispatchers.IO) { composer(app, texte, d.dureeS.coerceIn(30, 180), dossier) }
@@ -360,11 +371,36 @@ RÈGLES
     }
 
     /**
-     * Musique complète via ACE-Step 1.5. (ACE-Step 1 n'est plus utilisable : son modèle a disparu de Hugging Face,
-     * « RepositoryNotFoundError ».) Un refus du service n'est pas un quota : il est dit tel quel.
+     * Musique complète via ACE-Step 1.5 : d'abord « Song Maker » (le même modèle, version turbo, qui ne demande que
+     * ~15 s + 0,2 s par seconde de chanson de GPU : 27 s pour une minute), puis les Spaces ACE-Step classiques (120 s de GPU
+     * demandées à chaque fois — refusés dès qu'il reste moins de 2 min de quota au compte). Le quota épuisé passe au compte
+     * suivant ; une panne du service passe au suivant.
      */
     private suspend fun composer(app: JarvisApp, t: Texte, dureeS: Int, dossier: File): File =
-        HfJetons.avec(app) { tok -> composerAce15(tok, t, dureeS, dossier) }
+        HfJetons.avec(app) { tok ->
+            runCatching { composerSongMaker(tok, t, dureeS, dossier) }.getOrElse { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                if (e is ApiException && (e.code == 429 || e.code == 401 || e.code == 403)) throw e
+                runCatching { composerAce15(tok, t, dureeS, dossier) }.getOrElse { e2 ->
+                    if (e2 is ApiException && (e2.code == 429 || e2.code == 401 || e2.code == 403)) throw e2
+                    throw ApiException(500, "${e2.message?.take(200)} (Song Maker : ${e.message?.take(140)})")
+                }
+            }
+        }
+
+    private const val SONG_MAKER = "https://yuknassty-ace-step-1-5-song-maker.hf.space"
+
+    /** ACE-Step 1.5 turbo par « Song Maker » (style, paroles, durée, tempo, tonalité, langue, plan de la chanson). */
+    private fun composerSongMaker(token: String, t: Texte, dureeS: Int, dossier: File): File {
+        val info = Gradio.info(SONG_MAKER, token)
+        val ps = Gradio.parametres(info, "generate") ?: throw ApiException(0, "Song Maker a changé d'interface")
+        val valeurs = linkedMapOf<String, Any?>("tags" to t.style, "lyrics" to t.paroles, "duration" to dureeS, "randomize_seed" to true,
+            "language" to "fr", "plan_song" to true)
+        t.bpm?.let { valeurs["bpm"] = it }
+        if (t.tonalite in TONALITES) valeurs["keyscale"] = t.tonalite
+        val data = Gradio.donnees(ps, valeurs, obligatoires = setOf("tags", "lyrics"))
+        return telechargerAudio(SONG_MAKER, token, Gradio.appeler(SONG_MAKER, "generate", data, token), 0..0, vusPermis = true) { File(dossier, "ia.$it") }
+    }
 
     private fun telechargerAudio(base: String, token: String, sortie: Gradio.Sortie, indices: IntRange, vusPermis: Boolean = false, dest: (String) -> File): File {
         val url = sortie.son(base, indices, vusPermis) ?: throw ApiException(0, "${Gradio.nom(base)} n'a rendu aucun fichier son")

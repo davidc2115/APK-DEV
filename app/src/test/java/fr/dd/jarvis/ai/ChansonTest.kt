@@ -34,9 +34,13 @@ class ChansonTest {
 
     @Test fun parolesEtStyle() {
         val d = Chanson.Demande("fais une chanson pop sur l'été avec ma voix")
-        val t = Chanson.lire("""Voici : {"titre": "« Soleil de juillet »", "style": "french pop, upbeat, male vocals, ukulele, 120 bpm",
+        val t = Chanson.lire("""Voici : {"titre": "« Soleil de juillet »", "style": "french pop, upbeat, male vocals, ukulele, 120 bpm", "bpm": 118, "tonalite": "a minor",
             "paroles": "[Verse 1]\nLe soleil se lève\n\n[Chorus]\nC'est l'été"}""", d)!!
         assertEquals("Soleil de juillet", t.titre)
+        assertEquals(118, t.bpm); assertEquals("A minor", t.tonalite)            // tonalité ramenée à la liste d'ACE-Step
+        assertEquals(t, Chanson.Texte.de(t.json()))                                // reprise de la dernière chanson
+        assertEquals("", Chanson.lire("""{"paroles": "la", "tonalite": "H dur", "bpm": 900}""", d)!!.tonalite)
+        assertEquals(34, Chanson.TONALITES.size)
         assertTrue(t.paroles.startsWith("[Verse 1]"))
         assertNull(Chanson.lire("pas de JSON", d))
         // Paroles données sans balises : couplet / refrain ajoutés d'après les strophes.
