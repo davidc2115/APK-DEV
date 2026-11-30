@@ -42,7 +42,8 @@ class PersonnagesTest {
         val vercingerix = p("Vercingérix", "an old Gaulish chief with a grey beard")
         val liste = listOf(bluet, vercingerix)
         assertEquals(listOf("Bluet"), Personnages.pourImage(liste, "Dessine Bluet dans une forêt").map { it.nom })
-        assertEquals(listOf("Vercingérix", "Bluet"),
+        // La sélection conserve l'ordre du catalogue enregistré (Bluet précède Vercingérix).
+        assertEquals(listOf("Bluet", "Vercingérix"),
             Personnages.pourImage(liste, "Dessine Vercingétorix et bleuet dans la neige").map { it.nom })
         assertEquals(listOf("Bluet", "Vercingérix"),
             Personnages.pourImage(liste, "Dessine mes personnages sauvegardés").map { it.nom })
