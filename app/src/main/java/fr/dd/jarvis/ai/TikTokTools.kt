@@ -43,7 +43,7 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
         val NAMES = setOf("tiktok_connexion", "tiktok_deconnexion", "tiktok_profil", "tiktok_mes_videos", "tiktok_analyse", "tiktok_script", "tiktok_video", "video_montage",
             "tiktok_tendances", "tiktok_niche", "tiktok_concurrents", "tiktok_propositions", "tiktok_brouillon", "tiktok_auto",
             "tiktok_video_recuperer", "tiktok_video_analyser", "tiktok_horaires", "tiktok_idees_concurrents",
-            "personnage_creer", "personnage_chercher", "personnages_liste", "personnage_supprimer", "personnage_proposer", "personnage_choisir", "personnage_avatar")
+            "personnage_creer", "personnage_chercher", "personnages_liste", "personnage_supprimer", "personnage_proposer", "personnage_choisir", "personnage_avatar", "video_etat")
     }
 
     private fun prop(d: String) = JSONObject().put("type", "string").put("description", d)
@@ -149,7 +149,8 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
         tool("personnage_chercher", "Vidéos : CHERCHE des images d'un personnage historique ou d'une œuvre ancienne du DOMAINE PUBLIC (tableaux, gravures, statues anciennes) sur Wikimedia Commons, pour en faire un personnage récurrent (ensuite personnage_creer avec depuis=« recherche:N »). Refuse les personnages protégés par le droit d'auteur.",
             mapOf("nom" to prop("Personnage ou sujet à chercher (ex. « Vercingétorix », « Jeanne d'Arc », « guerrier gaulois gravure »).")), listOf("nom")),
         tool("personnages_liste", "Vidéos : liste les personnages récurrents enregistrés (nom, origine, description)."),
-        tool("personnage_supprimer", "Vidéos : supprime un personnage récurrent enregistré.", mapOf("nom" to prop("Nom du personnage.")), listOf("nom"))
+        tool("personnage_supprimer", "Vidéos : supprime un personnage récurrent enregistré.", mapOf("nom" to prop("Nom du personnage.")), listOf("nom")),
+        tool("video_etat", "Vidéos : OÙ EN EST le montage vidéo en cours (étape, temps écoulé, montages en attente) — « où en est ma vidéo ? », « le montage tourne ? ».")
     )
 
     suspend fun execute(name: String, a: JSONObject): ToolResult = withContext(Dispatchers.IO) {
@@ -502,6 +503,7 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                 ToolResult("🧑‍🎨 Personnage « ${p.nom} » enregistré.\n![${p.nom}](jarvis-img:${Personnages.apercu(p)})\n\n" +
                     "Il n'apparaîtra que quand tu le demandes, avec exactement cette apparence : « fais une vidéo TikTok avec ${p.nom} … »." + "\n\n[🧑‍🎨 Voir mes personnages](jarvis://ecran/personnages)", direct = true)
             }
+            "video_etat" -> ToolResult(Montage.etat(app), direct = true)
             "personnage_supprimer" -> ToolResult(if (Personnages.supprimer(app, a.optString("nom"))) "🗑️ Personnage « ${a.optString("nom").trim()} » supprimé." else "Aucun personnage « ${a.optString("nom").trim()} ».", direct = true)
             "tiktok_horaires" -> ToolResult(TikTokEtude.horaires(app), direct = true)
             "tiktok_idees_concurrents" -> ToolResult(TikTokEtude.ideesConcurrents(app, a.optString("comptes").trim(),

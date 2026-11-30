@@ -104,4 +104,11 @@ class HistoireTest {
         assertTrue(a, a.contains("Vercingérix is talking to Bluet") && a.contains("mouth opening and closing") && a.contains("Bluet listening"))
         assertTrue(a, a.contains("Keep exactly the same characters"))
     }
+
+    @Test fun barreDeProgression() {
+        assertEquals(3 to 9, Montage.avancement("Vidéo 1/2 : 🎨 Plan 3/9 de ton histoire…"))
+        assertEquals(2 to 6, Montage.avancement("🎥 Animation IA du plan 2/6 (Hugging Face)…"))
+        assertNull(Montage.avancement("✍️ Découpage de ton histoire en plans…"))
+        assertNull(Montage.avancement("ratio 16/9"))
+    }
 }

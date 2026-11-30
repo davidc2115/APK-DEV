@@ -56,19 +56,27 @@ object SuiviTaches {
     private fun peut(ctx: Context) = Build.VERSION.SDK_INT < 33 ||
         ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
-    /** Progression d'un travail (silencieuse, persistante tant qu'il tourne). */
-    fun enCours(ctx: Context, id: Int, titre: String, texte: String, avance: Pair<Int, Int>? = null) {
-        if (!peut(ctx)) return
+    /**
+     * Notification de progression : étape en cours, barre (déterminée si [avance] = (fait, total)), et temps écoulé
+     * depuis [debut] (chronomètre) — on voit que le travail avance vraiment.
+     */
+    fun notificationEnCours(ctx: Context, id: Int, titre: String, texte: String, avance: Pair<Int, Int>? = null, debut: Long = 0L): android.app.Notification {
         canaux(ctx)
-        runCatching {
-            NotificationManagerCompat.from(ctx).notify(id, NotificationCompat.Builder(ctx, CANAL_EN_COURS)
-                .setSmallIcon(android.R.drawable.stat_sys_download)
-                .setContentTitle(titre).setContentText(texte).setStyle(NotificationCompat.BigTextStyle().bigText(texte))
-                .setOngoing(true).setOnlyAlertOnce(true).setSilent(true)
-                .setCategory(NotificationCompat.CATEGORY_PROGRESS).setPriority(NotificationCompat.PRIORITY_LOW)
-                .setProgress(avance?.second ?: 0, avance?.first ?: 0, avance == null)
-                .setContentIntent(ouvrir(ctx, id)).build())
-        }
+        return NotificationCompat.Builder(ctx, CANAL_EN_COURS)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle(titre).setContentText(texte).setStyle(NotificationCompat.BigTextStyle().bigText(texte))
+            .setOngoing(true).setOnlyAlertOnce(true).setSilent(true)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS).setPriority(NotificationCompat.PRIORITY_LOW)
+            .setProgress(avance?.second ?: 0, avance?.first ?: 0, avance == null)
+            .apply { if (debut > 0) setWhen(debut).setShowWhen(true).setUsesChronometer(true) }
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setContentIntent(ouvrir(ctx, id)).build()
+    }
+
+    /** Progression d'un travail (silencieuse, persistante tant qu'il tourne). */
+    fun enCours(ctx: Context, id: Int, titre: String, texte: String, avance: Pair<Int, Int>? = null, debut: Long = 0L) {
+        if (!peut(ctx)) return
+        runCatching { NotificationManagerCompat.from(ctx).notify(id, notificationEnCours(ctx, id, titre, texte, avance, debut)) }
     }
 
     /** Fin d'un travail : retire la progression et affiche le résultat. */

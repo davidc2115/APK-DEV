@@ -205,7 +205,7 @@ object Montage {
     private data class Segment(val fichier: File, val image: Boolean, val dureeMs: Long, val texte: String, val debutMs: Long = 0)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private const val NOTIF = 7310
+    private const val NOTIF = fr.dd.jarvis.work.MontageService.NOTIF
     private val VIDEO = setOf("mp4", "mov", "webm", "mkv", "3gp", "m4v")
     private val IMAGE = setOf("png", "jpg", "jpeg", "webp", "bmp", "heic")
 
@@ -226,6 +226,8 @@ object Montage {
         annule.set(true)
         travaux.forEach { it.cancel() }
         travaux.clear(); enAttente.set(0)
+        etape = ""
+        fr.dd.jarvis.work.MontageService.arreter(app)
         notifier(app, "⏹️ Montage annulé.", enCours = false)
         return "⏹️ Montage vidéo annulé" + (if (n > 1) " ($n montages)" else "") + "."
     }
@@ -241,12 +243,21 @@ object Montage {
         val n = d.nombre.coerceIn(1, 5)
         // Position dans la file : montages en attente + celui en cours.
         val position = enAttente.getAndIncrement() + (if (montageEnCours.get()) 1 else 0) + 1
-        if (position == 1) notifier(app, "✍️ Préparation du scénario…", enCours = true)
+        if (position == 1) {
+            debutMontage = System.currentTimeMillis()
+            // Service au premier plan : JARVIS n'est plus gelé par le téléphone pendant le montage, la barre reste affichée.
+            fr.dd.jarvis.work.MontageService.debut = debutMontage
+            fr.dd.jarvis.work.MontageService.demarrer(app)
+            notifier(app, "✍️ Préparation du scénario…", enCours = true)
+        }
         val job = scope.launch {
           unParUn.withLock {
            montageEnCours.set(true)
            try {
             annule.set(false)
+            if (System.currentTimeMillis() - debutMontage > 5_000) debutMontage = System.currentTimeMillis()   // montage qui attendait son tour
+            fr.dd.jarvis.work.MontageService.debut = debutMontage
+            fr.dd.jarvis.work.MontageService.demarrer(app)
             enAttente.updateAndGet { (it - 1).coerceAtLeast(0) }
             for (k in 1..n) {
                 val prefixe = if (n > 1) "Vidéo $k/$n : " else ""
@@ -258,7 +269,11 @@ object Montage {
                 withContext(Dispatchers.Main) { app.chatAjouter(ChatMsg(false, msg)) }
                 notifier(app, prefixe + msg.lineSequence().first().take(120), enCours = false)
             }
-           } finally { montageEnCours.set(false) }
+           } finally {
+               montageEnCours.set(false)
+               etape = ""
+               if (enAttente.get() == 0) fr.dd.jarvis.work.MontageService.arreter(app)
+           }
           }
         }
         travaux.removeAll { !it.isActive }
@@ -282,8 +297,32 @@ object Montage {
     }
 
     private fun notifier(app: JarvisApp, texte: String, enCours: Boolean) {
-        if (enCours) fr.dd.jarvis.work.SuiviTaches.enCours(app, NOTIF, "🎬 Montage vidéo en cours", texte)
-        else fr.dd.jarvis.work.SuiviTaches.termine(app, NOTIF, "🎬 Montage vidéo terminé", texte)
+        if (enCours) {
+            etape = texte
+            fr.dd.jarvis.work.MontageService.texte = texte
+            fr.dd.jarvis.work.SuiviTaches.enCours(app, NOTIF, "🎬 Montage vidéo en cours", texte, avancement(texte), debutMontage)
+        } else fr.dd.jarvis.work.SuiviTaches.termine(app, NOTIF, "🎬 Montage vidéo terminé", texte)
+    }
+
+    /** Début du montage en cours et son étape (pour « où en est la vidéo ? » et le chronomètre de la notification). */
+    @Volatile private var debutMontage = 0L
+    @Volatile private var etape = ""
+
+    /** « 🎨 Plan 3/9… » → (3, 9) pour la barre de progression (le dernier « n/N » du texte). */
+    internal fun avancement(texte: String): Pair<Int, Int>? = Regex("(\\d+)\\s*/\\s*(\\d+)").findAll(texte).lastOrNull()?.let { m ->
+        val a = m.groupValues[1].toInt(); val b = m.groupValues[2].toInt()
+        if (b in 1..500 && a in 0..b) a to b else null
+    }
+
+    /** Où en est le montage : étape en cours, depuis combien de temps, montages en attente. */
+    fun etat(app: JarvisApp): String {
+        if (!montageEnCours.get() && enAttente.get() == 0) return "Aucun montage vidéo en cours." + (if (travaux.none { it.isActive }) "" else " (un montage se termine)")
+        val minutes = ((System.currentTimeMillis() - debutMontage) / 60_000).coerceAtLeast(0)
+        return "🎬 Montage en cours depuis ${if (minutes < 1) "moins d'une minute" else "$minutes min"} : ${etape.ifBlank { "préparation…" }}" +
+            (if (enAttente.get() > 0) "\n⏳ ${enAttente.get()} autre${if (enAttente.get() > 1) "s" else ""} en attente." else "") +
+            (if (fr.dd.jarvis.work.MontageService.actif) "" else "\n" + (fr.dd.jarvis.work.SuiviTaches.bloquees(app)
+                ?: "ℹ️ Le suivi au premier plan n'a pas pu démarrer : garde JARVIS ouvert ou autorise-le sans restriction de batterie pour que le montage ne soit pas mis en pause.")) +
+            "\nDis « annule la vidéo » pour l'arrêter."
     }
 
     // ------------------------------------------------------------------ un montage complet
