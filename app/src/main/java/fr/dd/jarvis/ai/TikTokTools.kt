@@ -42,7 +42,7 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
 
         val NAMES = setOf("tiktok_connexion", "tiktok_deconnexion", "tiktok_profil", "tiktok_mes_videos", "tiktok_analyse", "tiktok_script", "tiktok_video", "video_montage",
             "tiktok_tendances", "tiktok_niche", "tiktok_concurrents", "tiktok_propositions", "tiktok_brouillon", "tiktok_auto",
-            "tiktok_video_recuperer", "tiktok_video_analyser", "tiktok_video_recreer", "tiktok_horaires", "tiktok_idees_concurrents",
+            "tiktok_video_recuperer", "tiktok_video_analyser", "tiktok_video_recreer", "tiktok_video_reprendre", "tiktok_horaires", "tiktok_idees_concurrents",
             "personnage_creer", "personnage_chercher", "personnages_liste", "personnage_supprimer", "personnage_proposer", "personnage_choisir", "personnage_avatar", "video_etat")
     }
 
@@ -133,6 +133,9 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                 "duree" to prop("Durée finale en secondes, 20 à 120 (défaut 45)."),
                 "parties" to prop("Nombre de chapitres narratifs à intégrer au même film, 1 à 5 (défaut 1).")
             ), listOf("fichier")),
+
+        tool("tiktok_video_reprendre", "Reprend un projet de court-métrage interrompu par un quota ou une pause. Réutilise le scénario, les personnages et les images déjà sauvegardées ; ne recommence pas le travail terminé. À utiliser pour « reprends le projet vidéo », « continue le chapitre » ou avec l'identifiant affiché lors de la pause.",
+            mapOf("projet_id" to prop("Identifiant du projet vidéo sauvegardé. Si absent, reprendre le dernier projet interrompu."))),
 
         tool("tiktok_horaires", "TikTok : MEILLEURES HEURES et MEILLEURS JOURS pour publier, calculés sur les vraies dates de publication et les vues de ses vidéos ET de celles de ses concurrents (performance relative à chaque compte, heure de Paris), avec un conseil final."),
         tool("tiktok_idees_concurrents", "TikTok : repère les vidéos des concurrents qui SURPERFORMENT (bien au-dessus des vues habituelles de leur compte), regarde en entier le contenu des meilleures, en tire les mécanismes qui marchent (accroches, formats, durées, sons…) et propose des idées ORIGINALES adaptées à la niche et au style de l'utilisateur (jamais de copie). Pour « prends des idées chez mes concurrents », « qu'est-ce qui marche chez eux ».",
@@ -419,6 +422,11 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                     else "C'est une vidéo du compte @${v.auteur} (pas celui de l'utilisateur) : elle peut seulement être ANALYSÉE (tiktok_video_analyser) pour s'en inspirer ; " +
                         "ne la monte pas, ne la modifie pas et ne la renvoie pas en brouillon.")
             }
+            "tiktok_video_reprendre" -> {
+                val idProjet = a.optString("projet_id").trim()
+                if (idProjet.isBlank()) return ToolResult("Donne l'identifiant du projet affiché lors de sa mise en pause.")
+                ToolResult(Montage.reprendreHistoire(app, idProjet), direct = true)
+            }
             "tiktok_video_recreer" -> {
                 val nom = a.optString("fichier").trim()
                 val fichier = fichierVideo(nom) ?: return ToolResult("❌ Vidéo introuvable : $nom. Vérifie la pièce jointe ou le chemin du fichier.")
@@ -436,7 +444,7 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                 if (brief.isBlank()) return ToolResult("❌ L’analyse vidéo n’a pas fourni de scénario exploitable.")
                 val personnages = Personnages.cites(app, demande).map { it.nom }.takeIf { it.isNotEmpty() }
                 val d = Montage.Demande(sujet = "Adaptation originale d’une vidéo de référence", histoire = brief, dureeS = duree,
-                    format = "vertical", musique = "auto", voixOff = "auto", tiktok = true, plans = "images", personnages = personnages, demande = demande)
+                    format = "vertical", musique = "auto", voixOff = "auto", tiktok = true, plans = "images", personnages = personnages, demande = demande, chapitres = parties)
                 ToolResult("🎬 Vidéo analysée : ${fichier.name}. Recréation lancée avec $parties chapitre(s), des personnages temporaires cohérents et une apparence conservée entre les scènes.\n\n" + Montage.lancer(app, d), direct = true)
             }
             "tiktok_video_analyser" -> ToolResult(TikTokEtude.analyser(app, a.optString("video").trim()), direct = true)
