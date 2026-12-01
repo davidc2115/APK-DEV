@@ -96,34 +96,25 @@ object NavigationVoiture {
     suspend fun lancer(destination: String, point: Pair<Double, Double>? = null): Boolean {
         val c = contexte ?: return false
         if (destination.isBlank() && point == null) return false
-        // Sur Android Auto, ACTION_NAVIGATE transmet une destination au GPS projeté, mais Waze affiche alors
-        // systématiquement l'aperçu avec « Y aller ». On tente d'abord le Deep Link Waze officiel (navigate=yes)
-        // depuis le contexte application : c'est le seul chemin qui demande explicitement à Waze de démarrer le trajet.
-        // Si Waze n'est pas installé ou si Android refuse l'ouverture depuis l'arrière-plan, on conserve le chemin Car App.
-        val wazeUri = if (point != null) {
-            "https://waze.com/ul?ll=${GuidageVoiture.coord(point.first)},${GuidageVoiture.coord(point.second)}&navigate=yes&utm_source=jarvis"
-        } else {
-            "https://waze.com/ul?q=${Uri.encode(destination.trim())}&navigate=yes&utm_source=jarvis"
-        }
+        // Depuis Android Auto, il faut passer par CarContext.startCarApp(ACTION_NAVIGATE).
+        // Un ACTION_VIEW Waze lancé avec applicationContext ouvre l'application téléphone et ne garantit
+        // pas que la session de navigation projetée reçoive la demande (notamment écran verrouillé).
+        // Android Auto ne permet ici que l'intent de navigation standard en geo: ; l'application GPS
+        // choisit ensuite son écran et peut demander une confirmation « Y aller ».
         val geo = GuidageVoiture.geo(destination, point)
         return withContext(Dispatchers.Main) {
-            val waze = Intent(Intent.ACTION_VIEW, Uri.parse(wazeUri))
-                .setPackage("com.waze")
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            val lanceWaze = runCatching {
-                c.packageManager.getPackageInfo("com.waze", 0)
-                fr.dd.jarvis.device.LancementFond.demarrer(c.applicationContext, waze)
-            }.getOrDefault(false)
-            if (lanceWaze) {
-                fr.dd.jarvis.voice.JournalVoix.noter("voiture", "Android Auto : Deep Link Waze navigate=yes transmis ($wazeUri)")
+            runCatching {
+                c.startCarApp(Intent(CarContext.ACTION_NAVIGATE).setData(Uri.parse(geo)))
+                fr.dd.jarvis.voice.JournalVoix.noter("voiture", "Android Auto : ACTION_NAVIGATE transmis via CarContext ($geo)")
                 true
-            } else {
-                runCatching { c.startCarApp(Intent(CarContext.ACTION_NAVIGATE).setData(Uri.parse(geo))); true }
-                    .recoverCatching {
-                        // Certaines applis de navigation refusent le format avec coordonnées : nouvel essai avec l'adresse seule.
-                        if (point != null && destination.isNotBlank()) { c.startCarApp(Intent(CarContext.ACTION_NAVIGATE).setData(Uri.parse(GuidageVoiture.geo(destination, null)))); true } else false
-                    }.getOrDefault(false)
-            }
+            }.recoverCatching {
+                if (point != null && destination.isNotBlank()) {
+                    val adresse = GuidageVoiture.geo(destination, null)
+                    c.startCarApp(Intent(CarContext.ACTION_NAVIGATE).setData(Uri.parse(adresse)))
+                    fr.dd.jarvis.voice.JournalVoix.noter("voiture", "Android Auto : nouvel essai ACTION_NAVIGATE avec adresse ($adresse)")
+                    true
+                } else false
+            }.getOrDefault(false)
         }
     }
 }
