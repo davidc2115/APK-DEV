@@ -155,7 +155,9 @@ fun MaVoixPanel(app: JarvisApp, onDemander: ((String) -> Unit)? = null) {
             HudButton("⬇ Exporter ma voix", enabled = duree != null && !enregistre && !occupe) {
                 exporter.launch("jarvis-ma-voix.wav")
             }
-            HudButton("🗑", enabled = duree != null && !enregistre && !occupe) { Chanson.voix(ctx).delete(); duree = null; msg = "Voix supprimée." }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HudButton("🗑 Supprimer ma voix", enabled = duree != null && !enregistre && !occupe) { Chanson.voix(ctx).delete(); duree = null; msg = "Voix supprimée." }
         }
         if (msg.isNotBlank()) { Spacer(Modifier.height(8.dp)); Text(msg, color = HudText, fontSize = 12.sp) }
     }
