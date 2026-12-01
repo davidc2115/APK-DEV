@@ -1178,6 +1178,14 @@ object Montage {
     /** La réplique commence un peu après la coupe (le temps de voir qui parle). */
     private const val DECALAGE_REPLIQUE = 120L
 
+    /** Ne transmet au rendu visuel que les demandes qui décrivent explicitement une transformation d'apparence. */
+    private fun transformationVisuelleDemandee(d: Demande): String {
+        if (!d.demande.contains("MODE_REFERENCE_VIDEO_FIDELE")) return ""
+        val demande = d.demande.substringAfter("MODIFICATIONS_DEMANDEES:").trim()
+        val visuelExplicite = Regex("(?i)\\b(plus\\s+(?:adultes?|âg[ée]s?|jeunes?)|adultes?|diamants?|cristaux?|fruits?|v[êe]tements?|tenues?|couleurs?|coloris|mati[èe]re|texture|style|apparence|look|aspect|transform\\w*|remplac\\w*|habill\\w*|ressembl\\w*|robots?|animaux?|chevaliers?|pirates?|manga|dessin anim[ée]|3d|r[ée]aliste)\\b")
+        return if (visuelExplicite.containsMatchIn(demande)) demande.take(500) else ""
+    }
+
     /** Scénario de l'histoire (deux essais : une réponse illisible arrive parfois). */
     private suspend fun ecrireHistoire(app: JarvisApp, d: Demande, persos: List<Personnages.Personnage>): Histoire.Scenario? {
         val user = buildString {
@@ -1291,7 +1299,7 @@ object Montage {
             val precedent = if (vide == null) parLieu[p.lieu]?.let { ImageGen.reference(it, File(travail, "decor_$i.jpg")) } else null
             val decor = when { refs.size >= 4 -> Histoire.Decor.AUCUN; vide != null -> Histoire.Decor.VIDE; precedent != null -> Histoire.Decor.PLAN_PRECEDENT; else -> Histoire.Decor.AUCUN }
             when (decor) { Histoire.Decor.VIDE -> refs += vide!!; Histoire.Decor.PLAN_PRECEDENT -> refs += precedent!!; Histoire.Decor.AUCUN -> {} }
-            val prompt = sansPersonnagesProteges(Histoire.prompt(sc, p, persos, vertical, decor, transformationDemandee = if (d.demande.contains("MODE_REFERENCE_VIDEO_FIDELE")) d.demande.substringAfter("MODIFICATIONS_DEMANDEES:").take(500).trim() else ""))
+            val prompt = sansPersonnagesProteges(Histoire.prompt(sc, p, persos, vertical, decor, transformationDemandee = transformationVisuelleDemandee(d)))
             suspend fun dessiner(pr: String): File = ImageGen.generate(app, pr, "flux-2-klein-4b", w, h, huggingFace = refs.isEmpty(), references = refs,
                 coffre = false, referencesObligatoires = refs.isNotEmpty()).first
             val fichierPlan = File(travail, "plan_${i + 1}.jpg")
