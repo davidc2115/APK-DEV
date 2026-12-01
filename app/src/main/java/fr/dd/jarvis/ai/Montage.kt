@@ -1184,10 +1184,17 @@ object Montage {
             append("HISTOIRE DE L'UTILISATEUR (à adapter fidèlement) :\n${d.histoire.take(6000)}\n\n")
             if (d.demande.isNotBlank()) append("SA DEMANDE EXACTE : ${d.demande.take(800)}\n")
             append("Durée totale visée : environ ${d.dureeS.coerceIn(20, 120)} s.\n")
-            append("Découpe impérativement le récit en ${d.chapitres.coerceIn(1, 8)} chapitres narratifs successifs. Chaque chapitre a sa mini-accroche, un enjeu et une transition naturelle vers le suivant ; le dernier conclut l'histoire. Les personnages, lieux et style restent identiques.")
+            if (d.demande.contains("MODE_REFERENCE_VIDEO_FIDELE")) {
+                append("MODE RECRÉATION FIDÈLE D'UNE VIDÉO DE RÉFÉRENCE : le texte ci-dessus est un relevé chronologique à respecter, pas une simple inspiration. Reproduis chaque scène dans le même ordre et conserve les actions, lieux, causes, conséquences, relations et conclusion. N'invente aucun événement et ne supprime aucune étape importante. Ne modifie que légèrement les apparences des personnages ; garde leur rôle, âge apparent, nombre, caractère et relations. Rends les gestes, réactions, décors et enchaînements crédibles. Reformule les dialogues sans changer leur sens. Si une information manque, reste sobre et n'invente pas.\n")
+            } else {
+                append("Découpe impérativement le récit en ${d.chapitres.coerceIn(1, 8)} chapitres narratifs successifs. Chaque chapitre a sa mini-accroche, un enjeu et une transition naturelle vers le suivant ; le dernier conclut l'histoire. Les personnages, lieux et style restent identiques.")
+            }
         }
         repeat(2) {
-            val r = runCatching { app.llm.agent(Histoire.consigne(persos, d.dureeS.coerceIn(20, 120)), user, temperature = 0.9, maxTokens = 8192) }.getOrDefault("")
+            val modeReference = d.demande.contains("MODE_REFERENCE_VIDEO_FIDELE")
+            val consigne = Histoire.consigne(persos, d.dureeS.coerceIn(20, 120)) +
+                if (modeReference) "\\n\\nCONTRAINTE ABSOLUE DE FIDÉLITÉ : tu adaptes un découpage existant. Ne réécris pas l'histoire, ne crée pas d'accroche artificielle, de gag, de tension ajoutée ou de rebondissement. Garde le même ordre, les mêmes actions et la même fin. Chaque plan généré doit correspondre à une scène du relevé. La priorité est la fidélité et le réalisme, pas le rythme TikTok." else ""
+            val r = runCatching { app.llm.agent(consigne, user, temperature = if (modeReference) 0.2 else 0.9, maxTokens = 8192) }.getOrDefault("")
             Histoire.lire(sansPersonnagesProteges(r), persos)?.let { return it }
         }
         return null
