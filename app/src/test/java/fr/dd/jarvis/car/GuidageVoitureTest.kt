@@ -27,6 +27,13 @@ class GuidageVoitureTest {
         GuidageVoiture.reinitialiserPourTests()
     }
 
+    @Test fun unGuidageSansBoutonNestJamaisSupposeSurTelephoneVerrouille() {
+        assertTrue(GuidageVoiture.peutSupposerGuidageSansBouton(verrouille = false, accessibiliteActive = true))
+        assertTrue(!GuidageVoiture.peutSupposerGuidageSansBouton(verrouille = true, accessibiliteActive = true))
+        assertTrue(!GuidageVoiture.peutSupposerGuidageSansBouton(verrouille = false, accessibiliteActive = false))
+        assertTrue(!GuidageVoiture.peutSupposerGuidageSansBouton(verrouille = true, accessibiliteActive = false))
+    }
+
     @Test fun ouvertureDeWazeSeuleNeConfirmePasLeGuidage() {
         GuidageVoiture.reinitialiserPourTests()
         val t = System.currentTimeMillis() - 100
