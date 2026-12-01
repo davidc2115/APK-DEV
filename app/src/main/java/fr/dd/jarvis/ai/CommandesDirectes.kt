@@ -195,6 +195,9 @@ object CommandesDirectes {
     /** Ce qui n'est pas une destination (« je veux aller au lit »). */
     private val NAV_PAS_UN_LIEU = Regex("^(?:le |la |les |l |au |aux )?(?:lit|dodo|toilettes?|wc|douche|bain|sieste|vacances|manger|dormir|pisser|pipi)$")
     private const val APPLIS_MUSIQUE = "spotify|deezer|youtube music|yt music|apple music|amazon music|youtube"
+    // Commande générique de reprise : évite d'envoyer « lance la musique » au modèle IA.
+    // Les demandes avec un titre/artiste continuent de passer par R_JOUE juste en dessous.
+    private val R_MUSIQUE_REPRISE = motif("(?:lance|lancer|demarre|demarrer|reprends|reprendre|relance|relancer|remets|remettre|mets|met|joue|jouer)(?: moi)? (?:la |ma )?(?:musique|lecture)(?: en cours)?")
     private val R_JOUE = listOf(
         motif("(?:joue|jouer|mets|met|lance|ecoute|ecouter|passe|fais moi ecouter)(?: moi)? (?:la chanson|le morceau|le titre|les chansons de|la musique de|de la musique de|des chansons de|du rap de) (.+?)(?: (?:sur|dans|avec) ($APPLIS_MUSIQUE))?"),
         motif("(?:joue|jouer|mets|met|lance|ecoute|ecouter|passe|fais moi ecouter)(?: moi)? (?:l |la |ma )?((?:album|playlist) .+?)(?: (?:sur|dans|avec) ($APPLIS_MUSIQUE))?"),
@@ -257,6 +260,7 @@ object CommandesDirectes {
         if (R_BRIEFING.matches(p)) return Intention("morning_briefing", JSONObject(), "☀️ Point du jour…")
         if (R_TACHES.matches(p)) return Intention("taches_lister", JSONObject(), "✅ Tâches…")
         navigation(o, p)?.let { return it }
+        if (R_MUSIQUE_REPRISE.matches(p)) return Intention("musique_commander", JSONObject().put("action", "lecture"), "🎵 Lecture…")
         bibliotheque(p)?.let { return it }
         musique(o, p)?.let { return it }
         ouvrir(o, p)?.let { return it }
