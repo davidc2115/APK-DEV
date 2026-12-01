@@ -133,6 +133,9 @@ class CommandesDirectesTest {
         assertNull(dest("je veux aller au lit"))
         assertNull(dest("je veux aller dormir"))
         assertNull(dest("itinéraire vers Dijon et Beaune"))
+        i("lance la musique")!!.let { assertEquals("musique_commander", it.outil); assertEquals("lecture", it.args.getString("action")) }
+        i("reprends la musique")!!.let { assertEquals("musique_commander", it.outil); assertEquals("lecture", it.args.getString("action")) }
+        i("lance la musique de Daft Punk")!!.let { assertEquals("jouer_musique", it.outil); assertEquals("Daft Punk", it.args.getString("requete")) }
         i("joue Daft Punk sur Spotify")!!.let { assertEquals("jouer_musique", it.outil); assertEquals("Daft Punk", it.args.getString("requete")); assertEquals("Spotify", it.args.getString("appli")) }
         i("mets la playlist sport")!!.let { assertEquals("playlist sport", it.args.getString("requete")) }
         assertNull(i("mets du chauffage"))

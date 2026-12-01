@@ -364,15 +364,16 @@ class PhoneControl(private val ctx: Context) {
         var c: android.media.session.MediaController? = null
         var modeEnvoye = false
         val debut = System.currentTimeMillis()
-        // Appli démarrée à froid en arrière-plan : elle peut mettre plusieurs secondes à charger le morceau.
-        val fin = debut + 14_000
+        // Ne pas bloquer la réponse vocale pendant tout le démarrage à froid : 7 s au plus ici.
+        // LectureGarantie reprend la vérification après la réponse et relance si nécessaire.
+        val fin = debut + 7_000
         var relances = 0
         var dernierPlay = 0L
         var toucheEnvoyee = false
         var lienRouvert = false
         val essais = mutableListOf<String>()
         while (System.currentTimeMillis() < fin) {
-            Thread.sleep(400)
+            Thread.sleep(250)
             val maintenant = System.currentTimeMillis()
             c = session(pkg)
             if (c == null) {
@@ -389,11 +390,11 @@ class PhoneControl(private val ctx: Context) {
             val change = titre != null && titre != avant
             val bon = change || correspond(c, choisi.titre)
             if (joue(c) && bon) break
-            // Toujours l'ancien morceau au bout de 6 s : le lien est rouvert une fois.
-            if (!bon && !lienRouvert && maintenant - debut > 6000) { lienRouvert = true; YtMusique.ouvrir(ctx, pkg, choisi, radio); essais += "lien rouvert"; dernierPlay = maintenant; continue }
+            // Toujours l'ancien morceau après 3,5 s : le lien est rouvert une fois.
+            if (!bon && !lienRouvert && maintenant - debut > 3500) { lienRouvert = true; YtMusique.ouvrir(ctx, pkg, choisi, radio); essais += "lien rouvert"; dernierPlay = maintenant; continue }
             // Le morceau demandé est chargé mais en pause : une méthode DIFFÉRENTE à chaque essai (avant : trois fois la
             // même commande « play », que le lecteur ignorait quand sa première demande de focus audio avait échoué).
-            if (!joue(c) && (bon || lienRouvert) && maintenant - debut > 1500 && maintenant - dernierPlay > 1800 && relances < 4) {
+            if (!joue(c) && (bon || lienRouvert) && maintenant - debut > 1200 && maintenant - dernierPlay > 1500 && relances < 2) {
                 essais += relancerLecture(c, pkg, relances)
                 relances++; dernierPlay = maintenant
             }
@@ -424,26 +425,26 @@ class PhoneControl(private val ctx: Context) {
             if (parUri && lien != null) { c0.transportControls.playFromUri(android.net.Uri.parse(lien), android.os.Bundle()); "lien par la session" }
             else { c0.transportControls.playFromSearch(recherche, android.os.Bundle()); "recherche par la session" }
         }.getOrElse { fr.dd.jarvis.voice.JournalVoix.noter("musique", "session du lecteur : commande refusée (${it.message})"); return null }
-        // Rien de chargé au bout de 2,5 s : la session ignore la commande → lien sans attendre davantage.
-        var fin = System.currentTimeMillis() + 2500
-        val limite = System.currentTimeMillis() + 9000
+        // La session doit répondre vite : 3,5 s maximum avant le repli par lien.
+        // Si le bon titre est chargé mais encore en pause, une relance suffit ici ; la surveillance
+        // après la réponse reprend le contrôle si le lecteur démarre avec retard.
+        val limite = System.currentTimeMillis() + 3500
         var relance = 0
         var bonDepuis = 0L
-        while (System.currentTimeMillis() < minOf(fin, limite)) {
-            Thread.sleep(400)
+        while (System.currentTimeMillis() < limite) {
+            Thread.sleep(250)
             val c = session(pkg) ?: continue
             val t = titreDe(c)
             val bon = t != null && t != avant && correspond(c, choisi.titre)
-            if (bon && bonDepuis == 0L) { bonDepuis = System.currentTimeMillis(); fin = bonDepuis + 6000 }
-            else if (t != avant && t != null && fin - System.currentTimeMillis() < 2500) fin = System.currentTimeMillis() + 2500   // ça charge
+            if (bon && bonDepuis == 0L) bonDepuis = System.currentTimeMillis()
             if (bon && joue(c)) {
                 fr.dd.jarvis.voice.JournalVoix.noter("musique", "« ${choisi.titre} » en lecture ($methode, ${if (voiture) "Android Auto" else "écran verrouillé"})")
                 YtMusique.retenir(listOf(choisi))
                 return listOfNotNull(c.metadata?.getString(android.media.MediaMetadata.METADATA_KEY_TITLE), c.metadata?.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST))
                     .filter { it.isNotBlank() }.joinToString(" — ").ifBlank { choisi.titre }
             }
-            // Bon morceau chargé mais en pause : les méthodes de relance, une toutes les 1,5 s.
-            if (bon && relance < 3 && System.currentTimeMillis() - bonDepuis > 1500L * (relance + 1)) { relancerLecture(c, pkg, relance); relance++ }
+            // Bon morceau chargé mais en pause : une relance, puis surveillance en arrière-plan.
+            if (bon && relance == 0 && System.currentTimeMillis() - bonDepuis > 1200L) { relancerLecture(c, pkg, 0); relance++ }
         }
         fr.dd.jarvis.voice.JournalVoix.noter("musique", "session du lecteur ($methode, actions ${java.lang.Long.toHexString(actions)}) : « ${choisi.titre} » pas lancé → ouverture par lien")
         return null
