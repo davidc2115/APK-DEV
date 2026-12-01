@@ -116,7 +116,9 @@ object Montage {
         /** Identifiant persistant d’un projet d’histoire ; vide au premier lancement. */
         val projetId: String = "",
         /** Nombre de chapitres narratifs dans le projet. */
-        val chapitres: Int = 1
+        val chapitres: Int = 1,
+        /** Histoire depuis une image : montage d'images fixes, sans consommer de quota vidéo. */
+        val imagesFixes: Boolean = false
     )
 
     /** Allongement (ms) pour que la voix off finisse 0,6 s avant la fin de la vidéo ; 0 si elle tient déjà, 12 s au plus. */
@@ -294,8 +296,9 @@ object Montage {
         val plans = ceil(duree / 5.0).toInt()
         val agent = if (app.store.geminiKeys.isNotEmpty()) "l'agent Gemini" else "l'agent IA"
         if (d.histoire.isNotBlank() && position == 1) return "📖 Projet vidéo ${d.projetId} lancé en ${d.chapitres.coerceIn(1, 8)} chapitre(s) : je découpe ton récit en plans (environ ${Histoire.nbPlans(duree)}), " +
-            "puis je dessine chaque plan avec tes personnages identiques et je donne à chacun SA voix ; j'anime par IA autant de plans que le quota gratuit " +
-            "Hugging Face le permet (celui qui parle parle vraiment, gestes, visage), les autres en images animées (bouche synchronisée sur sa voix, ailes…)" + (if (d.sousTitres) ", avec les sous-titres" else " (sans texte à l'écran — dis « avec sous-titres » si tu en veux)") +
+            "puis je dessine chaque plan avec tes personnages identiques et je donne à chacun SA voix ; " +
+            (if (d.imagesFixes) "je monte directement les images fixes, sans utiliser de quota vidéo" else "j'anime par IA autant de plans que le quota gratuit Hugging Face le permet (celui qui parle parle vraiment, gestes, visage), les autres en images animées (bouche synchronisée sur sa voix, ailes…)") +
+            (if (d.sousTitres) ", avec les sous-titres" else " (sans texte à l'écran — dis « avec sous-titres » si tu en veux)") +
             ". Ça prend plusieurs minutes : résultat ici (suivi dans la notification)."
         if (d.avatar.isNotBlank() && position == 1) return "🗣️ Avatar lancé : ${d.avatar} va dire ton texte face caméra (vidéo d'environ $duree s, avec sa voix" +
             (if (d.sousTitres) " et les sous-titres" else ", sans texte à l'écran — dis « avec sous-titres » si tu en veux") + "). " +
@@ -333,7 +336,8 @@ object Montage {
                 format = "vertical", musique = o.optString("musique", "auto"), voixOff = "auto",
                 tiktok = true, plans = "images", personnages = personnages,
                 demande = o.optString("demande"), sousTitres = o.optBoolean("sousTitres", false),
-                projetId = identifiant, chapitres = o.optInt("chapitres", 1)
+                projetId = identifiant, chapitres = o.optInt("chapitres", 1),
+                imagesFixes = o.optBoolean("imagesFixes", false)
             ))
         }.getOrElse { "❌ Impossible de reprendre le projet vidéo : ${it.message ?: "fichier de sauvegarde illisible"}." }
     }
@@ -1104,7 +1108,8 @@ object Montage {
                     .put("id", d.projetId).put("titre", scenario.titre).put("histoire", d.histoire)
                     .put("demande", d.demande).put("dureeS", d.dureeS).put("chapitres", d.chapitres)
                     .put("sousTitres", d.sousTitres).put("musique", d.musique)
-                    .put("personnages", org.json.JSONArray(d.personnages ?: emptyList<String>())).toString())
+                    .put("personnages", org.json.JSONArray(d.personnages ?: emptyList<String>()))
+                    .put("imagesFixes", d.imagesFixes).toString())
             } ?: run {
             travail.deleteRecursively()
             return "❌ Le scénario de ton histoire n'a pas pu être écrit (agent IA indisponible ou réponse illisible). Réessaie dans un instant."
@@ -1120,7 +1125,10 @@ object Montage {
             travail.deleteRecursively()
             return "❌ Aucune image de ton histoire n'a pu être dessinée :\n- " + regrouper(echecs).joinToString("\n- ")
         }
-        val clips = animerPlans(app, sc, images, repliques, travail, vertical, echecs, progres)
+        val clips = if (d.imagesFixes) {
+            progres("🖼️ Montage des images fixes (aucun quota vidéo utilisé)…")
+            emptyMap()
+        } else animerPlans(app, sc, images, repliques, travail, vertical, echecs, progres)
         // Timeline : chaque plan dure sa réplique entière (ou son action). Plan animé par IA : le clip, puis, si la réplique
         // est plus longue, sa dernière image (bouche synchronisée) jusqu'à la fin de la réplique.
         val segments = mutableListOf<Segment>()
