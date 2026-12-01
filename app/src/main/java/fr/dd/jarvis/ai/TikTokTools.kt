@@ -131,7 +131,7 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                 "fichier" to prop("Nom ou chemin du fichier vidéo fourni dans la conversation, du coffre ou du téléphone. Obligatoire."),
                 "modifications" to prop("Modifications exactes demandées : personnages à remplacer, histoire à modifier, nouvelle fin, suite, univers ou style. Vide = adaptation fidèle de la structure avec personnages originaux."),
                 "duree" to prop("Durée finale en secondes, 20 à 120 (défaut 45)."),
-                "parties" to prop("Nombre de parties/épisodes, 1 à 5 (défaut 1).")
+                "parties" to prop("Nombre de chapitres narratifs à intégrer au même film, 1 à 5 (défaut 1).")
             ), listOf("fichier")),
 
         tool("tiktok_horaires", "TikTok : MEILLEURES HEURES et MEILLEURS JOURS pour publier, calculés sur les vraies dates de publication et les vues de ses vidéos ET de celles de ses concurrents (performance relative à chaque compte, heure de Paris), avec un conseil final."),
@@ -430,14 +430,14 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                 val consigne = "Tu es réalisateur de courts-métrages d’animation. Analyse toute la vidéo de référence : images, scènes, personnages, lieux, actions, cadrages, rythme, voix et histoire. " +
                     "Écris en français un brief narratif précis pour une NOUVELLE vidéo en plusieurs plans. Décris les personnages par leur apparence, vêtements, couleurs et caractère ; donne-leur des noms originaux et garde une identité constante. " +
                     "Décris les lieux, les actions et la progression dramatique. Préserve la structure et l’esprit de la référence, mais ne copie pas les dialogues mot pour mot, les logos, les marques ni les personnages protégés. " +
-                    "Demande utilisateur : $demande. Nombre de parties : $parties ; rédige la partie 1 et propose des pistes pour les suivantes. Durée : $duree secondes. " +
+                    "Demande utilisateur : $demande. Découpe le film en $parties chapitres successifs dans la même vidéo, chacun avec sa mini-accroche et une transition claire. Durée totale : $duree secondes. " +
                     "Réponds uniquement avec le brief narratif, les fiches des personnages originaux et le déroulement scène par scène."
                 val brief = app.llm.gemini.analyserVideo(fichier, consigne)
                 if (brief.isBlank()) return ToolResult("❌ L’analyse vidéo n’a pas fourni de scénario exploitable.")
                 val personnages = Personnages.cites(app, demande).map { it.nom }.takeIf { it.isNotEmpty() }
                 val d = Montage.Demande(sujet = "Adaptation originale d’une vidéo de référence", histoire = brief, dureeS = duree,
                     format = "vertical", musique = "auto", voixOff = "auto", tiktok = true, plans = "images", personnages = personnages, demande = demande)
-                ToolResult("🎬 Vidéo analysée : ${fichier.name}. Recréation lancée en $parties partie(s), avec des personnages temporaires cohérents.\n\n" + Montage.lancer(app, d), direct = true)
+                ToolResult("🎬 Vidéo analysée : ${fichier.name}. Recréation lancée avec $parties chapitre(s), des personnages temporaires cohérents et une apparence conservée entre les scènes.\n\n" + Montage.lancer(app, d), direct = true)
             }
             "tiktok_video_analyser" -> ToolResult(TikTokEtude.analyser(app, a.optString("video").trim()), direct = true)
             "personnage_creer" -> {
