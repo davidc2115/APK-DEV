@@ -424,7 +424,6 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
             }
             "tiktok_video_reprendre" -> {
                 val idProjet = a.optString("projet_id").trim()
-                if (idProjet.isBlank()) return ToolResult("Donne l'identifiant du projet affiché lors de sa mise en pause.")
                 ToolResult(Montage.reprendreHistoire(app, idProjet), direct = true)
             }
             "tiktok_video_recreer" -> {
