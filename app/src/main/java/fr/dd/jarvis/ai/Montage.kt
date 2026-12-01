@@ -289,7 +289,7 @@ object Montage {
         travaux += job
         val plans = ceil(duree / 5.0).toInt()
         val agent = if (app.store.geminiKeys.isNotEmpty()) "l'agent Gemini" else "l'agent IA"
-        if (d.histoire.isNotBlank() && position == 1) return "📖 Histoire lancée : je découpe ton récit en plans (environ ${Histoire.nbPlans(duree)}), " +
+        if (d.histoire.isNotBlank() && position == 1) return "📖 Projet vidéo ${d.projetId} lancé en ${d.chapitres.coerceIn(1, 8)} chapitre(s) : je découpe ton récit en plans (environ ${Histoire.nbPlans(duree)}), " +
             "puis je dessine chaque plan avec tes personnages identiques et je donne à chacun SA voix ; j'anime par IA autant de plans que le quota gratuit " +
             "Hugging Face le permet (celui qui parle parle vraiment, gestes, visage), les autres en images animées (bouche synchronisée sur sa voix, ailes…)" + (if (d.sousTitres) ", avec les sous-titres" else " (sans texte à l'écran — dis « avec sous-titres » si tu en veux)") +
             ". Ça prend plusieurs minutes : résultat ici (suivi dans la notification)."
@@ -1230,6 +1230,8 @@ object Montage {
         if (!horsService) for ((nom, description) in sc.figurants) {
             verifierAnnulation()
             if (description.isBlank()) continue
+            val ficheExistante = File(travail, "figurant_${Personnages.slug(nom)}.jpg").takeIf { it.isFile }
+            if (ficheExistante != null) { referencesFigurants[nom] = ficheExistante; continue }
             val fiche = runCatching {
                 val prompt = "Character design reference for an original animated film character named $nom. $description. " +
                     "Single character only, full body, neutral three-quarter view, clear face, simple plain light background, " +
@@ -1247,7 +1249,11 @@ object Montage {
             throw QuotaHistoireException("quota d'images atteint pendant la création des personnages")
         for ((i, p) in sc.plans.withIndex()) {
             verifierAnnulation()
-            progres("🎨 Plan ${i + 1}/${sc.plans.size} de ton histoire…")
+            val nbChapitres = File(travail, "projet.json").takeIf { it.isFile }?.let {
+                runCatching { org.json.JSONObject(it.readText()).optInt("chapitres", 1) }.getOrNull()
+            }?.coerceIn(1, 8) ?: 1
+            val chapitre = ((i * nbChapitres) / sc.plans.size + 1).coerceAtMost(nbChapitres)
+            progres("🎨 Chapitre $chapitre/$nbChapitres — plan ${i + 1}/${sc.plans.size}…")
             val presents = persos.filter { it.nom in p.personnages }
             val refs = presents.mapNotNull { pr -> File(pr.reference).takeIf { it.isFile } }.take(3).toMutableList()
             val figurantsDuPlan = sc.figurants.keys.filter { nom ->
