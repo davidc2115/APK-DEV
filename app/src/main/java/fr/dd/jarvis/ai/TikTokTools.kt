@@ -299,11 +299,10 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                     // la voix). Jamais d'après les arguments de l'IA : ils contiennent le champ « paroles » lui-même.
                     paroles = a.optString("paroles").trim().takeIf { name != "tiktok_video" || chansonDemandee(derniereDemande()) }.orEmpty(),
                     // TikTok : toujours une voix off, sauf si TU as dit « sans voix » (l'IA la retirait parfois d'elle-même).
-                    voixOff = a.optString("voix_off").ifBlank { "auto" }.let { v ->
-                        if (name == "tiktok_video" && v.trim().lowercase() in setOf("aucune", "non", "false", "sans") &&
-                            !Regex("(?i)sans (voix|narration|commentaire)|pas de voix").containsMatchIn(derniereDemande())) "auto" else v
-                    },
-                    // Texte à l'écran seulement si TU le demandes (l'IA le mettait d'office) ; sans ta phrase, l'argument de l'IA.
+                    // Aucune voix off ajoutée par défaut : uniquement si l’utilisateur la demande explicitement.
+                    voixOff = if (Regex("(?i)voix[- ]?off|narration|commentaire parle|fais[- ]le parler|fais[- ]la parler|avec une voix|dialogue").containsMatchIn(derniereDemande()))
+                        a.optString("voix_off").ifBlank { "auto" }.let { if (it.lowercase() in setOf("aucune", "non", "false", "sans")) "auto" else it }
+                    else "aucune",
                     textes = derniereDemande().let { phrase -> if (phrase.isNotBlank()) texteDemande(phrase) else vrai("textes", false) },
                     sources = a.optString("sources").trim(),
                     garderSon = vrai("garder_son", false),
