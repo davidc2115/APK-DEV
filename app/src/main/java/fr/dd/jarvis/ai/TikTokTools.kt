@@ -42,7 +42,7 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
 
         val NAMES = setOf("tiktok_connexion", "tiktok_deconnexion", "tiktok_profil", "tiktok_mes_videos", "tiktok_analyse", "tiktok_script", "tiktok_video", "video_montage",
             "tiktok_tendances", "tiktok_niche", "tiktok_concurrents", "tiktok_propositions", "tiktok_brouillon", "tiktok_auto",
-            "tiktok_video_recuperer", "tiktok_video_analyser", "tiktok_horaires", "tiktok_idees_concurrents",
+            "tiktok_video_recuperer", "tiktok_video_analyser", "tiktok_video_recreer", "tiktok_horaires", "tiktok_idees_concurrents",
             "personnage_creer", "personnage_chercher", "personnages_liste", "personnage_supprimer", "personnage_proposer", "personnage_choisir", "personnage_avatar", "video_etat")
     }
 
@@ -126,6 +126,14 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                 "brouillon" to prop("« true » pour la renvoyer telle quelle dans les brouillons TikTok du compte (uniquement une vidéo de l'utilisateur)."))),
         tool("tiktok_video_analyser", "TikTok : analyse COMPLÈTE d'UNE vidéo (la sienne ou celle d'un concurrent) : JARVIS la télécharge et l'IA la REGARDE en entier (images, textes à l'écran, voix, musique, rythme), chiffres réels à l'appui (comparés aux vues médianes du compte) : accroche notée, structure, appel à l'action, pourquoi ces résultats, améliorations concrètes (ou mécanismes à reprendre si c'est un concurrent). Pour « analyse ma dernière vidéo », « pourquoi ma vidéo X a marché », « analyse cette vidéo : lien ».",
             mapOf("video" to prop("La vidéo : « la dernière » (défaut), « la plus vue », un numéro, un mot de son titre, ou un lien TikTok (n'importe quel compte)."))),
+        tool("tiktok_video_recreer", "Vidéo : analyse une vidéo fournie, comprend scènes, personnages, lieux, actions, rythme et dialogues, puis lance directement une NOUVELLE version en plusieurs plans. Les personnages peuvent être remplacés par des personnages originaux temporaires non enregistrés ; l'utilisateur peut conserver la structure, modifier légèrement l'histoire, changer la fin ou demander plusieurs parties. Ne reproduis pas à l'identique les dialogues, marques ou personnages protégés : crée une adaptation originale. À utiliser pour « recrée cette vidéo », « inspire-toi de cette vidéo », « change les personnages » ou « modifie un peu l'histoire ». ",
+            mapOf(
+                "fichier" to prop("Nom ou chemin du fichier vidéo fourni dans la conversation, du coffre ou du téléphone. Obligatoire."),
+                "modifications" to prop("Modifications exactes demandées : personnages à remplacer, histoire à modifier, nouvelle fin, suite, univers ou style. Vide = adaptation fidèle de la structure avec personnages originaux."),
+                "duree" to prop("Durée finale en secondes, 20 à 120 (défaut 45)."),
+                "parties" to prop("Nombre de parties/épisodes, 1 à 5 (défaut 1).")
+            ), listOf("fichier")),
+
         tool("tiktok_horaires", "TikTok : MEILLEURES HEURES et MEILLEURS JOURS pour publier, calculés sur les vraies dates de publication et les vues de ses vidéos ET de celles de ses concurrents (performance relative à chaque compte, heure de Paris), avec un conseil final."),
         tool("tiktok_idees_concurrents", "TikTok : repère les vidéos des concurrents qui SURPERFORMENT (bien au-dessus des vues habituelles de leur compte), regarde en entier le contenu des meilleures, en tire les mécanismes qui marchent (accroches, formats, durées, sons…) et propose des idées ORIGINALES adaptées à la niche et au style de l'utilisateur (jamais de copie). Pour « prends des idées chez mes concurrents », « qu'est-ce qui marche chez eux ».",
             mapOf("comptes" to prop("Pseudos ou liens des concurrents, séparés par des virgules (optionnel : ceux enregistrés, ou détectés automatiquement)."),
@@ -410,6 +418,26 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                         "dans le sujet (nouvelle accroche, textes, coupes…) ; pour la renvoyer telle quelle en brouillon : tiktok_brouillon avec fichier=« ${f.name} » ; pour l'analyser en entier : tiktok_video_analyser."
                     else "C'est une vidéo du compte @${v.auteur} (pas celui de l'utilisateur) : elle peut seulement être ANALYSÉE (tiktok_video_analyser) pour s'en inspirer ; " +
                         "ne la monte pas, ne la modifie pas et ne la renvoie pas en brouillon.")
+            }
+            "tiktok_video_recreer" -> {
+                val nom = a.optString("fichier").trim()
+                val fichier = fichierVideo(nom) ?: return ToolResult("❌ Vidéo introuvable : $nom. Vérifie la pièce jointe ou le chemin du fichier.")
+                if (app.store.geminiKeys.none { it.isNotBlank() && !KeyRing.estCleOpenAi(it) })
+                    return ToolResult("❌ Ajoute une clé Gemini dans Réglages › IA pour analyser la vidéo en entier.")
+                val demande = a.optString("modifications").trim().ifBlank { derniereDemande() }
+                val duree = (a.optString("duree").toIntOrNull() ?: 45).coerceIn(20, 120)
+                val parties = (a.optString("parties").toIntOrNull() ?: 1).coerceIn(1, 5)
+                val consigne = "Tu es réalisateur de courts-métrages d’animation. Analyse toute la vidéo de référence : images, scènes, personnages, lieux, actions, cadrages, rythme, voix et histoire. " +
+                    "Écris en français un brief narratif précis pour une NOUVELLE vidéo en plusieurs plans. Décris les personnages par leur apparence, vêtements, couleurs et caractère ; donne-leur des noms originaux et garde une identité constante. " +
+                    "Décris les lieux, les actions et la progression dramatique. Préserve la structure et l’esprit de la référence, mais ne copie pas les dialogues mot pour mot, les logos, les marques ni les personnages protégés. " +
+                    "Demande utilisateur : $demande. Nombre de parties : $parties ; rédige la partie 1 et propose des pistes pour les suivantes. Durée : $duree secondes. " +
+                    "Réponds uniquement avec le brief narratif, les fiches des personnages originaux et le déroulement scène par scène."
+                val brief = app.llm.gemini.analyserVideo(fichier, consigne)
+                if (brief.isBlank()) return ToolResult("❌ L’analyse vidéo n’a pas fourni de scénario exploitable.")
+                val personnages = Personnages.cites(app, demande).map { it.nom }.takeIf { it.isNotEmpty() }
+                val d = Montage.Demande(sujet = "Adaptation originale d’une vidéo de référence", histoire = brief, dureeS = duree,
+                    format = "vertical", musique = "auto", voixOff = "auto", tiktok = true, plans = "images", personnages = personnages, demande = demande)
+                ToolResult("🎬 Vidéo analysée : ${fichier.name}. Recréation lancée en $parties partie(s), avec des personnages temporaires cohérents.\n\n" + Montage.lancer(app, d), direct = true)
             }
             "tiktok_video_analyser" -> ToolResult(TikTokEtude.analyser(app, a.optString("video").trim()), direct = true)
             "personnage_creer" -> {
