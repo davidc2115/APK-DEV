@@ -153,6 +153,10 @@ object GuidageVoiture {
 
     fun coord(v: Double) = String.format(Locale.US, "%.6f", v)
 
+    /** Un écran GPS ouvert ne prouve pas le départ si le téléphone est verrouillé ou l'écran illisible. */
+    internal fun peutSupposerGuidageSansBouton(verrouille: Boolean, accessibiliteActive: Boolean): Boolean =
+        !verrouille && accessibiliteActive
+
     private fun etat(b: Boolean?) = when (b) { true -> "oui"; false -> "NON"; null -> "inconnu" }
 
     /**
@@ -283,12 +287,21 @@ object GuidageVoiture {
                     return "🧭 Itinéraire vers $nom lancé dans $nomAppli."
                 }
             } else {
-                // Aucun bouton « Y aller » à l'écran pendant 12 s : Waze a sauté l'aperçu et guide déjà (sur le téléphone
-                // ou sur l'écran de la voiture). C'est le cas courant ; seul un aperçu resté bloqué mérite une alerte.
+                // Sans bouton de départ, un guidage direct n'est supposé que téléphone déverrouillé et
+                // avec l'accessibilité active. Verrouillé, l'application peut seulement être ouverte derrière
+                // l'écran de verrouillage : son absence de bouton ne prouve donc jamais le départ du guidage.
+                val accessibiliteActive = fr.dd.jarvis.service.JarvisAccessibilityService.instance != null
+                if (!peutSupposerGuidageSansBouton(verrou, accessibiliteActive)) {
+                    journal.noter("voiture", "$nomAppli ouvert sans bouton de départ : guidage NON confirmé" +
+                        " · téléphone verrouillé : ${etat(verrou)} · accessibilité : ${etat(accessibiliteActive)}")
+                    val secours = notifier(app, destination, point, choix)
+                    return "⚠️ $nomAppli a été ouvert pour $nom, mais je ne peux pas confirmer le démarrage du guidage." +
+                        (if (verrou) " Le téléphone est verrouillé : déverrouille-le pour vérifier ou démarrer l'itinéraire." else
+                            " L'accès à l'écran n'est pas disponible pour vérifier le départ.") + " " + phraseSecours(secours)
+                }
                 journal.noter("voiture", "$nomAppli ouvert sans bouton de départ : guidage direct supposé" +
-                    " · téléphone verrouillé : ${etat(verrou)} · écran : ${diagnosticEcran()}")
-                return if (fr.dd.jarvis.service.JarvisAccessibilityService.instance == null) "🧭 Itinéraire vers $nom envoyé à $nomAppli."
-                    else "🧭 Itinéraire vers $nom lancé dans $nomAppli."
+                    " · téléphone déverrouillé · accessibilité active · écran : ${diagnosticEcran()}")
+                return "🧭 Itinéraire vers $nom lancé dans $nomAppli."
             }
             // Ici seulement : le bouton « Y aller » est resté affiché malgré deux appuis.
             journal.noter("voiture", "$nomAppli : aperçu toujours affiché après appui sur « $appui »" +
