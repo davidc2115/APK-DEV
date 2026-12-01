@@ -31,7 +31,9 @@ object LancementFond {
      */
     fun demarrer(ctx: Context, i: Intent): Boolean {
         val app = ctx.applicationContext
-        val intent = i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        // Ne pas imposer CLEAR_TOP : certaines applis (notamment Waze) peuvent alors réutiliser
+        // leur écran d'accueil et ignorer le nouvel intent contenant la destination.
+        val intent = i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val point = if (Build.VERSION.SDK_INT >= 26 && runCatching { Settings.canDrawOverlays(app) }.getOrDefault(false)) afficherPoint(app) else null
         fr.dd.jarvis.voice.JournalVoix.noter("lancement", "${intent.`package` ?: intent.data?.scheme ?: "appli"} : superposition ${if (point != null) "affichée" else "non autorisée"}, " +
             "accessibilité ${if (fr.dd.jarvis.service.JarvisAccessibilityService.instance != null) "active" else "inactive"}")
