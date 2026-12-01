@@ -28,7 +28,7 @@ object Histoire {
     fun demandee(phrase: String, personnagesCites: Int): Boolean {
         val p = phrase.lowercase()
         val motCle = Regex("\\b(histoires?|[ée]pisodes?|courts?[- ]?m[ée]trages?|dessins? anim[ée]s?|dialogues?|répliques?|sc[èe]nes?|saga|conte)\\b").containsMatchIn(p)
-        val repliques = Regex("«[^»]{3,}|\"[^\"]{3,}\"|“[^”]{3,}”").findAll(phrase).count()
+        val repliques = Regex("«[^»]{3,}»|\"[^\"]{3,}\"|“[^”]{3,}”").findAll(phrase).count()
         val creation = Regex("\\b(cr[ée]e|cr[ée]er|fais|faire|raconte|raconter|imagine|imaginer|invente|inventer|produis|produire|adapte|adapter|recr[ée]e|refais|transforme)\\b").containsMatchIn(p)
         val demandePersonnagesLibres = Regex("\\b(personnages?|h[ée]ros|h[ée]ro[ïi]ne|duo|famille|animaux|cr[ée]atures?)\\b").containsMatchIn(p)
         val demandeVideo = Regex("\\b(vid[ée]os?|tiktok|film|[ée]pisode|court[- ]m[ée]trage|dessin anim[ée])\\b").containsMatchIn(p)
