@@ -305,6 +305,26 @@ object Montage {
             (fr.dd.jarvis.work.SuiviTaches.bloquees(app)?.let { "\n$it" } ?: "")
     }
 
+    /** Reprend un projet d'histoire sauvegardé, sans régénérer le scénario ni les images déjà produites. */
+    fun reprendreHistoire(app: JarvisApp, id: String): String {
+        val dossier = File(File(app.filesDir, "projets_histoire"), id.trim())
+        val meta = File(dossier, "projet.json")
+        if (!meta.isFile) return "❌ Aucun projet vidéo en attente avec l'identifiant « $id »."
+        return runCatching {
+            val o = org.json.JSONObject(meta.readText())
+            val personnages = o.optJSONArray("personnages")?.let { a -> (0 until a.length()).map { a.optString(it) } }
+            lancer(app, Demande(
+                sujet = o.optString("titre", "Reprise du projet vidéo"),
+                histoire = o.optString("histoire"),
+                dureeS = o.optInt("dureeS", 45),
+                format = "vertical", musique = o.optString("musique", "auto"), voixOff = "auto",
+                tiktok = true, plans = "images", personnages = personnages,
+                demande = o.optString("demande"), sousTitres = o.optBoolean("sousTitres", false),
+                projetId = id.trim(), chapitres = o.optInt("chapitres", 1)
+            ))
+        }.getOrElse { "❌ Impossible de reprendre le projet vidéo : ${it.message ?: "fichier de sauvegarde illisible"}." }
+    }
+
     private fun notifier(app: JarvisApp, texte: String, enCours: Boolean) {
         if (enCours) {
             etape = texte
