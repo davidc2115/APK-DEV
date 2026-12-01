@@ -41,23 +41,32 @@ class VeilleWorker(private val ctx: Context, params: WorkerParameters) : Corouti
         private const val CANAL = "chantier_jarvis"
     }
 
+    /** Une erreur isolée ne bloque pas la veille, mais une annulation WorkManager doit toujours remonter. */
+    private suspend fun <T> tenterSansMasquerAnnulation(action: suspend () -> T): T? = try {
+        action()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (_: Throwable) {
+        null
+    }
+
     override suspend fun doWork(): Result {
         val app = ctx.applicationContext as JarvisApp
-        runCatching { fr.dd.jarvis.device.Sante.verifier(app) }
-        runCatching { arrivee(app) }
-        runCatching { Depart.verifier(app) }
-        runCatching { Depart.meteo(app) }
-        runCatching { fr.dd.jarvis.device.Routines.surveillerLieu(app) }
-        runCatching { fr.dd.jarvis.device.RappelsLieu.verifier(app) }
-        runCatching { fr.dd.jarvis.device.SilenceRdv.planifier(app) }
-        runCatching { fr.dd.jarvis.hermes.Hermes.surveiller(app) }
-        runCatching { fr.dd.jarvis.device.Anniversaires.verifier(app) }
-        runCatching { fr.dd.jarvis.device.Routines.horaires(app) }
-        runCatching { fr.dd.jarvis.securite.AntiVol.verifierSim(app) }
-        runCatching { Journal.siLHeure(app) }
-        runCatching { fr.dd.jarvis.service.Poignet.assurer(app) }
-        runCatching { fr.dd.jarvis.widget.DragonWidget.majTous(app) }
-        runCatching { fr.dd.jarvis.ai.TikTokPropositions.hebdo(app) }
+        tenterSansMasquerAnnulation { fr.dd.jarvis.device.Sante.verifier(app) }
+        tenterSansMasquerAnnulation { arrivee(app) }
+        tenterSansMasquerAnnulation { Depart.verifier(app) }
+        tenterSansMasquerAnnulation { Depart.meteo(app) }
+        tenterSansMasquerAnnulation { fr.dd.jarvis.device.Routines.surveillerLieu(app) }
+        tenterSansMasquerAnnulation { fr.dd.jarvis.device.RappelsLieu.verifier(app) }
+        tenterSansMasquerAnnulation { fr.dd.jarvis.device.SilenceRdv.planifier(app) }
+        tenterSansMasquerAnnulation { fr.dd.jarvis.hermes.Hermes.surveiller(app) }
+        tenterSansMasquerAnnulation { fr.dd.jarvis.device.Anniversaires.verifier(app) }
+        tenterSansMasquerAnnulation { fr.dd.jarvis.device.Routines.horaires(app) }
+        tenterSansMasquerAnnulation { fr.dd.jarvis.securite.AntiVol.verifierSim(app) }
+        tenterSansMasquerAnnulation { Journal.siLHeure(app) }
+        tenterSansMasquerAnnulation { fr.dd.jarvis.service.Poignet.assurer(app) }
+        tenterSansMasquerAnnulation { fr.dd.jarvis.widget.DragonWidget.majTous(app) }
+        tenterSansMasquerAnnulation { fr.dd.jarvis.ai.TikTokPropositions.hebdo(app) }
         return Result.success()
     }
 

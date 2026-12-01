@@ -153,6 +153,18 @@ object GuidageVoiture {
 
     fun coord(v: Double) = String.format(Locale.US, "%.6f", v)
 
+    /** Un écran GPS ouvert ne prouve pas le départ si le téléphone est verrouillé ou l'écran illisible. */
+    internal fun peutSupposerGuidageSansBouton(verrouille: Boolean, accessibiliteActive: Boolean): Boolean =
+        !verrouille && accessibiliteActive
+
+    /** Si la notification voiture existe, elle est le chemin de démarrage : inutile de demander le déverrouillage du téléphone. */
+    internal fun conseilApresOuvertureSansConfirmation(verrouille: Boolean, notificationVoiture: Boolean): String =
+        when {
+            notificationVoiture -> "Android Auto est connecté : touche la notification « Itinéraire » sur l'écran de la voiture pour démarrer le guidage. Tu n'as pas besoin de déverrouiller le téléphone."
+            verrouille -> "Le téléphone est verrouillé : déverrouille-le pour vérifier ou démarrer l'itinéraire."
+            else -> "L'accès à l'écran n'est pas disponible pour vérifier le départ."
+        }
+
     private fun etat(b: Boolean?) = when (b) { true -> "oui"; false -> "NON"; null -> "inconnu" }
 
     /**
@@ -227,11 +239,11 @@ object GuidageVoiture {
                 }
                 false -> {
                     journal.noter("voiture", "itinéraire transmis à Android Auto vers $nom ; aucun signal de confirmation remonté au téléphone (état écran voiture non exposé)")
-                    return "🧭 Itinéraire transmis à Android Auto vers $nom. L'état du guidage sur l'écran de la voiture ne remonte pas à JARVIS sur cet appareil ; vérifie que Waze ou Google Maps affiche bien la destination. Je ne relance pas une deuxième navigation sur le téléphone."
+                    return "🧭 Itinéraire transmis à Android Auto vers $nom. Si Waze affiche l'aperçu, touche « Y aller » ou « Démarrer » sur l'écran de la voiture : Android Auto ne permet pas à JARVIS de valider ce bouton à ta place. Je ne lance pas une deuxième navigation sur le téléphone."
                 }
                 null -> {
                     journal.noter("voiture", "itinéraire transmis à Android Auto vers $nom ; confirmation non exposée par le système")
-                    return "🧭 Itinéraire transmis à Android Auto vers $nom. Android Auto ne communique pas à JARVIS l'état du guidage sur l'écran de la voiture ; vérifie simplement que la destination s'affiche. Je ne lance pas de deuxième navigation sur le téléphone."
+                    return "🧭 Itinéraire transmis à Android Auto vers $nom. Si Waze affiche l'aperçu, touche « Y aller » ou « Démarrer » sur l'écran de la voiture : Android Auto ne permet pas à JARVIS de valider ce bouton à ta place. Je ne lance pas de deuxième navigation sur le téléphone."
                 }
             }
         } else echecs += "JARVIS n'a pas de contexte écran Android Auto ; tentative via le téléphone"
@@ -283,12 +295,21 @@ object GuidageVoiture {
                     return "🧭 Itinéraire vers $nom lancé dans $nomAppli."
                 }
             } else {
-                // Aucun bouton « Y aller » à l'écran pendant 12 s : Waze a sauté l'aperçu et guide déjà (sur le téléphone
-                // ou sur l'écran de la voiture). C'est le cas courant ; seul un aperçu resté bloqué mérite une alerte.
+                // Sans bouton de départ, un guidage direct n'est supposé que téléphone déverrouillé et
+                // avec l'accessibilité active. Verrouillé, l'application peut seulement être ouverte derrière
+                // l'écran de verrouillage : son absence de bouton ne prouve donc jamais le départ du guidage.
+                val accessibiliteActive = fr.dd.jarvis.service.JarvisAccessibilityService.instance != null
+                if (!peutSupposerGuidageSansBouton(verrou, accessibiliteActive)) {
+                    journal.noter("voiture", "$nomAppli ouvert sans bouton de départ : guidage NON confirmé" +
+                        " · téléphone verrouillé : ${etat(verrou)} · accessibilité : ${etat(accessibiliteActive)}")
+                    val secours = notifier(app, destination, point, choix)
+                    return (if (secours) "🧭 " else "⚠️ ") +
+                        "$nomAppli a été ouvert pour $nom, mais je ne peux pas confirmer le démarrage du guidage. " +
+                        conseilApresOuvertureSansConfirmation(verrou, secours) + " " + phraseSecours(secours)
+                }
                 journal.noter("voiture", "$nomAppli ouvert sans bouton de départ : guidage direct supposé" +
-                    " · téléphone verrouillé : ${etat(verrou)} · écran : ${diagnosticEcran()}")
-                return if (fr.dd.jarvis.service.JarvisAccessibilityService.instance == null) "🧭 Itinéraire vers $nom envoyé à $nomAppli."
-                    else "🧭 Itinéraire vers $nom lancé dans $nomAppli."
+                    " · téléphone déverrouillé · accessibilité active · écran : ${diagnosticEcran()}")
+                return "🧭 Itinéraire vers $nom lancé dans $nomAppli."
             }
             // Ici seulement : le bouton « Y aller » est resté affiché malgré deux appuis.
             journal.noter("voiture", "$nomAppli : aperçu toujours affiché après appui sur « $appui »" +
@@ -396,7 +417,7 @@ object GuidageVoiture {
         runCatching {
             val a = appli.lowercase()
             val uri = when {
-                a.contains("waze") -> if (point != null) "waze://?ll=${coord(point.first)},${coord(point.second)}&navigate=yes" else "waze://?q=" + Uri.encode(destination) + "&navigate=yes"
+                a.contains("waze") -> if (point != null) "https://waze.com/ul?ll=${coord(point.first)},${coord(point.second)}&navigate=yes" else "https://waze.com/ul?q=" + Uri.encode(destination) + "&navigate=yes"
                 else -> "google.navigation:q=" + (point?.let { "${coord(it.first)},${coord(it.second)}" } ?: Uri.encode(destination))
             }
             val i = Intent(Intent.ACTION_VIEW, Uri.parse(uri)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
