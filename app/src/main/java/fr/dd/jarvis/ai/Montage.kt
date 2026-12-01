@@ -1068,7 +1068,11 @@ object Montage {
         }
         val voixDe = Histoire.voix(sc, persos)
         val repliques = synthetiserRepliques(app, sc, persos, voixDe, travail, echecs, progres)
-        val images = dessinerPlans(app, sc, persos, travail, vertical, echecs, progres)
+        val images = try {
+            dessinerPlans(app, sc, persos, travail, vertical, echecs, progres)
+        } catch (e: QuotaHistoireException) {
+            return "⏸️ Projet vidéo sauvegardé (${d.projetId}). ${e.message}. ${sc.plans.size} plans prévus, les images déjà créées sont conservées. Quand le quota est revenu, dis « reprends le projet vidéo ${d.projetId} » ; je continuerai sans refaire le scénario ni les images terminées."
+        }
         if (images.all { it == null }) {
             travail.deleteRecursively()
             return "❌ Aucune image de ton histoire n'a pu être dessinée :\n- " + regrouper(echecs).joinToString("\n- ")
@@ -1121,6 +1125,8 @@ object Montage {
             avatar = false, nomAvatar = persos.joinToString(" et ") { it.nom }, credits = emptyList(), echecs = echecs, animees = clips.size,
             travail = travail, largeur = largeur, hauteur = hauteur, vertical = vertical), progres)
     }
+
+    private class QuotaHistoireException(message: String) : Exception(message)
 
     private fun serialiserScenario(sc: Histoire.Scenario): String {
         val lieux = org.json.JSONObject().apply { sc.lieux.forEach { (k, v) -> put(k, v) } }
@@ -1211,9 +1217,14 @@ object Montage {
                 val image = ImageGen.generate(app, sansPersonnagesProteges(prompt), "flux-2-klein-4b", 768, 1024,
                     huggingFace = false, coffre = false).first
                 ImageGen.reference(image, File(travail, "figurant_${Personnages.slug(nom)}.jpg"))
-            }.onFailure { echecs += "référence du personnage temporaire $nom : ${it.message?.take(120)}" }.getOrNull()
+            }.onFailure {
+                echecs += "référence du personnage temporaire $nom : ${it.message?.take(120)}"
+                if (ImageGen.cloudflareHorsService(app)) horsService = true
+            }.getOrNull()
             if (fiche != null) referencesFigurants[nom] = fiche
         }
+        if (horsService && sc.figurants.isNotEmpty() && referencesFigurants.size < sc.figurants.size)
+            throw QuotaHistoireException("quota d'images atteint pendant la création des personnages")
         for ((i, p) in sc.plans.withIndex()) {
             verifierAnnulation()
             progres("🎨 Plan ${i + 1}/${sc.plans.size} de ton histoire…")
@@ -1236,8 +1247,9 @@ object Montage {
             val prompt = sansPersonnagesProteges(Histoire.prompt(sc, p, persos, vertical, decor))
             suspend fun dessiner(pr: String): File = ImageGen.generate(app, pr, "flux-2-klein-4b", w, h, huggingFace = refs.isEmpty(), references = refs,
                 coffre = false, referencesObligatoires = refs.isNotEmpty()).first
-            var f: File? = null
-            if (!horsService) {
+            val fichierPlan = File(travail, "plan_${i + 1}.jpg")
+            var f: File? = fichierPlan.takeIf { it.isFile }
+            if (f == null && !horsService) {
                 f = runCatching { dessiner(prompt) }.recoverCatching { e ->
                     // Refus du filtre : la même scène décrite plus sobrement.
                     if (ImageGen.refusFiltre(e.message.orEmpty())) dessiner("Frame of an animated short film. ${sc.style}. " +
@@ -1246,7 +1258,9 @@ object Montage {
                 }.onFailure { e ->
                     if (ImageGen.cloudflareHorsService(app)) { horsService = true; echecs += "images de l'histoire : ${e.message?.take(220)}" }
                     else echecs += "image ${i + 1} : ${e.message?.take(160)}"
-                }.getOrNull()
+                }.getOrNull()?.also { image ->
+                    ImageGen.reference(image, fichierPlan)
+                }
                 // Un personnage en double (clone au second plan) ou collé sans s'intégrer au décor : un second essai, plus strict.
                 if (f != null && Personnages.planRate(app, f, p.personnages) == true) {
                     val strict = sansPersonnagesProteges(Histoire.prompt(sc, p, persos, vertical, decor, strict = true))
@@ -1264,6 +1278,8 @@ object Montage {
             if (f == null) f = parLieu[p.lieu] ?: out.lastOrNull { it != null } ?: presents.firstNotNullOfOrNull { pr -> File(pr.image).takeIf { it.isFile } }
             if (f != null) parLieu[p.lieu] = f
             out += f
+            if (horsService && i < sc.plans.lastIndex)
+                throw QuotaHistoireException("quota d'images atteint après le plan ${i + 1}")
         }
         if (ratees > 0) echecs += "$ratees plan${if (ratees > 1) "s" else ""} où un personnage reste peu ressemblant malgré un second essai"
         if (clones > 0) echecs += "$clones plan${if (clones > 1) "s" else ""} où un personnage reste dessiné en double malgré un second essai"
