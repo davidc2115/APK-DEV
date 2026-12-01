@@ -239,11 +239,11 @@ object GuidageVoiture {
                 }
                 false -> {
                     journal.noter("voiture", "itinéraire transmis à Android Auto vers $nom ; aucun signal de confirmation remonté au téléphone (état écran voiture non exposé)")
-                    return "🧭 Itinéraire transmis à Android Auto vers $nom. L'état du guidage sur l'écran de la voiture ne remonte pas à JARVIS sur cet appareil ; vérifie que Waze ou Google Maps affiche bien la destination. Je ne relance pas une deuxième navigation sur le téléphone."
+                    return "🧭 Itinéraire transmis à Android Auto vers $nom. Si Waze affiche l'aperçu, touche « Y aller » ou « Démarrer » sur l'écran de la voiture : Android Auto ne permet pas à JARVIS de valider ce bouton à ta place. Je ne lance pas une deuxième navigation sur le téléphone."
                 }
                 null -> {
                     journal.noter("voiture", "itinéraire transmis à Android Auto vers $nom ; confirmation non exposée par le système")
-                    return "🧭 Itinéraire transmis à Android Auto vers $nom. Android Auto ne communique pas à JARVIS l'état du guidage sur l'écran de la voiture ; vérifie simplement que la destination s'affiche. Je ne lance pas de deuxième navigation sur le téléphone."
+                    return "🧭 Itinéraire transmis à Android Auto vers $nom. Si Waze affiche l'aperçu, touche « Y aller » ou « Démarrer » sur l'écran de la voiture : Android Auto ne permet pas à JARVIS de valider ce bouton à ta place. Je ne lance pas de deuxième navigation sur le téléphone."
                 }
             }
         } else echecs += "JARVIS n'a pas de contexte écran Android Auto ; tentative via le téléphone"
