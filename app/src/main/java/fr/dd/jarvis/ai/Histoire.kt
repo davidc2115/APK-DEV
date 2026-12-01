@@ -27,10 +27,17 @@ object Histoire {
      */
     fun demandee(phrase: String, personnagesCites: Int): Boolean {
         val p = phrase.lowercase()
-        val motCle = Regex("\\b(histoires?|[ée]pisodes?|courts?[- ]?m[ée]trages?|dessins? anim[ée]s?|dialogues?|r[ée]pliques?|sc[èe]nes?|saga|conte)\\b").containsMatchIn(p)
-        val repliques = Regex("«[^»]{3,}»|\"[^\"]{3,}\"|“[^”]{3,}”").findAll(phrase).count()
+        val motCle = Regex("\\b(histoires?|[ée]pisodes?|courts?[- ]?m[ée]trages?|dessins? anim[ée]s?|dialogues?|répliques?|sc[èe]nes?|saga|conte)\\b").containsMatchIn(p)
+        val repliques = Regex("«[^»]{3,}|\"[^\"]{3,}\"|“[^”]{3,}”").findAll(phrase).count()
+        val creation = Regex("\\b(cr[ée]e|cr[ée]er|fais|faire|raconte|raconter|imagine|imaginer|invente|inventer|produis|produire|adapte|adapter|recr[ée]e|refais|transforme)\\b").containsMatchIn(p)
+        val demandePersonnagesLibres = Regex("\\b(personnages?|h[ée]ros|h[ée]ro[ïi]ne|duo|famille|animaux|cr[ée]atures?)\\b").containsMatchIn(p)
+        val demandeVideo = Regex("\\b(vid[ée]os?|tiktok|film|[ée]pisode|court[- ]m[ée]trage|dessin anim[ée])\\b").containsMatchIn(p)
+        // Une histoire avec des personnages inventés est un vrai mode histoire même si aucun personnage du catalogue
+        // n'est cité. Les simples sujets documentaires (« histoire de France ») restent des vidéos classiques.
+        val histoireLibre = creation && motCle && (demandePersonnagesLibres || repliques >= 1 || demandeVideo)
         return personnagesCites > 0 && (motCle || repliques >= 2) ||
-            Regex("\\b([ée]pisodes?|courts?[- ]?m[ée]trages?)\\b").containsMatchIn(p) && repliques >= 1
+            Regex("\\b([ée]pisodes?|courts?[- ]?m[ée]trages?)\\b").containsMatchIn(p) && repliques >= 1 ||
+            histoireLibre
     }
 
     /** Nombre de plans visé pour [dureeS] secondes (un plan toutes les ~3,5 s, de 6 à 20). */
@@ -45,7 +52,8 @@ L'utilisateur te donne une HISTOIRE : adapte-la fidèlement en une suite de PLAN
 
 PERSONNAGES ENREGISTRÉS (écris EXACTEMENT ces noms ; leur apparence ne change jamais d'un plan à l'autre) :
 ${personnages.joinToString("\n") { "- ${it.nom} : ${it.description.take(260)}" }.ifBlank { "(aucun : invente les personnages dont l'histoire a besoin, dans « figurants »)" }}
-Personnages secondaires (serveur, passant, voisin…) : invente-les si l'histoire en a besoin, décris leur apparence en anglais dans « figurants » (même style que le film) ; ils peuvent parler.
+PERSONNAGES ORIGINAUX NON ENREGISTRÉS : si l'utilisateur n'a nommé aucun personnage du catalogue, invente les personnages PRINCIPAUX nécessaires à l'histoire. Décris chacun en anglais dans « figurants » (même style que le film), avec une apparence distinctive et précise. Réutilise exactement le même nom et la même apparence dans tous les plans ; ils peuvent parler et auront chacun une voix différente.
+Personnages secondaires (serveur, passant, voisin…) : invente-les aussi si nécessaire, avec une description visuelle dans « figurants ».
 
 RÈGLES
 - Environ ${nbPlans(dureeS)} plans pour ~$dureeS s ; chaque plan dure 2 à 5 s.
@@ -54,7 +62,7 @@ RÈGLES
 - Les personnages parlent presque tout le temps : au plus un plan sur cinq sans parole (« parle »: "", « replique »: ""), et il dure 2 s au plus. Une action longue (examiner la terre, marcher…) est COMMENTÉE par celui qui la fait (« Regarde ce que j'ai trouvé ! »). « action »: true quand quelque chose bouge vraiment (courir, tomber, voler, manger…).
 - Découpage de VRAI film : alterne plans larges (action, les deux personnages), plans moyens et champ / contrechamp pendant un dialogue (celui qui parle cadré en plan rapproché, l'autre de dos ou de profil au bord de l'image, ou absent).
 - « visuel » EN ANGLAIS : qui est dans le plan (par son nom), ce qu'il fait, son expression, le cadrage (close-up, medium shot, wide shot), l'angle et un mouvement visible (gestes, marche, vent dans les cheveux…). Chaque personnage n'apparaît qu'UNE fois dans l'image. Celui qui parle est tourné vers la caméra ou de trois quarts, visage bien visible et grand, BOUCHE FERMÉE (sa bouche est animée ensuite). Jamais de texte dans l'image.
-- « personnages » : les personnages ENREGISTRÉS visibles dans le plan.
+- « personnages » : les personnages ENREGISTRÉS visibles dans le plan. Les personnages inventés sont nommés dans « visuel » et « parle » ; leur fiche reste dans « figurants ».
 - « lieu » : identifiant court ; tous les plans d'un même lieu ont le même identifiant (même décor). Décris chaque lieu une seule fois dans « lieux », en anglais (décor, époque, lumière, couleurs).
 - « style » EN ANGLAIS : un seul rendu pour tout le film (ex. « $STYLE_DEFAUT »).
 - « voix » : pour chaque personnage qui parle (et "$NARRATEUR" s'il parle), une voix de cette liste ; des voix DIFFÉRENTES pour des personnages différents, assorties à leur âge et leur caractère :
@@ -182,7 +190,7 @@ Réponds UNIQUEMENT par ce JSON :
             append("Frame of an animated short film. ${sc.style}. ")
             sc.lieux[p.lieu]?.takeIf { it.isNotBlank() }?.let { append("Place: $it. ") }
             append(Personnages.decrire(p.visuel, presents)).append(". ")
-            if (presents.isNotEmpty()) append("The characters from the reference images must look EXACTLY the same (species, body shape, face, colours, clothes, accessories). ")
+            if (noms.isNotEmpty()) append("Every character with a generated reference image must look EXACTLY the same in this shot (species, body shape, face, colours, clothes, accessories). ")
             when (decor) {
                 Decor.VIDE -> append("The last reference image is the EMPTY decor of this place: set the scene in exactly this decor (same layout, colours and lighting), with a camera angle that fits the action. ")
                 Decor.PLAN_PRECEDENT -> append("The last reference image is a previous shot of the same place: reuse ONLY its decor, colours and lighting with a NEW camera angle; " +
