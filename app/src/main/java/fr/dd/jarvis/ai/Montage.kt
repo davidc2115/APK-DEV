@@ -244,8 +244,12 @@ object Montage {
             demandeInitiale.copy(projetId = java.util.UUID.randomUUID().toString().take(12), chapitres = demandeInitiale.chapitres.coerceIn(1, 8))
         else demandeInitiale
         val sansIa = !ImageToVideoGen.disponible(app) && !HfJetons.configure(app) && !VideoProviderGen.disponible(app)
-        if (sansIa && d.sources.isBlank() && !Stock.disponible(app))
+        // Une histoire peut être montée à partir d'images fixes : le quota vidéo ne doit pas bloquer
+        // la génération des images ni l'assemblage du film.
+        if (sansIa && d.sources.isBlank() && !Stock.disponible(app) && d.histoire.isBlank())
             return "❌ Pour créer des plans vidéo, configure Hugging Face, Gemini (si quota vidéo disponible) ou Dreamina dans Réglages › IA › Images & vidéo — ou donne-moi des vidéos/images existantes à monter (paramètre sources)."
+        if (d.histoire.isNotBlank() && !ImageGen.disponible(app))
+            return "❌ Le quota vidéo n'est pas nécessaire pour une histoire en images fixes, mais aucun générateur d'images n'est disponible. Configure un compte Cloudflare ou un jeton Hugging Face dans Réglages › IA › Images & vidéo."
         val duree = d.dureeS.coerceIn(5, 180)
         val n = d.nombre.coerceIn(1, 5)
         // Position dans la file : montages en attente + celui en cours.
@@ -1081,6 +1085,16 @@ object Montage {
         var d = d0.copy(style = "", signature = "", suitLaChaine = false, textes = false)
         val echecs = mutableListOf<String>()
         val persos = personnagesDe(app, d)
+        // Si l'utilisateur parle de « cette image », récupère la pièce jointe récente et l'utilise
+        // comme source visuelle ; le scénario est aussi nourri par une analyse Gemini de cette image.
+        val imageReference = imageReferenceHistoire(app, d, travail)
+        if (imageReference != null) {
+            progres("🖼️ Analyse de l'image fournie…")
+            val description = analyserImageHistoire(app, imageReference)
+            if (description.isNotBlank()) d = d.copy(histoire = d.histoire +
+                "\n\nSOURCE VISUELLE À RESPECTER — image fournie par l'utilisateur :\n" + description.take(5000) +
+                "\nConstruis l'histoire à partir de ce qui est réellement visible dans cette image ; conserve les personnages et leur apparence.")
+        }
         progres("✍️ Découpage de ton histoire en plans…")
         val fichierScenario = File(travail, "scenario.json")
         val sc = (if (fichierScenario.isFile) Histoire.lire(fichierScenario.readText(), persos) else null)
@@ -1098,7 +1112,7 @@ object Montage {
         val voixDe = Histoire.voix(sc, persos)
         val repliques = synthetiserRepliques(app, sc, persos, voixDe, travail, echecs, progres)
         val images = try {
-            dessinerPlans(app, d, sc, persos, travail, vertical, echecs, progres)
+            dessinerPlans(app, d, sc, persos, travail, vertical, imageReference, echecs, progres)
         } catch (e: QuotaHistoireException) {
             return "⏸️ Projet vidéo sauvegardé (${d.projetId}). ${e.message}. ${sc.plans.size} plans prévus, les images déjà créées sont conservées. Quand le quota est revenu, dis « reprends le projet vidéo ${d.projetId} » ; je continuerai sans refaire le scénario ni les images terminées."
         }
@@ -1238,6 +1252,41 @@ object Montage {
         return out
     }
 
+    /** Image jointe explicitement évoquée par l'utilisateur, ou image nommée dans les sources. */
+    private fun imageReferenceHistoire(app: JarvisApp, d: Demande, travail: File): File? {
+        val nommee = resoudreSources(app, d.sources, travail).firstOrNull { it.second }?.first
+        if (nommee != null) return nommee
+        val demandeImage = Regex("(?i)\\b(image|photo|photographie|illustration|dessin|capture)\\b|à partir de cette image|depuis cette photo")
+            .containsMatchIn(d.demande)
+        if (!demandeImage) return null
+        return DocumentStore.piecesJointes(app).firstOrNull { it.isFile && it.extension.lowercase() in IMAGE }
+            ?: DocumentStore.files(app).firstOrNull { it.isFile && it.extension.lowercase() in IMAGE }
+    }
+
+    /** Comprend le contenu de l'image pour que l'histoire parte réellement de ce qu'elle montre. */
+    private suspend fun analyserImageHistoire(app: JarvisApp, image: File): String = withContext(Dispatchers.IO) {
+        if (app.store.geminiKeys.none { it.isNotBlank() }) return@withContext ""
+        val bitmap = runCatching { android.graphics.BitmapFactory.decodeFile(image.absolutePath) }.getOrNull()
+            ?: return@withContext ""
+        val octets = runCatching {
+            val e = 1280f / max(bitmap.width, bitmap.height)
+            val reduite = if (e < 1f) Bitmap.createScaledBitmap(bitmap, max(1, (bitmap.width * e).toInt()), max(1, (bitmap.height * e).toInt()), true) else bitmap
+            val bytes = java.io.ByteArrayOutputStream().also { reduite.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+            if (reduite !== bitmap) reduite.recycle()
+            bytes
+        }.getOrNull()
+        bitmap.recycle()
+        if (octets == null) return@withContext ""
+        runCatching {
+            app.llm.gemini.visionJson(
+                "Tu analyses une image pour préparer un court-métrage TikTok. Décris uniquement ce qui est réellement visible, sans inventer.",
+                octets, "image/jpeg",
+                "Décris précisément les personnages ou sujets visibles, leur apparence, leurs vêtements, leur posture, leurs expressions, les objets, le décor, les couleurs et l'ambiance. " +
+                    "Puis propose une situation de départ et des pistes d'histoire cohérentes avec cette image. Réponds en français, sans supposer d'éléments invisibles."
+            )
+        }.getOrDefault("")
+    }
+
     /**
      * Une image par plan : tes personnages en images de référence (identiques) et le DÉCOR VIDE du lieu (dessiné une fois
      * par lieu, sans personnage) en référence de décor — le plan précédent, qui contient déjà les personnages, faisait
@@ -1245,7 +1294,7 @@ object Montage {
      * précédente du même lieu (ou sa fiche).
      */
     private suspend fun dessinerPlans(app: JarvisApp, d: Demande, sc: Histoire.Scenario, persos: List<Personnages.Personnage>, travail: File, vertical: Boolean,
-                                      echecs: MutableList<String>, progres: (String) -> Unit): List<File?> {
+                                      imageReference: File?, echecs: MutableList<String>, progres: (String) -> Unit): List<File?> {
         val (w, h) = if (vertical) 768 to 1344 else 1344 to 768
         val parLieu = HashMap<String, File>()
         val decors = HashMap<String, File?>()
@@ -1284,7 +1333,12 @@ object Montage {
             val chapitre = ((i * nbChapitres) / sc.plans.size + 1).coerceAtMost(nbChapitres)
             progres("🎨 Chapitre $chapitre/$nbChapitres — plan ${i + 1}/${sc.plans.size}…")
             val presents = persos.filter { it.nom in p.personnages }
-            val refs = presents.mapNotNull { pr -> File(pr.reference).takeIf { it.isFile } }.take(3).toMutableList()
+            val refs = mutableListOf<File>()
+            imageReference?.let { source ->
+                refs += ImageGen.reference(source, File(travail, "image_reference.jpg")) ?: source
+            }
+            refs += presents.mapNotNull { pr -> File(pr.reference).takeIf { it.isFile } }
+            while (refs.size > 3) refs.removeAt(refs.lastIndex)
             val figurantsDuPlan = sc.figurants.keys.filter { nom ->
                 nom == p.parle || Regex("(?i)\\b${Regex.escape(nom)}\\b").containsMatchIn(p.visuel)
             }
