@@ -575,7 +575,7 @@ RÈGLES
         fun essai(pas: Int): File {
             val data = Gradio.donnees(ps, mapOf("source_audio_path" to Gradio.envoyer(SEED_VC, token, source, mime(source)),
                 "target_audio_path" to Gradio.envoyer(SEED_VC, token, reference, "audio/wav"), "diffusion_steps" to pas, "length_adjust" to 1.0,
-                "inference_cfg_rate" to 0.7, "f0_condition" to true, "auto_f0_adjust" to false, "pitch_shift" to octave))
+                "inference_cfg_rate" to 0.7, "f0_condition" to true, "auto_f0_adjust" to true, "pitch_shift" to octave))
             val s = Gradio.appeler(SEED_VC, point, data, token)
             // La version complète (n° 1) : le flux (n° 0) et les morceaux vus pendant le calcul sont partiels.
             val url = s.son(SEED_VC, 1..1) ?: s.son(SEED_VC, 0..0) ?: throw ApiException(0, "Seed-VC n'a rendu aucune voix")
