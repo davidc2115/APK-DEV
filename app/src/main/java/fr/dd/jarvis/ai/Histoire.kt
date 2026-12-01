@@ -46,7 +46,7 @@ object Histoire {
     /** Voix proposées au scénariste : celles du catalogue de JARVIS, avec leur caractère. */
     private fun catalogueVoix() = VoixNaturelle.PERSONNAGES.joinToString("\n") { "- ${it.voix} : ${it.nom} (${it.groupe.lowercase()})" }
 
-    fun consigne(personnages: List<Personnages.Personnage>, dureeS: Int): String = """
+    fun consigne(personnages: List<Personnages.Personnage>, dureeS: Int, referenceFidele: Boolean = false): String = """
 Tu es scénariste et réalisateur de courts-métrages d'animation pour TikTok : rendu de film d'animation 3D, personnages très expressifs, dialogues vivants et drôles, rythme rapide.
 L'utilisateur te donne une HISTOIRE : adapte-la fidèlement en une suite de PLANS, comme le découpage d'un vrai court-métrage, sans en changer le sens ni la fin.
 
@@ -59,7 +59,7 @@ RÈGLES
 - Environ ${nbPlans(dureeS)} plans pour ~$dureeS s ; chaque plan dure 2 à 5 s.
 - Premier plan = accroche (situation intrigante ou drôle dès la 1re seconde), tension qui monte, chute ou rebondissement à la fin.
 - Une seule voix par plan : « parle » = le nom de celui qui parle, « replique » = ce qu'il dit, en français oral et naturel, 3 à 12 mots, avec de l'émotion (une réplique plus longue = DEUX plans qui se suivent : la première moitié, puis la suite dans un autre cadrage). Pas de narration descriptive ; « parle »: "$NARRATEUR" seulement si c'est indispensable.
-- Les personnages parlent presque tout le temps : au plus un plan sur cinq sans parole (« parle »: "", « replique »: ""), et il dure 2 s au plus. Une action longue (examiner la terre, marcher…) est COMMENTÉE par celui qui la fait (« Regarde ce que j'ai trouvé ! »). « action »: true quand quelque chose bouge vraiment (courir, tomber, voler, manger…).
+- ${if (referenceFidele) "Respecte la vidéo source : si aucune parole n’y est audible, tous les champs « parle » et « replique » restent vides ; n’invente aucune voix, narration, commentaire ou chant. Si des paroles sont audibles, ne conserve que celles présentes dans la scène correspondante, sans en ajouter." else "Les personnages parlent presque tout le temps : au plus un plan sur cinq sans parole (« parle »: \"\", « replique »: \"\"), et il dure 2 s au plus. Une action longue est commentée par celui qui la fait."}
 - Découpage de VRAI film : alterne plans larges (action, les deux personnages), plans moyens et champ / contrechamp pendant un dialogue (celui qui parle cadré en plan rapproché, l'autre de dos ou de profil au bord de l'image, ou absent).
 - « visuel » EN ANGLAIS : qui est dans le plan (par son nom), ce qu'il fait, son expression, le cadrage (close-up, medium shot, wide shot), l'angle et un mouvement visible (gestes, marche, vent dans les cheveux…). Chaque personnage n'apparaît qu'UNE fois dans l'image. Celui qui parle est tourné vers la caméra ou de trois quarts, visage bien visible et grand, BOUCHE FERMÉE (sa bouche est animée ensuite). Jamais de texte dans l'image.
 - « personnages » : les personnages ENREGISTRÉS visibles dans le plan. Les personnages inventés sont nommés dans « visuel » et « parle » ; leur fiche reste dans « figurants ».
