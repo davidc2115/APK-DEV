@@ -181,7 +181,7 @@ Réponds UNIQUEMENT par ce JSON :
      * Prompt de l'image d'un plan : style du film, lieu, action, et apparence exacte des personnages présents — chacun
      * UNE seule fois (un plan précédent donné en référence de décor faisait apparaître des clones : deux Bluet…).
      */
-    fun prompt(sc: Scenario, p: Plan, personnages: List<Personnages.Personnage>, vertical: Boolean, decor: Decor, strict: Boolean = false, apparenceAdulte: Boolean = false): String {
+    fun prompt(sc: Scenario, p: Plan, personnages: List<Personnages.Personnage>, vertical: Boolean, decor: Decor, strict: Boolean = false, transformationDemandee: String = ""): String {
         val presents = personnages.filter { it.nom in p.personnages }
         val figurants = sc.figurants.filterKeys { Regex("(?i)\\b${Regex.escape(it)}\\b").containsMatchIn(p.visuel) || it == p.parle }
         val noms = (presents.map { it.nom } + figurants.keys).distinct()
@@ -190,7 +190,7 @@ Réponds UNIQUEMENT par ce JSON :
             append("Frame of an animated short film. ${sc.style}. ")
             sc.lieux[p.lieu]?.takeIf { it.isNotBlank() }?.let { append("Place: $it. ") }
             append(Personnages.decrire(p.visuel, presents)).append(". ")
-            if (noms.isNotEmpty()) append(if (apparenceAdulte) "Preserve each character's recognizable identity, species, distinctive facial features, colours and clothing. Make the characters look only slightly more mature and adult through subtle facial maturity; do not redesign them, change their role, personality or relationships. " else "Every character with a generated reference image must look EXACTLY the same in this shot (species, body shape, face, colours, clothes, accessories). ")
+            if (noms.isNotEmpty()) append(if (transformationDemandee.isNotBlank()) "Apply ONLY the user-requested visual transformation, exactly as specified here: ${transformationDemandee.take(500)}. Change only the visual attributes explicitly named in that request; do not infer or add any other transformation. Keep every unmentioned character attribute, identity cues, role, personality, relationships, pose, action and the entire scene unchanged. Apply the same requested transformation consistently to this character in every shot. " else "Every character with a generated reference image must look EXACTLY the same in this shot (species, body shape, face, colours, clothes, accessories). ")
             when (decor) {
                 Decor.VIDE -> append("The last reference image is the EMPTY decor of this place: set the scene in exactly this decor (same layout, colours and lighting), with a camera angle that fits the action. ")
                 Decor.PLAN_PRECEDENT -> append("The last reference image is a previous shot of the same place: reuse ONLY its decor, colours and lighting with a NEW camera angle; " +
