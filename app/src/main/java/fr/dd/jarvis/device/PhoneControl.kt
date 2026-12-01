@@ -618,8 +618,11 @@ class PhoneControl(private val ctx: Context) {
     /** Lance une URI GPS vers le paquet choisi, sans passer par am start qui pouvait annoncer un faux succès. */
     private fun ouvrirNavigation(uri: String, paquet: String, nom: String, destination: String): String {
         if (!installed(paquet)) return "❌ $nom n'est pas installé sur ce téléphone."
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uri)).setPackage(paquet)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        // Waze peut déjà être au premier plan / dans sa tâche existante : CLEAR_TOP peut réafficher
+        // son écran d'accueil au lieu de traiter le nouveau deep link. On conserve ce drapeau pour les autres GPS.
+        val flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+            (if (paquet == "com.waze") 0 else Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uri)).setPackage(paquet).addFlags(flags)
         val resolu = runCatching {
             ctx.packageManager.resolveActivity(intent, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY) != null
         }.getOrDefault(false)
@@ -637,7 +640,14 @@ class PhoneControl(private val ctx: Context) {
         val m = when (mode.trim().lowercase()) { "marche", "a pied", "à pied", "walking", "w" -> "w"; "velo", "vélo", "bicycling", "b" -> "b"; else -> "d" }
         val a = appli.trim().lowercase()
         if (a.contains("waze")) {
-            val uri = if (point != null) "waze://?ll=${point.first},${point.second}&navigate=yes" else "waze://?q=" + Uri.encode(dest) + "&navigate=yes"
+            // Lien profond Waze officiel : transmettre le texte ET le point GPS quand il est fiable.
+            // Le texte évite de perdre le contexte de destination si le point seul n'est pas exploité ;
+            // ll permet à Waze de viser directement le point exact.
+            val uri = buildString {
+                append("https://waze.com/ul?q=").append(Uri.encode(dest))
+                if (point != null) append("&ll=").append(point.first).append("%2C").append(point.second)
+                append("&navigate=yes&utm_source=fr.dd.jarvis")
+            }
             return ouvrirNavigation(uri, "com.waze", "Waze", dest)
         }
         if (a.isNotBlank() && !a.contains("google") && !a.contains("maps")) {
