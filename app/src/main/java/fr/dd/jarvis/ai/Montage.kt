@@ -1262,12 +1262,19 @@ object Montage {
 
     /** Image jointe explicitement évoquée par l'utilisateur, ou image nommée dans les sources. */
     private fun imageReferenceHistoire(app: JarvisApp, d: Demande, travail: File): File? {
+        // La copie locale du projet survit à l'expiration des pièces jointes (48 h) et permet une reprise fidèle.
+        travail.listFiles()?.firstOrNull { it.isFile && it.name.startsWith("image_reference_source.") }?.let { return it }
         val nommee = resoudreSources(app, d.sources, travail).firstOrNull { it.second }?.first
-        if (nommee != null) return nommee
         val demandeImage = Regex("(?i)\\b(image|photo|photographie|illustration|dessin|capture)\\b|à partir de cette image|depuis cette photo")
             .containsMatchIn(d.demande)
-        if (!demandeImage) return null
-        return DocumentStore.piecesJointes(app).firstOrNull { it.isFile && it.extension.lowercase() in IMAGE }
+        val source = nommee ?: if (demandeImage)
+            DocumentStore.piecesJointes(app).firstOrNull { it.isFile && it.extension.lowercase() in IMAGE }
+        else null
+        source ?: return null
+        val extension = source.extension.lowercase().ifBlank { "jpg" }
+        val copie = File(travail, "image_reference_source.$extension")
+        return if (runCatching { source.canonicalFile == copie.canonicalFile }.getOrDefault(false)) source
+            else runCatching { source.copyTo(copie, overwrite = true) }.getOrNull() ?: source
     }
 
     /** Comprend le contenu de l'image pour que l'histoire parte réellement de ce qu'elle montre. */
