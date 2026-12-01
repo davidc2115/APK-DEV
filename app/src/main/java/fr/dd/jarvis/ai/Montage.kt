@@ -1193,7 +1193,7 @@ object Montage {
         repeat(2) {
             val modeReference = d.demande.contains("MODE_REFERENCE_VIDEO_FIDELE")
             val consigne = Histoire.consigne(persos, d.dureeS.coerceIn(20, 120)) +
-                if (modeReference) "\\n\\nCONTRAINTE ABSOLUE DE FIDÉLITÉ : tu adaptes un découpage existant. Ne réécris pas l'histoire, ne crée pas d'accroche artificielle, de gag, de tension ajoutée ou de rebondissement. Garde le même ordre, les mêmes actions et la même fin. Chaque plan généré doit correspondre à une scène du relevé. La priorité est la fidélité et le réalisme, pas le rythme TikTok." else ""
+                if (modeReference) "\n\nCONTRAINTE ABSOLUE DE FIDÉLITÉ : tu adaptes un découpage existant. Ne réécris pas l'histoire, ne crée pas d'accroche artificielle, de gag, de tension ajoutée ou de rebondissement. Garde le même ordre, les mêmes actions et la même fin. Chaque plan généré doit correspondre à une scène du relevé. La priorité est la fidélité et le réalisme, pas le rythme TikTok." else ""
             val r = runCatching { app.llm.agent(consigne, user, temperature = if (modeReference) 0.2 else 0.9, maxTokens = 8192) }.getOrDefault("")
             Histoire.lire(sansPersonnagesProteges(r), persos)?.let { return it }
         }
