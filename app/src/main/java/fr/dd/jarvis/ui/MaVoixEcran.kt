@@ -101,6 +101,25 @@ fun MaVoixPanel(app: JarvisApp, onDemander: ((String) -> Unit)? = null) {
         }
     }
 
+    // La voix est conservée dans le stockage privé de JARVIS : l'export SAF la copie vers un emplacement choisi par l'utilisateur.
+    val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("audio/wav")) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        occupe = true; msg = "⏳ Export de ta voix…"
+        scope.launch {
+            msg = withContext(Dispatchers.IO) {
+                runCatching {
+                    val source = Chanson.voix(ctx)
+                    check(source.isFile && source.length() > 1_000) { "Aucun enregistrement vocal à exporter." }
+                    val sortie = ctx.contentResolver.openOutputStream(uri, "wt")
+                        ?: error("Impossible d'ouvrir le fichier de destination.")
+                    sortie.use { out -> source.inputStream().use { input -> input.copyTo(out) } }
+                    "✅ Ta voix a été exportée en WAV. Tu peux maintenant la retrouver dans Fichiers et la partager."
+                }.getOrElse { "❌ Export impossible : ${it.message}" }
+            }
+            occupe = false
+        }
+    }
+
     HudPanel(Modifier.fillMaxWidth(), title = "🎤 Ta voix pour tes chansons") {
         Text("JARVIS compose une chanson dans le style que tu demandes, puis remplace la voix du chanteur par la tienne. " +
             "Enregistre 15 à 25 s où tu CHANTES (le plus ressemblant) ou parles, au calme, près du micro, sans musique derrière — " +
@@ -133,7 +152,10 @@ fun MaVoixPanel(app: JarvisApp, onDemander: ((String) -> Unit)? = null) {
         Spacer(Modifier.height(6.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             HudButton("📁 Importer (audio / vidéo)", enabled = !enregistre && !occupe) { importer.launch(arrayOf("audio/*", "video/*")) }
-            HudButton("🗑", enabled = duree != null && !enregistre) { Chanson.voix(ctx).delete(); duree = null; msg = "Voix supprimée." }
+            HudButton("⬇ Exporter ma voix", enabled = duree != null && !enregistre && !occupe) {
+                exporter.launch("jarvis-ma-voix.wav")
+            }
+            HudButton("🗑", enabled = duree != null && !enregistre && !occupe) { Chanson.voix(ctx).delete(); duree = null; msg = "Voix supprimée." }
         }
         if (msg.isNotBlank()) { Spacer(Modifier.height(8.dp)); Text(msg, color = HudText, fontSize = 12.sp) }
     }
