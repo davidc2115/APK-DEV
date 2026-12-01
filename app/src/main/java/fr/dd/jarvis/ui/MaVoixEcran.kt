@@ -121,9 +121,10 @@ fun MaVoixPanel(app: JarvisApp, onDemander: ((String) -> Unit)? = null) {
     }
 
     HudPanel(Modifier.fillMaxWidth(), title = "🎤 Ta voix pour tes chansons") {
-        Text("JARVIS compose une chanson dans le style que tu demandes, puis remplace la voix du chanteur par la tienne. " +
-            "Enregistre 15 à 25 s où tu CHANTES (le plus ressemblant) ou parles, au calme, près du micro, sans musique derrière — " +
-            "ou importe une note vocale / une vidéo où tu chantes.", color = HudDim, fontSize = 12.sp)
+        Text("JARVIS compose une chanson puis convertit la voix du chanteur avec ton timbre. Pour une ressemblance nettement meilleure, " +
+            "enregistre 20 à 30 s en CHANTANT seul, avec plusieurs notes (grave et aiguë), en articulant, au calme et près du micro, sans musique derrière. " +
+            "Un extrait parlé fonctionne comme référence, mais reproduit moins bien ta voix chantée. Tu peux aussi importer une vidéo ou un audio où tu chantes.",
+            color = HudDim, fontSize = 12.sp)
         Spacer(Modifier.height(8.dp))
         Text(duree?.let { "✅ Voix enregistrée : $it s" } ?: "Aucune voix enregistrée pour l'instant.", color = HudText, fontSize = 13.sp)
         if (enregistre) {
