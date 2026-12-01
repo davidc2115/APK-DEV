@@ -463,7 +463,7 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                 if (brief.isBlank()) return ToolResult("❌ L’analyse vidéo n’a pas fourni de scénario exploitable.")
                 val personnages = Personnages.cites(app, demande).map { it.nom }.takeIf { it.isNotEmpty() }
                 val d = Montage.Demande(sujet = "Adaptation originale d’une vidéo de référence", histoire = brief, dureeS = duree,
-                    format = "vertical", musique = "auto", voixOff = "auto", tiktok = true, plans = "images", personnages = personnages, demande = "MODE_REFERENCE_VIDEO_FIDELE: conserver strictement la chronologie, les scènes, les actions et la conclusion. Modification légère des apparences uniquement. " + demande, chapitres = parties)
+                    format = "vertical", musique = "auto", voixOff = "auto", tiktok = true, plans = "images", personnages = personnages, demande = "MODE_REFERENCE_VIDEO_FIDELE: MODIFICATIONS_DEMANDEES:" + demande, chapitres = parties)
                 ToolResult("🎬 Vidéo analysée : ${fichier.name}. Recréation lancée avec $parties chapitre(s), des personnages temporaires cohérents et une apparence conservée entre les scènes.\n\n" + Montage.lancer(app, d), direct = true)
             }
             "tiktok_video_analyser" -> ToolResult(TikTokEtude.analyser(app, a.optString("video").trim()), direct = true)
