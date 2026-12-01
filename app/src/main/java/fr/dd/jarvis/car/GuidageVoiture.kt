@@ -157,6 +157,14 @@ object GuidageVoiture {
     internal fun peutSupposerGuidageSansBouton(verrouille: Boolean, accessibiliteActive: Boolean): Boolean =
         !verrouille && accessibiliteActive
 
+    /** Si la notification voiture existe, elle est le chemin de démarrage : inutile de demander le déverrouillage du téléphone. */
+    internal fun conseilApresOuvertureSansConfirmation(verrouille: Boolean, notificationVoiture: Boolean): String =
+        when {
+            notificationVoiture -> "Android Auto est connecté : touche la notification « Itinéraire » sur l'écran de la voiture pour démarrer le guidage. Tu n'as pas besoin de déverrouiller le téléphone."
+            verrouille -> "Le téléphone est verrouillé : déverrouille-le pour vérifier ou démarrer l'itinéraire."
+            else -> "L'accès à l'écran n'est pas disponible pour vérifier le départ."
+        }
+
     private fun etat(b: Boolean?) = when (b) { true -> "oui"; false -> "NON"; null -> "inconnu" }
 
     /**
@@ -295,9 +303,9 @@ object GuidageVoiture {
                     journal.noter("voiture", "$nomAppli ouvert sans bouton de départ : guidage NON confirmé" +
                         " · téléphone verrouillé : ${etat(verrou)} · accessibilité : ${etat(accessibiliteActive)}")
                     val secours = notifier(app, destination, point, choix)
-                    return "⚠️ $nomAppli a été ouvert pour $nom, mais je ne peux pas confirmer le démarrage du guidage." +
-                        (if (verrou) " Le téléphone est verrouillé : déverrouille-le pour vérifier ou démarrer l'itinéraire." else
-                            " L'accès à l'écran n'est pas disponible pour vérifier le départ.") + " " + phraseSecours(secours)
+                    return (if (secours) "🧭 " else "⚠️ ") +
+                        "$nomAppli a été ouvert pour $nom, mais je ne peux pas confirmer le démarrage du guidage. " +
+                        conseilApresOuvertureSansConfirmation(verrou, secours) + " " + phraseSecours(secours)
                 }
                 journal.noter("voiture", "$nomAppli ouvert sans bouton de départ : guidage direct supposé" +
                     " · téléphone déverrouillé · accessibilité active · écran : ${diagnosticEcran()}")
