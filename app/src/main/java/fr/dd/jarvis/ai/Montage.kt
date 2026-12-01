@@ -1141,9 +1141,13 @@ object Montage {
                 "\n\nVoix : " + voixDe.entries.joinToString(" · ") { "${it.key} = ${it.value}" } + "\n\nLieux :\n" + sc.lieux.entries.joinToString("\n") { "- ${it.key} : ${it.value}" },
             plans = sc.plans.map { Plan(it.visuel, if (it.replique.isNotBlank()) "${it.parle} : ${it.replique}" else "") },
             voixOff = sc.plans.filter { it.replique.isNotBlank() }.joinToString("\n") { "${it.parle} : ${it.replique}" }, musique = "", paroles = "", legende = sc.legende)
-        return finirMontage(app, Fin(d, sb, segments, listOfNotNull(piste), reperes, musique, false, enveloppe, niveaux, bouches, parties,
+        val resultat = finirMontage(app, Fin(d, sb, segments, listOfNotNull(piste), reperes, musique, false, enveloppe, niveaux, bouches, parties,
             avatar = false, nomAvatar = persos.joinToString(" et ") { it.nom }, credits = emptyList(), echecs = echecs, animees = clips.size,
             travail = travail, largeur = largeur, hauteur = hauteur, vertical = vertical), progres)
+        File(travail, "projet.json").takeIf { it.isFile }?.let { fichier ->
+            runCatching { org.json.JSONObject(fichier.readText()).put("termine", true).also { fichier.writeText(it.toString()) } }
+        }
+        return resultat
     }
 
     private class QuotaHistoireException(message: String) : Exception(message)
@@ -1170,7 +1174,8 @@ object Montage {
         val user = buildString {
             append("HISTOIRE DE L'UTILISATEUR (à adapter fidèlement) :\n${d.histoire.take(6000)}\n\n")
             if (d.demande.isNotBlank()) append("SA DEMANDE EXACTE : ${d.demande.take(800)}\n")
-            append("Durée visée : environ ${d.dureeS.coerceIn(20, 120)} s.")
+            append("Durée totale visée : environ ${d.dureeS.coerceIn(20, 120)} s.\n")
+            append("Découpe impérativement le récit en ${d.chapitres.coerceIn(1, 8)} chapitres narratifs successifs. Chaque chapitre a sa mini-accroche, un enjeu et une transition naturelle vers le suivant ; le dernier conclut l'histoire. Les personnages, lieux et style restent identiques.")
         }
         repeat(2) {
             val r = runCatching { app.llm.agent(Histoire.consigne(persos, d.dureeS.coerceIn(20, 120)), user, temperature = 0.9, maxTokens = 8192) }.getOrDefault("")
