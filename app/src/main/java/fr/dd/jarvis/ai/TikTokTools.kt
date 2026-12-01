@@ -126,7 +126,7 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                 "brouillon" to prop("« true » pour la renvoyer telle quelle dans les brouillons TikTok du compte (uniquement une vidéo de l'utilisateur)."))),
         tool("tiktok_video_analyser", "TikTok : analyse COMPLÈTE d'UNE vidéo (la sienne ou celle d'un concurrent) : JARVIS la télécharge et l'IA la REGARDE en entier (images, textes à l'écran, voix, musique, rythme), chiffres réels à l'appui (comparés aux vues médianes du compte) : accroche notée, structure, appel à l'action, pourquoi ces résultats, améliorations concrètes (ou mécanismes à reprendre si c'est un concurrent). Pour « analyse ma dernière vidéo », « pourquoi ma vidéo X a marché », « analyse cette vidéo : lien ».",
             mapOf("video" to prop("La vidéo : « la dernière » (défaut), « la plus vue », un numéro, un mot de son titre, ou un lien TikTok (n'importe quel compte)."))),
-        tool("tiktok_video_recreer", "Vidéo : analyse une vidéo fournie, comprend scènes, personnages, lieux, actions, rythme et dialogues, puis lance directement une NOUVELLE version en plusieurs plans. Les personnages peuvent être remplacés par des personnages originaux temporaires non enregistrés ; l'utilisateur peut conserver la structure, modifier légèrement l'histoire, changer la fin ou demander plusieurs parties. Ne reproduis pas à l'identique les dialogues, marques ou personnages protégés : crée une adaptation originale. À utiliser pour « recrée cette vidéo », « inspire-toi de cette vidéo », « change les personnages » ou « modifie un peu l'histoire ». ",
+        tool("tiktok_video_recreer", "Vidéo : recrée fidèlement la vidéo fournie, scène par scène et dans le même ordre, sans inventer ni supprimer d’action. Par défaut, conserve les lieux, les gestes, les réactions, les transitions, le rythme et la conclusion ; ne modifie que ce que l’utilisateur demande explicitement. Si l’utilisateur demande des personnages un peu plus adultes, conserve leur identité et leurs traits reconnaissables et ne modifie que subtilement leur apparence (visage et maturité visuelle), sans changer leur rôle, leur nombre, leur caractère ni leurs relations. La durée finale est celle du fichier fourni, sauf durée différente explicitement demandée. Reformule les dialogues protégés sans changer leur sens ; ne copie pas logos, marques ou personnages protégés. À utiliser pour « recrée cette vidéo » ou « refais cette vidéo ».",
             mapOf(
                 "fichier" to prop("Nom ou chemin du fichier vidéo fourni dans la conversation, du coffre ou du téléphone. Obligatoire."),
                 "modifications" to prop("Modifications exactes demandées : personnages à remplacer, histoire à modifier, nouvelle fin, suite, univers ou style. Vide = adaptation fidèle de la structure avec personnages originaux."),
@@ -181,6 +181,22 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
     private fun refusConcurrent(auteur: String) = "🚫 Cette vidéo appartient au compte @${auteur.ifBlank { "?" }}, pas au tien : je ne la remonte pas et ne la renvoie pas " +
         "sur ton compte (ce serait republier son travail, et TikTok sanctionne le contenu non original). Je peux l'analyser en entier pour en tirer des idées originales " +
         "pour ta chaîne (« analyse cette vidéo » ou « prends des idées chez mes concurrents »)."
+
+    /** Durée réelle du fichier de référence ; évite d'imposer la durée par défaut de 45 s à un extrait plus court. */
+    private fun dureeVideoSecondes(fichier: java.io.File): Int? = runCatching {
+        val retriever = android.media.MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(fichier.absolutePath)
+            (retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+                ?.div(1000L)?.toInt())?.takeIf { it in 5..180 }
+        } finally { retriever.release() }
+    }.getOrNull()
+
+    /** Une durée différente n'est prioritaire que si l'utilisateur l'a réellement formulée. */
+    private fun dureeExplicitementDemandee(phrase: String): Int? {
+        val m = Regex("(?i)(?:dur[ée]e(?: finale)?|en|pendant|sur)\\s*(?:de\\s*)?(\\d{1,3})\\s*(?:s|sec(?:onde)?s?)\\b").find(phrase)
+        return m?.groupValues?.getOrNull(1)?.toIntOrNull()?.takeIf { it in 5..180 }
+    }
 
     /** Vidéo à envoyer : la dernière montée par JARVIS (TikTok d'abord), un fichier jarvis-video-ia:…, ou un chemin du téléphone. */
     private fun fichierVideo(s: String): java.io.File? {
@@ -431,13 +447,13 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                 if (app.store.geminiKeys.none { it.isNotBlank() && !KeyRing.estCleOpenAi(it) })
                     return ToolResult("❌ Ajoute une clé Gemini dans Réglages › IA pour analyser la vidéo en entier.")
                 val demande = a.optString("modifications").trim().ifBlank { derniereDemande() }
-                val duree = (a.optString("duree").toIntOrNull() ?: 45).coerceIn(20, 120)
+                val duree = dureeExplicitementDemandee(derniereDemande()) ?: dureeVideoSecondes(fichier) ?: a.optString("duree").toIntOrNull() ?: 45
                 val parties = (a.optString("parties").toIntOrNull() ?: 1).coerceIn(1, 5)
                 val consigne = "Tu es script-superviseur et réalisateur. Analyse la vidéo de référence intégralement, dans son ordre chronologique, du premier au dernier plan. " +
                     "Ne résume pas librement et ne transforme pas la vidéo en une histoire inspirée : reconstruis précisément son déroulement. " +
                     "Pour CHAQUE scène, relève dans l'ordre : timecode approximatif, lieu et éléments visibles, personnages présents, action concrète, réaction, cause et conséquence, cadrage, transition vers la scène suivante, dialogue ou information sonore utile. " +
                     "Conserve tous les événements importants, leur ordre, les relations entre personnages, les lieux, les objets déterminants, les gestes et la conclusion. N'ajoute aucune scène, aucun personnage, aucun rebondissement et aucune morale absents de la référence. " +
-                    "L'utilisateur autorise uniquement une modification légère de l'apparence des personnages : nouveaux visages et détails vestimentaires proches, sans changer leur âge apparent, leur rôle, leur nombre, leur personnalité ni leurs relations. " +
+                    "L'utilisateur autorise uniquement une légère maturité visuelle des personnages : rends-les un peu plus adultes, avec des traits du visage subtilement plus mûrs, tout en conservant leur identité et leurs caractéristiques reconnaissables. Ne change ni leur rôle, ni leur nombre, ni leur personnalité, ni leurs relations ; ne réécris aucune scène pour justifier cette évolution visuelle. " +
                     "Rends les situations, les gestes, les décors, les proportions et les réactions crédibles et cohérents ; évite les scènes fantaisistes, les poses artificielles et les changements inexpliqués de lieu ou de vêtements. " +
                     "Ne reproduis pas les dialogues mot pour mot, les logos, les marques ni les personnages protégés : reformule les dialogues en conservant leur sens et leur fonction. " +
                     "Demande utilisateur : $demande. Durée cible : $duree secondes. Si la durée impose de condenser, fusionne uniquement des actions secondaires sans supprimer ni inverser les événements majeurs. " +
