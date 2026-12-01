@@ -1098,7 +1098,7 @@ object Montage {
         val voixDe = Histoire.voix(sc, persos)
         val repliques = synthetiserRepliques(app, sc, persos, voixDe, travail, echecs, progres)
         val images = try {
-            dessinerPlans(app, sc, persos, travail, vertical, echecs, progres)
+            dessinerPlans(app, d, sc, persos, travail, vertical, echecs, progres)
         } catch (e: QuotaHistoireException) {
             return "⏸️ Projet vidéo sauvegardé (${d.projetId}). ${e.message}. ${sc.plans.size} plans prévus, les images déjà créées sont conservées. Quand le quota est revenu, dis « reprends le projet vidéo ${d.projetId} » ; je continuerai sans refaire le scénario ni les images terminées."
         }
@@ -1244,7 +1244,7 @@ object Montage {
      * apparaître des clones (deux Bluet). Clone, personnage collé ou méconnaissable : un second essai. Échec : l'image
      * précédente du même lieu (ou sa fiche).
      */
-    private suspend fun dessinerPlans(app: JarvisApp, sc: Histoire.Scenario, persos: List<Personnages.Personnage>, travail: File, vertical: Boolean,
+    private suspend fun dessinerPlans(app: JarvisApp, d: Demande, sc: Histoire.Scenario, persos: List<Personnages.Personnage>, travail: File, vertical: Boolean,
                                       echecs: MutableList<String>, progres: (String) -> Unit): List<File?> {
         val (w, h) = if (vertical) 768 to 1344 else 1344 to 768
         val parLieu = HashMap<String, File>()
