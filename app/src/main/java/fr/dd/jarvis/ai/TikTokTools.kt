@@ -434,16 +434,21 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                 val demande = a.optString("modifications").trim().ifBlank { derniereDemande() }
                 val duree = (a.optString("duree").toIntOrNull() ?: 45).coerceIn(20, 120)
                 val parties = (a.optString("parties").toIntOrNull() ?: 1).coerceIn(1, 5)
-                val consigne = "Tu es réalisateur de courts-métrages d’animation. Analyse toute la vidéo de référence : images, scènes, personnages, lieux, actions, cadrages, rythme, voix et histoire. " +
-                    "Écris en français un brief narratif précis pour une NOUVELLE vidéo en plusieurs plans. Décris les personnages par leur apparence, vêtements, couleurs et caractère ; donne-leur des noms originaux et garde une identité constante. " +
-                    "Décris les lieux, les actions et la progression dramatique. Préserve la structure et l’esprit de la référence, mais ne copie pas les dialogues mot pour mot, les logos, les marques ni les personnages protégés. " +
-                    "Demande utilisateur : $demande. Découpe le film en $parties chapitres successifs dans la même vidéo, chacun avec sa mini-accroche et une transition claire. Durée totale : $duree secondes. " +
-                    "Réponds uniquement avec le brief narratif, les fiches des personnages originaux et le déroulement scène par scène."
+                val consigne = "Tu es script-superviseur et réalisateur. Analyse la vidéo de référence intégralement, dans son ordre chronologique, du premier au dernier plan. " +
+                    "Ne résume pas librement et ne transforme pas la vidéo en une histoire inspirée : reconstruis précisément son déroulement. " +
+                    "Pour CHAQUE scène, relève dans l'ordre : timecode approximatif, lieu et éléments visibles, personnages présents, action concrète, réaction, cause et conséquence, cadrage, transition vers la scène suivante, dialogue ou information sonore utile. " +
+                    "Conserve tous les événements importants, leur ordre, les relations entre personnages, les lieux, les objets déterminants, les gestes et la conclusion. N'ajoute aucune scène, aucun personnage, aucun rebondissement et aucune morale absents de la référence. " +
+                    "L'utilisateur autorise uniquement une modification légère de l'apparence des personnages : nouveaux visages et détails vestimentaires proches, sans changer leur âge apparent, leur rôle, leur nombre, leur personnalité ni leurs relations. " +
+                    "Rends les situations, les gestes, les décors, les proportions et les réactions crédibles et cohérents ; évite les scènes fantaisistes, les poses artificielles et les changements inexpliqués de lieu ou de vêtements. " +
+                    "Ne reproduis pas les dialogues mot pour mot, les logos, les marques ni les personnages protégés : reformule les dialogues en conservant leur sens et leur fonction. " +
+                    "Demande utilisateur : $demande. Durée cible : $duree secondes. Si la durée impose de condenser, fusionne uniquement des actions secondaires sans supprimer ni inverser les événements majeurs. " +
+                    "Découpe en $parties chapitres successifs uniquement si cela correspond à des parties naturelles du récit ; sinon garde un déroulement continu. " +
+                    "Réponds avec un relevé chronologique scène par scène très détaillé, puis les fiches des personnages légèrement adaptés et les lieux. Chaque scène doit être autonome et ne contenir que ce qui est visible ou audible à ce moment."
                 val brief = app.llm.gemini.analyserVideo(fichier, consigne)
                 if (brief.isBlank()) return ToolResult("❌ L’analyse vidéo n’a pas fourni de scénario exploitable.")
                 val personnages = Personnages.cites(app, demande).map { it.nom }.takeIf { it.isNotEmpty() }
                 val d = Montage.Demande(sujet = "Adaptation originale d’une vidéo de référence", histoire = brief, dureeS = duree,
-                    format = "vertical", musique = "auto", voixOff = "auto", tiktok = true, plans = "images", personnages = personnages, demande = demande, chapitres = parties)
+                    format = "vertical", musique = "auto", voixOff = "auto", tiktok = true, plans = "images", personnages = personnages, demande = "MODE_REFERENCE_VIDEO_FIDELE: conserver strictement la chronologie, les scènes, les actions et la conclusion. Modification légère des apparences uniquement. " + demande, chapitres = parties)
                 ToolResult("🎬 Vidéo analysée : ${fichier.name}. Recréation lancée avec $parties chapitre(s), des personnages temporaires cohérents et une apparence conservée entre les scènes.\n\n" + Montage.lancer(app, d), direct = true)
             }
             "tiktok_video_analyser" -> ToolResult(TikTokEtude.analyser(app, a.optString("video").trim()), direct = true)
