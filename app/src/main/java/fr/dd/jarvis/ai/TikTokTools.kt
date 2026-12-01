@@ -349,7 +349,10 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                     // nomme aucun (« oui vas-y » après une question) : ceux que nomment le sujet et le scénario tirés de la conversation.
                     personnages = derniereDemande().let { phrase -> Personnages.cites(app, phrase).map { it.nom }.ifEmpty { null } },
                     // Ta phrase exacte : elle prime sur le sujet résumé par l'IA, et décide si la chaîne (niche, phénix…) s'applique.
-                    demande = derniereDemande()
+                    demande = derniereDemande(),
+                    // À partir d'une image : montage d'images fixes, sans tentative d'animation vidéo.
+                    imagesFixes = histoire.isNotBlank() && Regex("(?i)\\b(image|photo|photographie|illustration|dessin|capture)\\b")
+                        .containsMatchIn(derniereDemande())
                 )
                 // Personnage protégé demandé (Astérix…) : dit clairement, au lieu de le remplacer en silence.
                 val avis = Personnages.refusProteges(Personnages.proteges(brut + " " + script + " " + derniereDemande()))
