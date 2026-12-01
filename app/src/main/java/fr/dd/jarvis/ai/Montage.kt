@@ -1357,8 +1357,16 @@ object Montage {
                 // Hugging Face sait générer une image fixe mais ne prend pas les images de référence.
                 // Si Cloudflare n'a plus de quota image, on garde la description visuelle analysée et on bascule sans référence.
                 val refsDisponibles = if (ImageGen.cloudflareUtilisable(app)) refs else emptyList()
-                return ImageGen.generate(app, pr, "flux-2-klein-4b", w, h, huggingFace = refsDisponibles.isEmpty(),
-                    references = refsDisponibles, coffre = false, referencesObligatoires = refsDisponibles.isNotEmpty()).first
+                return try {
+                    ImageGen.generate(app, pr, "flux-2-klein-4b", w, h, huggingFace = refsDisponibles.isEmpty(),
+                        references = refsDisponibles, coffre = false, referencesObligatoires = refsDisponibles.isNotEmpty()).first
+                } catch (e: Exception) {
+                    // Si le dernier compte Cloudflare vient d'épuiser son quota pendant cet appel,
+                    // retente le plan sur Hugging Face sans référence plutôt que de perdre ce plan.
+                    if (refsDisponibles.isNotEmpty() && ImageGen.cloudflareHorsService(app) && HfJetons.configure(app))
+                        ImageGen.generate(app, pr, "flux-2-klein-4b", w, h, huggingFace = true, coffre = false).first
+                    else throw e
+                }
             }
             val fichierPlan = File(travail, "plan_${i + 1}.jpg")
             var f: File? = fichierPlan.takeIf { it.isFile }
