@@ -640,13 +640,13 @@ class PhoneControl(private val ctx: Context) {
         val m = when (mode.trim().lowercase()) { "marche", "a pied", "à pied", "walking", "w" -> "w"; "velo", "vélo", "bicycling", "b" -> "b"; else -> "d" }
         val a = appli.trim().lowercase()
         if (a.contains("waze")) {
-            // Lien profond Waze officiel : transmettre le texte ET le point GPS quand il est fiable.
-            // Le texte évite de perdre le contexte de destination si le point seul n'est pas exploité ;
-            // ll permet à Waze de viser directement le point exact.
-            val uri = buildString {
-                append("https://waze.com/ul?q=").append(Uri.encode(dest))
-                if (point != null) append("&ll=").append(point.first).append("%2C").append(point.second)
-                append("&navigate=yes&utm_source=fr.dd.jarvis")
+            // Waze documente deux formes distinctes : q pour une adresse, ll pour un point GPS.
+            // Ne pas mélanger q et ll : le paramètre de recherche peut prendre le dessus et faire perdre
+            // la destination GPS, ce qui ouvre Waze sans charger le trajet.
+            val uri = if (point != null) {
+                "https://waze.com/ul?ll=${point.first}%2C${point.second}&navigate=yes&utm_source=fr.dd.jarvis"
+            } else {
+                "https://waze.com/ul?q=${Uri.encode(dest)}&navigate=yes&utm_source=fr.dd.jarvis"
             }
             return ouvrirNavigation(uri, "com.waze", "Waze", dest)
         }
