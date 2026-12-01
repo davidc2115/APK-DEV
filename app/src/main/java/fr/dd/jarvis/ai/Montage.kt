@@ -1166,11 +1166,31 @@ object Montage {
         var horsService = !ImageGen.disponible(app)
         var ratees = 0
         var clones = 0
+        // Les personnages inventés pour CETTE histoire reçoivent une image de référence temporaire.
+        // Elle reste dans le dossier de travail du montage et n'est jamais ajoutée à la bibliothèque.
+        val referencesFigurants = LinkedHashMap<String, File>()
+        if (!horsService) for ((nom, description) in sc.figurants) {
+            verifierAnnulation()
+            if (description.isBlank()) continue
+            val fiche = runCatching {
+                val prompt = "Character design reference for an original animated film character named $nom. $description. " +
+                    "Single character only, full body, neutral three-quarter view, clear face, simple plain light background, " +
+                    "consistent distinctive clothing and colours, polished 3D animated feature-film style, no text, no labels."
+                val image = ImageGen.generate(app, sansPersonnagesProteges(prompt), "flux-2-klein-4b", 768, 1024,
+                    huggingFace = false, coffre = false).first
+                ImageGen.reference(image, File(travail, "figurant_${Personnages.slug(nom)}.jpg"))
+            }.onFailure { echecs += "référence du personnage temporaire $nom : ${it.message?.take(120)}" }.getOrNull()
+            if (fiche != null) referencesFigurants[nom] = fiche
+        }
         for ((i, p) in sc.plans.withIndex()) {
             verifierAnnulation()
             progres("🎨 Plan ${i + 1}/${sc.plans.size} de ton histoire…")
             val presents = persos.filter { it.nom in p.personnages }
             val refs = presents.mapNotNull { pr -> File(pr.reference).takeIf { it.isFile } }.take(3).toMutableList()
+            val figurantsDuPlan = sc.figurants.keys.filter { nom ->
+                nom == p.parle || Regex("(?i)\\b${Regex.escape(nom)}\\b").containsMatchIn(p.visuel)
+            }
+            figurantsDuPlan.mapNotNull { referencesFigurants[it] }.forEach { if (refs.size < 3) refs += it }
             // Décor vide du lieu (une seule fois par lieu) ; à défaut, le plan précédent du même lieu.
             if (!horsService && refs.isNotEmpty() && p.lieu !in decors) decors[p.lieu] = runCatching {
                 val brut = ImageGen.generate(app, sansPersonnagesProteges(Histoire.promptDecor(sc, p.lieu, vertical)), "flux-2-klein-4b", w, h,
