@@ -1260,7 +1260,6 @@ object Montage {
             .containsMatchIn(d.demande)
         if (!demandeImage) return null
         return DocumentStore.piecesJointes(app).firstOrNull { it.isFile && it.extension.lowercase() in IMAGE }
-            ?: DocumentStore.files(app).firstOrNull { it.isFile && it.extension.lowercase() in IMAGE }
     }
 
     /** Comprend le contenu de l'image pour que l'histoire parte réellement de ce qu'elle montre. */
@@ -1315,7 +1314,7 @@ object Montage {
                     "Single character only, full body, neutral three-quarter view, clear face, simple plain light background, " +
                     "consistent distinctive clothing and colours, polished 3D animated feature-film style, no text, no labels."
                 val image = ImageGen.generate(app, sansPersonnagesProteges(prompt), "flux-2-klein-4b", 768, 1024,
-                    huggingFace = false, coffre = false).first
+                    huggingFace = !ImageGen.cloudflareUtilisable(app), coffre = false).first
                 ImageGen.reference(image, File(travail, "figurant_${Personnages.slug(nom)}.jpg"))
             }.onFailure {
                 echecs += "référence du personnage temporaire $nom : ${it.message?.take(120)}"
@@ -1346,7 +1345,7 @@ object Montage {
             // Décor vide du lieu (une seule fois par lieu) ; à défaut, le plan précédent du même lieu.
             if (!horsService && refs.isNotEmpty() && p.lieu !in decors) decors[p.lieu] = runCatching {
                 val brut = ImageGen.generate(app, sansPersonnagesProteges(Histoire.promptDecor(sc, p.lieu, vertical)), "flux-2-klein-4b", w, h,
-                    huggingFace = false, coffre = false).first   // quota Hugging Face gardé pour l'animation
+                    huggingFace = !ImageGen.cloudflareUtilisable(app), coffre = false).first
                 ImageGen.reference(brut, File(travail, "decor_${Personnages.slug(p.lieu)}.jpg"))
             }.getOrNull()
             val vide = decors[p.lieu]
@@ -1354,8 +1353,13 @@ object Montage {
             val decor = when { refs.size >= 4 -> Histoire.Decor.AUCUN; vide != null -> Histoire.Decor.VIDE; precedent != null -> Histoire.Decor.PLAN_PRECEDENT; else -> Histoire.Decor.AUCUN }
             when (decor) { Histoire.Decor.VIDE -> refs += vide!!; Histoire.Decor.PLAN_PRECEDENT -> refs += precedent!!; Histoire.Decor.AUCUN -> {} }
             val prompt = sansPersonnagesProteges(Histoire.prompt(sc, p, persos, vertical, decor, transformationDemandee = transformationVisuelleDemandee(d)))
-            suspend fun dessiner(pr: String): File = ImageGen.generate(app, pr, "flux-2-klein-4b", w, h, huggingFace = refs.isEmpty(), references = refs,
-                coffre = false, referencesObligatoires = refs.isNotEmpty()).first
+            suspend fun dessiner(pr: String): File {
+                // Hugging Face sait générer une image fixe mais ne prend pas les images de référence.
+                // Si Cloudflare n'a plus de quota image, on garde la description visuelle analysée et on bascule sans référence.
+                val refsDisponibles = if (ImageGen.cloudflareUtilisable(app)) refs else emptyList()
+                return ImageGen.generate(app, pr, "flux-2-klein-4b", w, h, huggingFace = refsDisponibles.isEmpty(),
+                    references = refsDisponibles, coffre = false, referencesObligatoires = refsDisponibles.isNotEmpty()).first
+            }
             val fichierPlan = File(travail, "plan_${i + 1}.jpg")
             var f: File? = fichierPlan.takeIf { it.isFile }
             if (f == null && !horsService) {
@@ -1365,7 +1369,7 @@ object Montage {
                         (sc.lieux[p.lieu]?.let { "Place: $it. " } ?: "") + "${p.personnages.joinToString(" and ").ifBlank { "The characters" }} in a calm, friendly scene. No text.")
                     else throw e
                 }.onFailure { e ->
-                    if (ImageGen.cloudflareHorsService(app)) { horsService = true; echecs += "images de l'histoire : ${e.message?.take(220)}" }
+                    if (ImageGen.cloudflareHorsService(app) && !HfJetons.configure(app)) { horsService = true; echecs += "images de l'histoire : ${e.message?.take(220)}" }
                     else echecs += "image ${i + 1} : ${e.message?.take(160)}"
                 }.getOrNull()?.also { image ->
                     ImageGen.reference(image, fichierPlan)
