@@ -417,7 +417,7 @@ object GuidageVoiture {
         runCatching {
             val a = appli.lowercase()
             val uri = when {
-                a.contains("waze") -> if (point != null) "waze://?ll=${coord(point.first)},${coord(point.second)}&navigate=yes" else "waze://?q=" + Uri.encode(destination) + "&navigate=yes"
+                a.contains("waze") -> if (point != null) "https://waze.com/ul?ll=${coord(point.first)},${coord(point.second)}&navigate=yes" else "https://waze.com/ul?q=" + Uri.encode(destination) + "&navigate=yes"
                 else -> "google.navigation:q=" + (point?.let { "${coord(it.first)},${coord(it.second)}" } ?: Uri.encode(destination))
             }
             val i = Intent(Intent.ACTION_VIEW, Uri.parse(uri)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
