@@ -112,7 +112,11 @@ object Montage {
         /** Avatar : décor (vide = fond simple assorti au personnage). */
         val decor: String = "",
         /** HISTOIRE : le récit à adapter en court-métrage d'animation avec tes personnages (voir [Histoire]). */
-        val histoire: String = ""
+        val histoire: String = "",
+        /** Identifiant persistant d’un projet d’histoire ; vide au premier lancement. */
+        val projetId: String = "",
+        /** Nombre de chapitres narratifs dans le projet. */
+        val chapitres: Int = 1
     )
 
     /** Allongement (ms) pour que la voix off finisse 0,6 s avant la fin de la vidéo ; 0 si elle tient déjà, 12 s au plus. */
@@ -235,7 +239,10 @@ object Montage {
     private fun verifierAnnulation() { if (annule.get()) throw kotlinx.coroutines.CancellationException("montage annulé") }
 
     /** Lance le(s) montage(s) en arrière-plan ; le résultat arrive dans le chat. Renvoie le message immédiat. */
-    fun lancer(app: JarvisApp, d: Demande): String {
+    fun lancer(app: JarvisApp, demandeInitiale: Demande): String {
+        val d = if (demandeInitiale.histoire.isNotBlank() && demandeInitiale.projetId.isBlank())
+            demandeInitiale.copy(projetId = java.util.UUID.randomUUID().toString().take(12), chapitres = demandeInitiale.chapitres.coerceIn(1, 8))
+        else demandeInitiale
         val sansIa = !ImageToVideoGen.disponible(app) && !HfJetons.configure(app) && !VideoProviderGen.disponible(app)
         if (sansIa && d.sources.isBlank() && !Stock.disponible(app))
             return "❌ Pour créer des plans vidéo, configure Hugging Face, Gemini (si quota vidéo disponible) ou Dreamina dans Réglages › IA › Images & vidéo — ou donne-moi des vidéos/images existantes à monter (paramètre sources)."
@@ -343,7 +350,9 @@ object Montage {
         val vertical = d.tiktok || !d.format.trim().lowercase().let { it.startsWith("hori") || it == "16:9" || it.startsWith("pays") }
         // TikTok : 1080 × 1920 (format recommandé par TikTok) ; sinon 720p. Repli en 720p si le téléphone refuse.
         val (largeur, hauteur) = if (d.tiktok) 1080 to 1920 else if (vertical) 720 to 1280 else 1280 to 720
-        val travail = File(app.cacheDir, "montage_${System.currentTimeMillis()}").apply { mkdirs() }
+        val travail = if (d.histoire.isNotBlank() && d.projetId.isNotBlank())
+            File(File(app.filesDir, "projets_histoire"), d.projetId).apply { mkdirs() }
+        else File(app.cacheDir, "montage_${System.currentTimeMillis()}").apply { mkdirs() }
         // Histoire : un court-métrage d'après TON récit, avec tes personnages (son propre découpage, mêmes finitions).
         if (d.histoire.isNotBlank()) return creerHistoire(app, d, travail, largeur, hauteur, vertical, progres)
 
@@ -1044,7 +1053,16 @@ object Montage {
         val echecs = mutableListOf<String>()
         val persos = personnagesDe(app, d)
         progres("✍️ Découpage de ton histoire en plans…")
-        val sc = ecrireHistoire(app, d, persos) ?: run {
+        val fichierScenario = File(travail, "scenario.json")
+        val sc = (if (fichierScenario.isFile) Histoire.lire(fichierScenario.readText(), persos) else null)
+            ?: ecrireHistoire(app, d, persos)?.also { scenario ->
+                fichierScenario.writeText(serialiserScenario(scenario))
+                File(travail, "projet.json").writeText(org.json.JSONObject()
+                    .put("id", d.projetId).put("titre", scenario.titre).put("histoire", d.histoire)
+                    .put("demande", d.demande).put("dureeS", d.dureeS).put("chapitres", d.chapitres)
+                    .put("sousTitres", d.sousTitres).put("musique", d.musique)
+                    .put("personnages", org.json.JSONArray(d.personnages ?: emptyList<String>())).toString())
+            } ?: run {
             travail.deleteRecursively()
             return "❌ Le scénario de ton histoire n'a pas pu être écrit (agent IA indisponible ou réponse illisible). Réessaie dans un instant."
         }
@@ -1102,6 +1120,20 @@ object Montage {
         return finirMontage(app, Fin(d, sb, segments, listOfNotNull(piste), reperes, musique, false, enveloppe, niveaux, bouches, parties,
             avatar = false, nomAvatar = persos.joinToString(" et ") { it.nom }, credits = emptyList(), echecs = echecs, animees = clips.size,
             travail = travail, largeur = largeur, hauteur = hauteur, vertical = vertical), progres)
+    }
+
+    private fun serialiserScenario(sc: Histoire.Scenario): String {
+        val lieux = org.json.JSONObject().apply { sc.lieux.forEach { (k, v) -> put(k, v) } }
+        val figurants = org.json.JSONObject().apply { sc.figurants.forEach { (k, v) -> put(k, v) } }
+        val voix = org.json.JSONObject().apply { sc.voix.forEach { (k, v) -> put(k, v) } }
+        val plans = org.json.JSONArray().apply { sc.plans.forEach { p ->
+            put(org.json.JSONObject().put("lieu", p.lieu).put("visuel", p.visuel)
+                .put("personnages", org.json.JSONArray(p.personnages)).put("parle", p.parle)
+                .put("replique", p.replique).put("ton", p.ton).put("action", p.action)
+                .put("duree", p.dureeS).put("ecran", p.ecran))
+        } }
+        return org.json.JSONObject().put("titre", sc.titre).put("legende", sc.legende).put("style", sc.style)
+            .put("lieux", lieux).put("figurants", figurants).put("voix", voix).put("plans", plans).toString()
     }
 
     /** La réplique commence un peu après la coupe (le temps de voir qui parle). */
