@@ -79,7 +79,7 @@ object Chanson {
         AudioOutils.ecrireWav(utile, frequence, 1, voix(ctx))
         val h = AudioOutils.hauteurMediane(utile, frequence)
         return "✅ Ta voix est enregistrée ($s s utiles" + (h?.let { ", voix ${if (it < 165) "grave / masculine" else "aiguë / féminine"} vers ${it.toInt()} Hz" } ?: "") + ")." +
-            (if (s < 12) " Pour une ressemblance optimale, refais-la avec 15 à 25 s de voix." else "") +
+            (if (s < 20) " Pour une meilleure ressemblance chantée, enregistre 20 à 30 s en chantant plusieurs notes, sans musique." else "") +
             "\nDemande-moi par exemple : « fais-moi une chanson pop sur l'été avec ma voix »."
     }
 
