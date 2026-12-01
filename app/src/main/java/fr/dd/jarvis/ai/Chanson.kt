@@ -319,29 +319,44 @@ RÈGLES
         fun mots(t: String) = fr.dd.jarvis.societe.core.normaliser(t.replace(Regex("\\[[^\\]]*]"), " ")).split(' ').filter { it.length >= 3 }
         val attendus = mots(paroles)
         if (attendus.isEmpty()) return 1.0
-        val reste = HashMap<String, Int>()
-        mots(entendu).forEach { reste[it] = (reste[it] ?: 0) + 1 }
-        var trouves = 0
-        for (m in attendus) { val n = reste[m] ?: 0; if (n > 0) { trouves++; reste[m] = n - 1 } }
-        return trouves.toDouble() / attendus.size
+        val reconnus = mots(entendu)
+        if (reconnus.isEmpty()) return 0.0
+        // Plus longue sous-séquence commune : un mot n'est compté que s'il apparaît dans le bon ordre.
+        val dp = IntArray(reconnus.size + 1)
+        for (attendu in attendus) {
+            var diagonal = 0
+            for (j in 1..reconnus.size) {
+                val haut = dp[j]
+                dp[j] = if (attendu == reconnus[j - 1]) diagonal + 1 else maxOf(dp[j], dp[j - 1])
+                diagonal = haut
+            }
+        }
+        return dp.last().toDouble() / attendus.size
     }
 
     /** Ce que Gemini comprend des paroles chantées (voix seule, 3 min au plus), comparé aux paroles ; null sans Gemini. */
     private suspend fun comprehension(app: JarvisApp, voix: File, paroles: String, dossier: File): Double? {
         if (app.store.geminiKeys.none { it.isNotBlank() && !KeyRing.estCleOpenAi(it) }) return null
-        return runCatching {
+        return try {
             val wav = withContext(Dispatchers.Default) {
                 val p = AudioOutils.decoder(voix)
                 val m = MontagePro.reechantillonner(AudioOutils.mono(p), p.frequence, 16_000)
                 AudioOutils.ecrireWav(m.copyOf(minOf(m.size, 16_000 * 180)), 16_000, 1, File(dossier, "controle.wav"))
             }
-            val entendu = app.llm.gemini.analyserImage(wav.readBytes(), "audio/wav",
-                "Écoute ce chant (voix seule, sans musique). Écris EXACTEMENT les paroles que tu entends, dans l'ordre, sans les corriger " +
-                    "ni deviner ce qu'elles devraient dire : un passage incompréhensible s'écrit « … », un passage dans une autre langue est écrit " +
-                    "tel quel. Réponds uniquement par les paroles entendues.")
-            wav.delete()
-            ressemblance(entendu, paroles)
-        }.getOrNull()
+            try {
+                val entendu = app.llm.gemini.analyserImage(wav.readBytes(), "audio/wav",
+                    "Écoute ce chant (voix seule, sans musique). Écris EXACTEMENT les paroles que tu entends, dans l'ordre, sans les corriger " +
+                        "ni deviner ce qu'elles devraient dire : un passage incompréhensible s'écrit « … », un passage dans une autre langue est écrit " +
+                        "tel quel. Réponds uniquement par les paroles entendues.")
+                ressemblance(entendu, paroles)
+            } finally {
+                wav.delete()
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun dossierDerniere(ctx: Context) = File(ctx.filesDir, "chansons/derniere").apply { mkdirs() }
