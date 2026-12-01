@@ -53,6 +53,17 @@ class PoeleConsigneDeuxPoelesTest {
 }
 
 class RoutinesComptesRendusTest {
+    @Test fun uneAnnulationInterromptUneActionSansLaTransformerEnErreurOrdinaire() = kotlinx.coroutines.runBlocking {
+        var reprise = false
+        try {
+            Routines.sansMasquerAnnulation<Int> { throw kotlinx.coroutines.CancellationException("routine arrêtée") }
+            reprise = true
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            // L'annulation doit remonter au service appelant.
+        }
+        assertTrue(!reprise)
+    }
+
     @Test fun echecsReconnus() {
         listOf("Le mode nuit du poêle de l’étage n’a pas pu être désactivé ; le commutateur reste sur « on ».",
             "Home Assistant a accepté la commande pour désactiver le mode nuit du poêle du salon, mais l'état de l'appareil ne confirme pas encore le changement",
