@@ -351,8 +351,8 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                     // Ta phrase exacte : elle prime sur le sujet résumé par l'IA, et décide si la chaîne (niche, phénix…) s'applique.
                     demande = derniereDemande(),
                     // À partir d'une image : montage d'images fixes, sans tentative d'animation vidéo.
-                    imagesFixes = histoire.isNotBlank() && Regex("(?i)\\b(image|photo|photographie|illustration|dessin|capture)\\b")
-                        .containsMatchIn(derniereDemande())
+                    // Toujours tenter l’animation vidéo lorsqu’un quota est disponible. Sans quota, animerPlans retombe proprement sur les images fixes.
+                    imagesFixes = false
                 )
                 // Personnage protégé demandé (Astérix…) : dit clairement, au lieu de le remplacer en silence.
                 val avis = Personnages.refusProteges(Personnages.proteges(brut + " " + script + " " + derniereDemande()))
@@ -466,7 +466,7 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                 if (brief.isBlank()) return ToolResult("❌ L’analyse vidéo n’a pas fourni de scénario exploitable.")
                 val personnages = Personnages.cites(app, demande).map { it.nom }.takeIf { it.isNotEmpty() }
                 val d = Montage.Demande(sujet = "Adaptation originale d’une vidéo de référence", histoire = brief, dureeS = duree,
-                    format = "vertical", musique = "auto", voixOff = "auto", tiktok = true, plans = "images", personnages = personnages, demande = "MODE_REFERENCE_VIDEO_FIDELE: MODIFICATIONS_DEMANDEES:" + demande, chapitres = parties)
+                    format = "vertical", musique = "auto", voixOff = "auto", tiktok = true, plans = "images", sources = fichier.absolutePath, personnages = personnages, demande = "MODE_REFERENCE_VIDEO_FIDELE: MODIFICATIONS_DEMANDEES:" + demande, chapitres = parties)
                 ToolResult("🎬 Vidéo analysée : ${fichier.name}. Recréation lancée avec $parties chapitre(s), des personnages temporaires cohérents et une apparence conservée entre les scènes.\n\n" + Montage.lancer(app, d), direct = true)
             }
             "tiktok_video_analyser" -> ToolResult(TikTokEtude.analyser(app, a.optString("video").trim()), direct = true)
