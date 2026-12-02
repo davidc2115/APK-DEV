@@ -1114,10 +1114,13 @@ object Montage {
             travail.deleteRecursively()
             return "❌ Le scénario de ton histoire n'a pas pu être écrit (agent IA indisponible ou réponse illisible). Réessaie dans un instant."
         }
+        // Recréation d'une vidéo : extraire des images réelles de la source et les associer aux plans dans l'ordre.
+        // Cela conserve le style et les personnages de la vidéo, au lieu de ne transmettre qu'un résumé textuel.
+        val referencesVideo = imagesReferenceVideoHistoire(app, d, travail, sc.plans.size)
         val voixDe = Histoire.voix(sc, persos)
         val repliques = synthetiserRepliques(app, sc, persos, voixDe, travail, echecs, progres)
         val images = try {
-            dessinerPlans(app, d, sc, persos, travail, vertical, imageReference, echecs, progres)
+            dessinerPlans(app, d, sc, persos, travail, vertical, imageReference, referencesVideo, echecs, progres)
         } catch (e: QuotaHistoireException) {
             return "⏸️ Projet vidéo sauvegardé (${d.projetId}). ${e.message}. ${sc.plans.size} plans prévus, les images déjà créées sont conservées. Quand le quota est revenu, dis « reprends le projet vidéo ${d.projetId} » ; je continuerai sans refaire le scénario ni les images terminées."
         }
@@ -1277,6 +1280,37 @@ object Montage {
             else runCatching { source.copyTo(copie, overwrite = true) }.getOrNull() ?: source
     }
 
+    /**
+     * Extrait des images réparties dans la vidéo source. Chaque plan de la recréation reçoit une référence proche
+     * de son emplacement chronologique ; les créations d'histoires originales ne passent jamais par cette branche.
+     */
+    private fun imagesReferenceVideoHistoire(app: JarvisApp, d: Demande, travail: File, nombrePlans: Int): List<File> {
+        val source = resoudreSources(app, d.sources, travail).firstOrNull { !it.second }?.first?.takeIf { it.isFile } ?: return emptyList()
+        if (source.extension.lowercase() !in setOf("mp4", "mov", "m4v", "webm", "mkv", "3gp")) return emptyList()
+        val dossier = File(travail, "references_video").apply { mkdirs() }
+        val n = min(nombrePlans.coerceAtLeast(1), 12)
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(source.absolutePath)
+            val dureeMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: return emptyList()
+            if (dureeMs <= 0) return emptyList()
+            (0 until n).mapNotNull { i ->
+                val f = File(dossier, "reference_%02d.jpg".format(i + 1))
+                if (f.isFile && f.length() > 2_000) return@mapNotNull f
+                val positionUs = (((i + 0.5) / n) * dureeMs * 1000.0).toLong().coerceIn(0L, (dureeMs * 1000L - 1).coerceAtLeast(0L))
+                val bitmap = retriever.getFrameAtTime(positionUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: return@mapNotNull null
+                try {
+                    f.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+                    f.takeIf { it.length() > 2_000 }
+                } finally { bitmap.recycle() }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
     /** Comprend le contenu de l'image pour que l'histoire parte réellement de ce qu'elle montre. */
     private suspend fun analyserImageHistoire(app: JarvisApp, image: File): String = withContext(Dispatchers.IO) {
         if (app.store.geminiKeys.none { it.isNotBlank() }) return@withContext ""
@@ -1308,7 +1342,7 @@ object Montage {
      * précédente du même lieu (ou sa fiche).
      */
     private suspend fun dessinerPlans(app: JarvisApp, d: Demande, sc: Histoire.Scenario, persos: List<Personnages.Personnage>, travail: File, vertical: Boolean,
-                                      imageReference: File?, echecs: MutableList<String>, progres: (String) -> Unit): List<File?> {
+                                      imageReference: File?, referencesVideo: List<File>, echecs: MutableList<String>, progres: (String) -> Unit): List<File?> {
         val (w, h) = if (vertical) 768 to 1344 else 1344 to 768
         val parLieu = HashMap<String, File>()
         val decors = HashMap<String, File?>()
@@ -1348,7 +1382,10 @@ object Montage {
             progres("🎨 Chapitre $chapitre/$nbChapitres — plan ${i + 1}/${sc.plans.size}…")
             val presents = persos.filter { it.nom in p.personnages }
             val refs = mutableListOf<File>()
-            imageReference?.let { source ->
+            val referenceVideo = referencesVideo.getOrNull((i * referencesVideo.size / sc.plans.size).coerceIn(0, referencesVideo.lastIndex.coerceAtLeast(0)))
+            if (referenceVideo != null) {
+                refs += ImageGen.reference(referenceVideo, File(travail, "reference_video_$i.jpg")) ?: referenceVideo
+            } else imageReference?.let { source ->
                 refs += ImageGen.reference(source, File(travail, "image_reference.jpg")) ?: source
             }
             refs += presents.mapNotNull { pr -> File(pr.reference).takeIf { it.isFile } }
@@ -1367,7 +1404,10 @@ object Montage {
             val precedent = if (vide == null) parLieu[p.lieu]?.let { ImageGen.reference(it, File(travail, "decor_$i.jpg")) } else null
             val decor = when { refs.size >= 4 -> Histoire.Decor.AUCUN; vide != null -> Histoire.Decor.VIDE; precedent != null -> Histoire.Decor.PLAN_PRECEDENT; else -> Histoire.Decor.AUCUN }
             when (decor) { Histoire.Decor.VIDE -> refs += vide!!; Histoire.Decor.PLAN_PRECEDENT -> refs += precedent!!; Histoire.Decor.AUCUN -> {} }
-            val prompt = sansPersonnagesProteges(Histoire.prompt(sc, p, persos, vertical, decor, transformationDemandee = transformationVisuelleDemandee(d)))
+            val promptBase = Histoire.prompt(sc, p, persos, vertical, decor, transformationDemandee = transformationVisuelleDemandee(d))
+            val prompt = sansPersonnagesProteges(if (referenceVideo != null)
+                "The first reference image is a real frame from the original film. Preserve its exact 3D animated-film visual style, character identities, faces, species, body proportions, clothing, colours, lighting and environment. Recreate the corresponding moment in the same visual world. Apply only the explicitly requested transformation; do not make the characters photorealistic or redesign them. $promptBase"
+            else promptBase)
             suspend fun dessiner(pr: String): File {
                 // Hugging Face sait générer une image fixe mais ne prend pas les images de référence.
                 // Si Cloudflare n'a plus de quota image, on garde la description visuelle analysée et on bascule sans référence.
