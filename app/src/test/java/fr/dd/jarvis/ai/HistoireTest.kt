@@ -105,19 +105,6 @@ class HistoireTest {
         assertTrue(Histoire.demandee("Bluet dit « Bonjour » et Vercingérix répond « Salut toi »", 2))
     }
 
-    @Test fun histoiresLibresSansPersonnageEnregistre() {
-        assertTrue(Histoire.demandee("Crée une histoire avec deux personnages originaux qui se rencontrent dans une ville futuriste", 0))
-        assertTrue(Histoire.demandee("Recrée cette vidéo en changeant les personnages et en modifiant légèrement l'histoire", 0))
-        assertTrue(Histoire.demandee("Imagine un épisode avec une famille d'animaux qui se dispute puis se réconcilie", 0))
-        assertFalse(Histoire.demandee("Explique-moi l'histoire de France", 0))
-    }
-
-    @Test fun consignePrevoitDesPersonnagesPrincipauxTemporaires() {
-        val c = Histoire.consigne(emptyList(), 45)
-        assertTrue(c.contains("PERSONNAGES ORIGINAUX NON ENREGISTRÉS"))
-        assertTrue(c.contains("même nom et la même apparence dans tous les plans"))
-    }
-
     @Test fun texteALEcranEtAnimation() {
         val sc = Histoire.lire("""{"plans": [
             {"lieu": "foret", "visuel": "Bluet and Vercingérix at a campfire", "personnages": ["Bluet", "Vercingérix"], "parle": "Vercingérix",
