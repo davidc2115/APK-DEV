@@ -1472,8 +1472,11 @@ object Montage {
      */
     private suspend fun animerPlans(app: JarvisApp, sc: Histoire.Scenario, images: List<File?>, repliques: Map<Int, Pair<ShortArray, Int>>, travail: File,
                                     vertical: Boolean, echecs: MutableList<String>, progres: (String) -> Unit): Map<Int, ClipPlan> {
-        if (!HfJetons.configure(app)) {
-            echecs += "animation IA des plans : ajoute ton jeton Hugging Face gratuit (Réglages › IA › Images & vidéo) pour que les personnages bougent vraiment"
+        // Utiliser en priorité le quota vidéo fal.ai déjà configuré ; Hugging Face reste le secours gratuit.
+        val falDisponible = ImageToVideoGen.disponible(app)
+        val hfDisponible = HfJetons.configure(app)
+        if (!falDisponible && !hfDisponible) {
+            echecs += "animation IA des plans : configure un quota vidéo fal.ai ou un jeton Hugging Face dans Réglages › IA › Images & vidéo"
             return emptyMap()
         }
         val out = HashMap<Int, ClipPlan>()
@@ -1484,14 +1487,26 @@ object Montage {
             val reste = limite - System.currentTimeMillis()
             if (reste < 60_000L) { echecs += "animation IA : ${out.size} plan${if (out.size > 1) "s" else ""} animé${if (out.size > 1) "s" else ""} sur ${candidats.size} (20 min écoulées)"; break }
             val p = sc.plans[i]
-            progres("🎥 Animation IA du plan ${n + 1}/${candidats.size} (Hugging Face)…")
+            progres("🎥 Animation IA du plan ${n + 1}/${candidats.size} (${if (falDisponible) "quota vidéo" else "Hugging Face"})…")
             val repliqueMs = repliques[i]?.let { (pcm, f) -> pcm.size * 1000L / f }
             val secondes = if (repliqueMs != null) ceil((repliqueMs + 600) / 1000.0).toInt().coerceIn(2, 5)
                 else ceil(Histoire.dureePlan(p, null) / 1000.0).toInt().coerceIn(2, 3)   // plan muet : court (et moins de quota)
             var raison = ""
             val clip = withTimeoutOrNull(reste) {
-                runCatching { withContext(Dispatchers.IO) { VideoGen.genereClip(app, sansPersonnagesProteges(Histoire.promptAnimation(p)), secondes, vertical, image = images[i]) } }
-                    .onFailure { raison = it.message?.take(160).orEmpty() }.getOrNull()
+                runCatching {
+                    val prompt = sansPersonnagesProteges(Histoire.promptAnimation(p))
+                    if (falDisponible) {
+                        // Le quota vidéo récent permet réellement d'animer chaque image du scénario (image → vidéo).
+                        ImageToVideoGen.generate(app, images[i]!!, prompt, secondes.toDouble()).first.readBytes()
+                    } else withContext(Dispatchers.IO) {
+                        VideoGen.genereClip(app, prompt, secondes, vertical, image = images[i])
+                    }
+                }.recoverCatching { falError ->
+                    // Si fal.ai échoue, tenter le quota Hugging Face configuré avant de figer le plan.
+                    if (hfDisponible) withContext(Dispatchers.IO) {
+                        VideoGen.genereClip(app, sansPersonnagesProteges(Histoire.promptAnimation(p)), secondes, vertical, image = images[i])
+                    } else throw falError
+                }.onFailure { raison = it.message?.take(160).orEmpty() }.getOrNull()
             }
             if (clip == null || clip.size <= 10_000) {
                 // Quota du jour épuisé (ou service indisponible) : les plans suivants restent des images animées au montage.
