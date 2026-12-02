@@ -112,13 +112,7 @@ object Montage {
         /** Avatar : décor (vide = fond simple assorti au personnage). */
         val decor: String = "",
         /** HISTOIRE : le récit à adapter en court-métrage d'animation avec tes personnages (voir [Histoire]). */
-        val histoire: String = "",
-        /** Identifiant persistant d’un projet d’histoire ; vide au premier lancement. */
-        val projetId: String = "",
-        /** Nombre de chapitres narratifs dans le projet. */
-        val chapitres: Int = 1,
-        /** Histoire depuis une image : montage d'images fixes, sans consommer de quota vidéo. */
-        val imagesFixes: Boolean = false
+        val histoire: String = ""
     )
 
     /** Allongement (ms) pour que la voix off finisse 0,6 s avant la fin de la vidéo ; 0 si elle tient déjà, 12 s au plus. */
@@ -241,17 +235,10 @@ object Montage {
     private fun verifierAnnulation() { if (annule.get()) throw kotlinx.coroutines.CancellationException("montage annulé") }
 
     /** Lance le(s) montage(s) en arrière-plan ; le résultat arrive dans le chat. Renvoie le message immédiat. */
-    fun lancer(app: JarvisApp, demandeInitiale: Demande): String {
-        val d = if (demandeInitiale.histoire.isNotBlank() && demandeInitiale.projetId.isBlank())
-            demandeInitiale.copy(projetId = java.util.UUID.randomUUID().toString().take(12), chapitres = demandeInitiale.chapitres.coerceIn(1, 8))
-        else demandeInitiale
+    fun lancer(app: JarvisApp, d: Demande): String {
         val sansIa = !ImageToVideoGen.disponible(app) && !HfJetons.configure(app) && !VideoProviderGen.disponible(app)
-        // Une histoire peut être montée à partir d'images fixes : le quota vidéo ne doit pas bloquer
-        // la génération des images ni l'assemblage du film.
-        if (sansIa && d.sources.isBlank() && !Stock.disponible(app) && d.histoire.isBlank())
+        if (sansIa && d.sources.isBlank() && !Stock.disponible(app))
             return "❌ Pour créer des plans vidéo, configure Hugging Face, Gemini (si quota vidéo disponible) ou Dreamina dans Réglages › IA › Images & vidéo — ou donne-moi des vidéos/images existantes à monter (paramètre sources)."
-        if (d.histoire.isNotBlank() && !ImageGen.disponible(app))
-            return "❌ Le quota vidéo n'est pas nécessaire pour une histoire en images fixes, mais aucun générateur d'images n'est disponible. Configure un compte Cloudflare ou un jeton Hugging Face dans Réglages › IA › Images & vidéo."
         val duree = d.dureeS.coerceIn(5, 180)
         val n = d.nombre.coerceIn(1, 5)
         // Position dans la file : montages en attente + celui en cours.
@@ -295,10 +282,9 @@ object Montage {
         travaux += job
         val plans = ceil(duree / 5.0).toInt()
         val agent = if (app.store.geminiKeys.isNotEmpty()) "l'agent Gemini" else "l'agent IA"
-        if (d.histoire.isNotBlank() && position == 1) return "📖 Projet vidéo ${d.projetId} lancé en ${d.chapitres.coerceIn(1, 8)} chapitre(s) : je découpe ton récit en plans (environ ${Histoire.nbPlans(duree)}), " +
-            "puis je dessine chaque plan avec tes personnages identiques et je donne à chacun SA voix ; " +
-            (if (d.imagesFixes) "je monte directement les images fixes, sans utiliser de quota vidéo" else "j'anime par IA autant de plans que le quota gratuit Hugging Face le permet (celui qui parle parle vraiment, gestes, visage), les autres en images animées (bouche synchronisée sur sa voix, ailes…)") +
-            (if (d.sousTitres) ", avec les sous-titres" else " (sans texte à l'écran — dis « avec sous-titres » si tu en veux)") +
+        if (d.histoire.isNotBlank() && position == 1) return "📖 Histoire lancée : je découpe ton récit en plans (environ ${Histoire.nbPlans(duree)}), " +
+            "puis je dessine chaque plan avec tes personnages identiques et je donne à chacun SA voix ; j'anime par IA autant de plans que le quota gratuit " +
+            "Hugging Face le permet (celui qui parle parle vraiment, gestes, visage), les autres en images animées (bouche synchronisée sur sa voix, ailes…)" + (if (d.sousTitres) ", avec les sous-titres" else " (sans texte à l'écran — dis « avec sous-titres » si tu en veux)") +
             ". Ça prend plusieurs minutes : résultat ici (suivi dans la notification)."
         if (d.avatar.isNotBlank() && position == 1) return "🗣️ Avatar lancé : ${d.avatar} va dire ton texte face caméra (vidéo d'environ $duree s, avec sa voix" +
             (if (d.sousTitres) " et les sous-titres" else ", sans texte à l'écran — dis « avec sous-titres » si tu en veux") + "). " +
@@ -310,36 +296,6 @@ object Montage {
             "✍️ D'abord $agent analyse ta demande et écrit le scénario, puis un prompt précis pour chaque plan (mêmes personnages, décor et style d'un plan à l'autre) ; " +
             "ensuite les plans sont générés et montés à la durée exacte. Ça prend quelques minutes : je t'envoie le résultat ici (suivi dans la notification)." +
             (fr.dd.jarvis.work.SuiviTaches.bloquees(app)?.let { "\n$it" } ?: "")
-    }
-
-    /** Reprend un projet d'histoire sauvegardé, sans régénérer le scénario ni les images déjà produites. */
-    fun reprendreHistoire(app: JarvisApp, id: String): String {
-        val racine = File(app.filesDir, "projets_histoire")
-        val identifiant = id.trim().ifBlank {
-            racine.listFiles()?.filter { File(it, "projet.json").isFile }
-                ?.sortedByDescending { File(it, "projet.json").lastModified() }
-                ?.firstOrNull { dossier ->
-                    runCatching { !org.json.JSONObject(File(dossier, "projet.json").readText()).optBoolean("termine", false) }.getOrDefault(false)
-                }?.name.orEmpty()
-        }
-        if (identifiant.isBlank()) return "Aucun projet vidéo interrompu à reprendre."
-        val dossier = File(racine, identifiant)
-        val meta = File(dossier, "projet.json")
-        if (!meta.isFile) return "❌ Aucun projet vidéo en attente avec l'identifiant « $id »."
-        return runCatching {
-            val o = org.json.JSONObject(meta.readText())
-            val personnages = o.optJSONArray("personnages")?.let { a -> (0 until a.length()).map { a.optString(it) } }
-            lancer(app, Demande(
-                sujet = o.optString("titre", "Reprise du projet vidéo"),
-                histoire = o.optString("histoire"),
-                dureeS = o.optInt("dureeS", 45),
-                format = "vertical", musique = o.optString("musique", "auto"), voixOff = "auto",
-                tiktok = true, plans = "images", personnages = personnages,
-                demande = o.optString("demande"), sousTitres = o.optBoolean("sousTitres", false),
-                projetId = identifiant, chapitres = o.optInt("chapitres", 1),
-                imagesFixes = o.optBoolean("imagesFixes", false)
-            ))
-        }.getOrElse { "❌ Impossible de reprendre le projet vidéo : ${it.message ?: "fichier de sauvegarde illisible"}." }
     }
 
     private fun notifier(app: JarvisApp, texte: String, enCours: Boolean) {
@@ -387,9 +343,7 @@ object Montage {
         val vertical = d.tiktok || !d.format.trim().lowercase().let { it.startsWith("hori") || it == "16:9" || it.startsWith("pays") }
         // TikTok : 1080 × 1920 (format recommandé par TikTok) ; sinon 720p. Repli en 720p si le téléphone refuse.
         val (largeur, hauteur) = if (d.tiktok) 1080 to 1920 else if (vertical) 720 to 1280 else 1280 to 720
-        val travail = if (d.histoire.isNotBlank() && d.projetId.isNotBlank())
-            File(File(app.filesDir, "projets_histoire"), d.projetId).apply { mkdirs() }
-        else File(app.cacheDir, "montage_${System.currentTimeMillis()}").apply { mkdirs() }
+        val travail = File(app.cacheDir, "montage_${System.currentTimeMillis()}").apply { mkdirs() }
         // Histoire : un court-métrage d'après TON récit, avec tes personnages (son propre découpage, mêmes finitions).
         if (d.histoire.isNotBlank()) return creerHistoire(app, d, travail, largeur, hauteur, vertical, progres)
 
@@ -1089,49 +1043,19 @@ object Montage {
         var d = d0.copy(style = "", signature = "", suitLaChaine = false, textes = false)
         val echecs = mutableListOf<String>()
         val persos = personnagesDe(app, d)
-        // Si l'utilisateur parle de « cette image », récupère la pièce jointe récente et l'utilise
-        // comme source visuelle ; le scénario est aussi nourri par une analyse Gemini de cette image.
-        val imageReference = imageReferenceHistoire(app, d, travail)
-        if (imageReference != null) {
-            progres("🖼️ Analyse de l'image fournie…")
-            val description = analyserImageHistoire(app, imageReference)
-            if (description.isNotBlank()) d = d.copy(histoire = d.histoire +
-                "\n\nSOURCE VISUELLE À RESPECTER — image fournie par l'utilisateur :\n" + description.take(5000) +
-                "\nConstruis l'histoire à partir de ce qui est réellement visible dans cette image ; conserve les personnages et leur apparence.")
-        }
         progres("✍️ Découpage de ton histoire en plans…")
-        val fichierScenario = File(travail, "scenario.json")
-        val sc = (if (fichierScenario.isFile) Histoire.lire(fichierScenario.readText(), persos) else null)
-            ?: ecrireHistoire(app, d, persos)?.also { scenario ->
-                fichierScenario.writeText(serialiserScenario(scenario))
-                File(travail, "projet.json").writeText(org.json.JSONObject()
-                    .put("id", d.projetId).put("titre", scenario.titre).put("histoire", d.histoire)
-                    .put("demande", d.demande).put("dureeS", d.dureeS).put("chapitres", d.chapitres)
-                    .put("sousTitres", d.sousTitres).put("musique", d.musique)
-                    .put("personnages", org.json.JSONArray(d.personnages ?: emptyList<String>()))
-                    .put("imagesFixes", d.imagesFixes).toString())
-            } ?: run {
+        val sc = ecrireHistoire(app, d, persos) ?: run {
             travail.deleteRecursively()
             return "❌ Le scénario de ton histoire n'a pas pu être écrit (agent IA indisponible ou réponse illisible). Réessaie dans un instant."
         }
-        // Recréation d'une vidéo : extraire des images réelles de la source et les associer aux plans dans l'ordre.
-        // Cela conserve le style et les personnages de la vidéo, au lieu de ne transmettre qu'un résumé textuel.
-        val referencesVideo = imagesReferenceVideoHistoire(app, d, travail, sc.plans.size)
         val voixDe = Histoire.voix(sc, persos)
         val repliques = synthetiserRepliques(app, sc, persos, voixDe, travail, echecs, progres)
-        val images = try {
-            dessinerPlans(app, d, sc, persos, travail, vertical, imageReference, referencesVideo, echecs, progres)
-        } catch (e: QuotaHistoireException) {
-            return "⏸️ Projet vidéo sauvegardé (${d.projetId}). ${e.message}. ${sc.plans.size} plans prévus, les images déjà créées sont conservées. Quand le quota est revenu, dis « reprends le projet vidéo ${d.projetId} » ; je continuerai sans refaire le scénario ni les images terminées."
-        }
+        val images = dessinerPlans(app, sc, persos, travail, vertical, echecs, progres)
         if (images.all { it == null }) {
             travail.deleteRecursively()
             return "❌ Aucune image de ton histoire n'a pu être dessinée :\n- " + regrouper(echecs).joinToString("\n- ")
         }
-        val clips = if (d.imagesFixes) {
-            progres("🖼️ Montage des images fixes (aucun quota vidéo utilisé)…")
-            emptyMap()
-        } else animerPlans(app, sc, images, repliques, travail, vertical, echecs, progres)
+        val clips = animerPlans(app, sc, images, repliques, travail, vertical, echecs, progres)
         // Timeline : chaque plan dure sa réplique entière (ou son action). Plan animé par IA : le clip, puis, si la réplique
         // est plus longue, sa dernière image (bouche synchronisée) jusqu'à la fin de la réplique.
         val segments = mutableListOf<Segment>()
@@ -1175,59 +1099,23 @@ object Montage {
                 "\n\nVoix : " + voixDe.entries.joinToString(" · ") { "${it.key} = ${it.value}" } + "\n\nLieux :\n" + sc.lieux.entries.joinToString("\n") { "- ${it.key} : ${it.value}" },
             plans = sc.plans.map { Plan(it.visuel, if (it.replique.isNotBlank()) "${it.parle} : ${it.replique}" else "") },
             voixOff = sc.plans.filter { it.replique.isNotBlank() }.joinToString("\n") { "${it.parle} : ${it.replique}" }, musique = "", paroles = "", legende = sc.legende)
-        val resultat = finirMontage(app, Fin(d, sb, segments, listOfNotNull(piste), reperes, musique, false, enveloppe, niveaux, bouches, parties,
+        return finirMontage(app, Fin(d, sb, segments, listOfNotNull(piste), reperes, musique, false, enveloppe, niveaux, bouches, parties,
             avatar = false, nomAvatar = persos.joinToString(" et ") { it.nom }, credits = emptyList(), echecs = echecs, animees = clips.size,
             travail = travail, largeur = largeur, hauteur = hauteur, vertical = vertical), progres)
-        File(travail, "projet.json").takeIf { it.isFile }?.let { fichier ->
-            runCatching { org.json.JSONObject(fichier.readText()).put("termine", true).also { fichier.writeText(it.toString()) } }
-        }
-        return resultat
-    }
-
-    private class QuotaHistoireException(message: String) : Exception(message)
-
-    private fun serialiserScenario(sc: Histoire.Scenario): String {
-        val lieux = org.json.JSONObject().apply { sc.lieux.forEach { (k, v) -> put(k, v) } }
-        val figurants = org.json.JSONObject().apply { sc.figurants.forEach { (k, v) -> put(k, v) } }
-        val voix = org.json.JSONObject().apply { sc.voix.forEach { (k, v) -> put(k, v) } }
-        val plans = org.json.JSONArray().apply { sc.plans.forEach { p ->
-            put(org.json.JSONObject().put("lieu", p.lieu).put("visuel", p.visuel)
-                .put("personnages", org.json.JSONArray(p.personnages)).put("parle", p.parle)
-                .put("replique", p.replique).put("ton", p.ton).put("action", p.action)
-                .put("duree", p.dureeS).put("ecran", p.ecran))
-        } }
-        return org.json.JSONObject().put("titre", sc.titre).put("legende", sc.legende).put("style", sc.style)
-            .put("lieux", lieux).put("figurants", figurants).put("voix", voix).put("plans", plans).toString()
     }
 
     /** La réplique commence un peu après la coupe (le temps de voir qui parle). */
     private const val DECALAGE_REPLIQUE = 120L
-
-    /** Ne transmet au rendu visuel que les demandes qui décrivent explicitement une transformation d'apparence. */
-    private fun transformationVisuelleDemandee(d: Demande): String {
-        if (!d.demande.contains("MODE_REFERENCE_VIDEO_FIDELE")) return ""
-        val demande = d.demande.substringAfter("MODIFICATIONS_DEMANDEES:").trim()
-        val visuelExplicite = Regex("(?i)\\b(plus\\s+(?:adultes?|âg[ée]s?|jeunes?)|adultes?|diamants?|cristaux?|fruits?|v[êe]tements?|tenues?|couleurs?|coloris|mati[èe]re|texture|style|apparence|look|aspect|transform\\w*|remplac\\w*|habill\\w*|ressembl\\w*|robots?|animaux?|chevaliers?|pirates?|manga|dessin anim[ée]|3d|r[ée]aliste)\\b")
-        return if (visuelExplicite.containsMatchIn(demande)) demande.take(500) else ""
-    }
 
     /** Scénario de l'histoire (deux essais : une réponse illisible arrive parfois). */
     private suspend fun ecrireHistoire(app: JarvisApp, d: Demande, persos: List<Personnages.Personnage>): Histoire.Scenario? {
         val user = buildString {
             append("HISTOIRE DE L'UTILISATEUR (à adapter fidèlement) :\n${d.histoire.take(6000)}\n\n")
             if (d.demande.isNotBlank()) append("SA DEMANDE EXACTE : ${d.demande.take(800)}\n")
-            append("Durée totale visée : environ ${d.dureeS.coerceIn(20, 120)} s.\n")
-            if (d.demande.contains("MODE_REFERENCE_VIDEO_FIDELE")) {
-                append("MODE RECRÉATION FIDÈLE D'UNE VIDÉO DE RÉFÉRENCE : le texte ci-dessus est un relevé chronologique à respecter, pas une simple inspiration. Reproduis chaque scène dans le même ordre et conserve les actions, lieux, causes, conséquences, relations et conclusion. N'invente aucun événement et ne supprime aucune étape importante. Applique uniquement les modifications explicitement demandées par l'utilisateur : ${d.demande.substringAfter("MODIFICATIONS_DEMANDEES:").take(500)}. Si la demande ne précise aucune transformation visuelle, conserve l'apparence de référence. Une transformation visuelle ne doit modifier que les attributs nommés et ne change jamais les scènes, actions, lieux, cadrages, rythme ou conclusion. Rends les gestes, réactions, décors et enchaînements crédibles. Reformule les dialogues sans changer leur sens. Si la vidéo de référence ne contient aucune parole audible, tous les champs « parle » et « replique » restent vides : aucun dialogue, narration, commentaire ou chant inventé. Si elle contient des paroles audibles, ne recrée que les prises de parole réellement présentes aux scènes correspondantes, sans ajouter de narrateur. Si une information manque, reste sobre et n'invente pas.\n")
-            } else {
-                append("Découpe impérativement le récit en ${d.chapitres.coerceIn(1, 8)} chapitres narratifs successifs. Chaque chapitre a sa mini-accroche, un enjeu et une transition naturelle vers le suivant ; le dernier conclut l'histoire. Les personnages, lieux et style restent identiques.")
-            }
+            append("Durée visée : environ ${d.dureeS.coerceIn(20, 120)} s.")
         }
         repeat(2) {
-            val modeReference = d.demande.contains("MODE_REFERENCE_VIDEO_FIDELE")
-            val consigne = Histoire.consigne(persos, d.dureeS.coerceIn(20, 120), referenceFidele = modeReference) +
-                if (modeReference) "\n\nCONTRAINTE ABSOLUE DE FIDÉLITÉ : tu adaptes un découpage existant. Ne réécris pas l'histoire, ne crée pas d'accroche artificielle, de gag, de tension ajoutée ou de rebondissement. Garde le même ordre, les mêmes actions et la même fin. Chaque plan généré doit correspondre à une scène du relevé. La priorité est la fidélité et le réalisme, pas le rythme TikTok." else ""
-            val r = runCatching { app.llm.agent(consigne, user, temperature = if (modeReference) 0.2 else 0.9, maxTokens = 8192) }.getOrDefault("")
+            val r = runCatching { app.llm.agent(Histoire.consigne(persos, d.dureeS.coerceIn(20, 120)), user, temperature = 0.9, maxTokens = 8192) }.getOrDefault("")
             Histoire.lire(sansPersonnagesProteges(r), persos)?.let { return it }
         }
         return null
@@ -1263,86 +1151,14 @@ object Montage {
         return out
     }
 
-    /** Image jointe explicitement évoquée par l'utilisateur, ou image nommée dans les sources. */
-    private fun imageReferenceHistoire(app: JarvisApp, d: Demande, travail: File): File? {
-        // La copie locale du projet survit à l'expiration des pièces jointes (48 h) et permet une reprise fidèle.
-        travail.listFiles()?.firstOrNull { it.isFile && it.name.startsWith("image_reference_source.") }?.let { return it }
-        val nommee = resoudreSources(app, d.sources, travail).firstOrNull { it.second }?.first
-        val demandeImage = Regex("(?i)\\b(image|photo|photographie|illustration|dessin|capture)\\b|à partir de cette image|depuis cette photo")
-            .containsMatchIn(d.demande)
-        val source = nommee ?: if (demandeImage)
-            DocumentStore.piecesJointes(app).firstOrNull { it.isFile && it.extension.lowercase() in IMAGE }
-        else null
-        source ?: return null
-        val extension = source.extension.lowercase().ifBlank { "jpg" }
-        val copie = File(travail, "image_reference_source.$extension")
-        return if (runCatching { source.canonicalFile == copie.canonicalFile }.getOrDefault(false)) source
-            else runCatching { source.copyTo(copie, overwrite = true) }.getOrNull() ?: source
-    }
-
-    /**
-     * Extrait des images réparties dans la vidéo source. Chaque plan de la recréation reçoit une référence proche
-     * de son emplacement chronologique ; les créations d'histoires originales ne passent jamais par cette branche.
-     */
-    private fun imagesReferenceVideoHistoire(app: JarvisApp, d: Demande, travail: File, nombrePlans: Int): List<File> {
-        val source = resoudreSources(app, d.sources, travail).firstOrNull { !it.second }?.first?.takeIf { it.isFile } ?: return emptyList()
-        if (source.extension.lowercase() !in setOf("mp4", "mov", "m4v", "webm", "mkv", "3gp")) return emptyList()
-        val dossier = File(travail, "references_video").apply { mkdirs() }
-        val n = min(nombrePlans.coerceAtLeast(1), 12)
-        val retriever = MediaMetadataRetriever()
-        return try {
-            retriever.setDataSource(source.absolutePath)
-            val dureeMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: return emptyList()
-            if (dureeMs <= 0) return emptyList()
-            (0 until n).mapNotNull { i ->
-                val f = File(dossier, "reference_%02d.jpg".format(i + 1))
-                if (f.isFile && f.length() > 2_000) return@mapNotNull f
-                val positionUs = (((i + 0.5) / n) * dureeMs * 1000.0).toLong().coerceIn(0L, (dureeMs * 1000L - 1).coerceAtLeast(0L))
-                val bitmap = retriever.getFrameAtTime(positionUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: return@mapNotNull null
-                try {
-                    f.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }
-                    f.takeIf { it.length() > 2_000 }
-                } finally { bitmap.recycle() }
-            }
-        } catch (_: Exception) {
-            emptyList()
-        } finally {
-            runCatching { retriever.release() }
-        }
-    }
-
-    /** Comprend le contenu de l'image pour que l'histoire parte réellement de ce qu'elle montre. */
-    private suspend fun analyserImageHistoire(app: JarvisApp, image: File): String = withContext(Dispatchers.IO) {
-        if (app.store.geminiKeys.none { it.isNotBlank() }) return@withContext ""
-        val bitmap = runCatching { android.graphics.BitmapFactory.decodeFile(image.absolutePath) }.getOrNull()
-            ?: return@withContext ""
-        val octets = runCatching {
-            val e = 1280f / max(bitmap.width, bitmap.height)
-            val reduite = if (e < 1f) Bitmap.createScaledBitmap(bitmap, max(1, (bitmap.width * e).toInt()), max(1, (bitmap.height * e).toInt()), true) else bitmap
-            val bytes = java.io.ByteArrayOutputStream().also { reduite.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
-            if (reduite !== bitmap) reduite.recycle()
-            bytes
-        }.getOrNull()
-        bitmap.recycle()
-        if (octets == null) return@withContext ""
-        runCatching {
-            app.llm.gemini.visionJson(
-                "Tu analyses une image pour préparer un court-métrage TikTok. Décris uniquement ce qui est réellement visible, sans inventer.",
-                octets, "image/jpeg",
-                "Décris précisément les personnages ou sujets visibles, leur apparence, leurs vêtements, leur posture, leurs expressions, les objets, le décor, les couleurs et l'ambiance. " +
-                    "Puis propose une situation de départ et des pistes d'histoire cohérentes avec cette image. Réponds en français, sans supposer d'éléments invisibles."
-            )
-        }.getOrDefault("")
-    }
-
     /**
      * Une image par plan : tes personnages en images de référence (identiques) et le DÉCOR VIDE du lieu (dessiné une fois
      * par lieu, sans personnage) en référence de décor — le plan précédent, qui contient déjà les personnages, faisait
      * apparaître des clones (deux Bluet). Clone, personnage collé ou méconnaissable : un second essai. Échec : l'image
      * précédente du même lieu (ou sa fiche).
      */
-    private suspend fun dessinerPlans(app: JarvisApp, d: Demande, sc: Histoire.Scenario, persos: List<Personnages.Personnage>, travail: File, vertical: Boolean,
-                                      imageReference: File?, referencesVideo: List<File>, echecs: MutableList<String>, progres: (String) -> Unit): List<File?> {
+    private suspend fun dessinerPlans(app: JarvisApp, sc: Histoire.Scenario, persos: List<Personnages.Personnage>, travail: File, vertical: Boolean,
+                                      echecs: MutableList<String>, progres: (String) -> Unit): List<File?> {
         val (w, h) = if (vertical) 768 to 1344 else 1344 to 768
         val parLieu = HashMap<String, File>()
         val decors = HashMap<String, File?>()
@@ -1350,93 +1166,35 @@ object Montage {
         var horsService = !ImageGen.disponible(app)
         var ratees = 0
         var clones = 0
-        // Les personnages inventés pour CETTE histoire reçoivent une image de référence temporaire.
-        // Elle reste dans le dossier de travail du montage et n'est jamais ajoutée à la bibliothèque.
-        val referencesFigurants = LinkedHashMap<String, File>()
-        if (!horsService) for ((nom, description) in sc.figurants) {
-            verifierAnnulation()
-            if (description.isBlank()) continue
-            val ficheExistante = File(travail, "figurant_${Personnages.slug(nom)}.jpg").takeIf { it.isFile }
-            if (ficheExistante != null) { referencesFigurants[nom] = ficheExistante; continue }
-            val fiche = runCatching {
-                val prompt = "Character design reference for an original animated film character named $nom. $description. " +
-                    "Single character only, full body, neutral three-quarter view, clear face, simple plain light background, " +
-                    "consistent distinctive clothing and colours, polished 3D animated feature-film style, no text, no labels."
-                val image = ImageGen.generate(app, sansPersonnagesProteges(prompt), "flux-2-klein-4b", 768, 1024,
-                    huggingFace = !ImageGen.cloudflareUtilisable(app), coffre = false).first
-                ImageGen.reference(image, File(travail, "figurant_${Personnages.slug(nom)}.jpg"))
-            }.onFailure {
-                echecs += "référence du personnage temporaire $nom : ${it.message?.take(120)}"
-                if (ImageGen.cloudflareHorsService(app)) horsService = true
-            }.getOrNull()
-            if (fiche != null) referencesFigurants[nom] = fiche
-        }
-        if (horsService && sc.figurants.isNotEmpty() && referencesFigurants.size < sc.figurants.size)
-            throw QuotaHistoireException("quota d'images atteint pendant la création des personnages")
         for ((i, p) in sc.plans.withIndex()) {
             verifierAnnulation()
-            val nbChapitres = File(travail, "projet.json").takeIf { it.isFile }?.let {
-                runCatching { org.json.JSONObject(it.readText()).optInt("chapitres", 1) }.getOrNull()
-            }?.coerceIn(1, 8) ?: 1
-            val chapitre = ((i * nbChapitres) / sc.plans.size + 1).coerceAtMost(nbChapitres)
-            progres("🎨 Chapitre $chapitre/$nbChapitres — plan ${i + 1}/${sc.plans.size}…")
+            progres("🎨 Plan ${i + 1}/${sc.plans.size} de ton histoire…")
             val presents = persos.filter { it.nom in p.personnages }
-            val refs = mutableListOf<File>()
-            val referenceVideo = referencesVideo.getOrNull((i * referencesVideo.size / sc.plans.size).coerceIn(0, referencesVideo.lastIndex.coerceAtLeast(0)))
-            if (referenceVideo != null) {
-                refs += ImageGen.reference(referenceVideo, File(travail, "reference_video_$i.jpg")) ?: referenceVideo
-            } else imageReference?.let { source ->
-                refs += ImageGen.reference(source, File(travail, "image_reference.jpg")) ?: source
-            }
-            refs += presents.mapNotNull { pr -> File(pr.reference).takeIf { it.isFile } }
-            while (refs.size > 3) refs.removeAt(refs.lastIndex)
-            val figurantsDuPlan = sc.figurants.keys.filter { nom ->
-                nom == p.parle || Regex("(?i)\\b${Regex.escape(nom)}\\b").containsMatchIn(p.visuel)
-            }
-            figurantsDuPlan.mapNotNull { referencesFigurants[it] }.forEach { if (refs.size < 3) refs += it }
+            val refs = presents.mapNotNull { pr -> File(pr.reference).takeIf { it.isFile } }.take(3).toMutableList()
             // Décor vide du lieu (une seule fois par lieu) ; à défaut, le plan précédent du même lieu.
             if (!horsService && refs.isNotEmpty() && p.lieu !in decors) decors[p.lieu] = runCatching {
                 val brut = ImageGen.generate(app, sansPersonnagesProteges(Histoire.promptDecor(sc, p.lieu, vertical)), "flux-2-klein-4b", w, h,
-                    huggingFace = !ImageGen.cloudflareUtilisable(app), coffre = false).first
+                    huggingFace = false, coffre = false).first   // quota Hugging Face gardé pour l'animation
                 ImageGen.reference(brut, File(travail, "decor_${Personnages.slug(p.lieu)}.jpg"))
             }.getOrNull()
             val vide = decors[p.lieu]
             val precedent = if (vide == null) parLieu[p.lieu]?.let { ImageGen.reference(it, File(travail, "decor_$i.jpg")) } else null
             val decor = when { refs.size >= 4 -> Histoire.Decor.AUCUN; vide != null -> Histoire.Decor.VIDE; precedent != null -> Histoire.Decor.PLAN_PRECEDENT; else -> Histoire.Decor.AUCUN }
             when (decor) { Histoire.Decor.VIDE -> refs += vide!!; Histoire.Decor.PLAN_PRECEDENT -> refs += precedent!!; Histoire.Decor.AUCUN -> {} }
-            val promptBase = Histoire.prompt(sc, p, persos, vertical, decor, transformationDemandee = transformationVisuelleDemandee(d))
-            val prompt = sansPersonnagesProteges(if (referenceVideo != null)
-                "The first reference image is a real frame from the original film. Preserve its exact 3D animated-film visual style, character identities, faces, species, body proportions, clothing, colours, lighting and environment. Recreate the corresponding moment in the same visual world. Apply only the explicitly requested transformation; do not make the characters photorealistic or redesign them. $promptBase"
-            else promptBase)
-            suspend fun dessiner(pr: String): File {
-                // Hugging Face sait générer une image fixe mais ne prend pas les images de référence.
-                // Si Cloudflare n'a plus de quota image, on garde la description visuelle analysée et on bascule sans référence.
-                val refsDisponibles = if (ImageGen.cloudflareUtilisable(app)) refs else emptyList()
-                return try {
-                    ImageGen.generate(app, pr, "flux-2-klein-4b", w, h, huggingFace = refsDisponibles.isEmpty(),
-                        references = refsDisponibles, coffre = false, referencesObligatoires = refsDisponibles.isNotEmpty()).first
-                } catch (e: Exception) {
-                    // Si le dernier compte Cloudflare vient d'épuiser son quota pendant cet appel,
-                    // retente le plan sur Hugging Face sans référence plutôt que de perdre ce plan.
-                    if (refsDisponibles.isNotEmpty() && ImageGen.cloudflareHorsService(app) && HfJetons.configure(app))
-                        ImageGen.generate(app, pr, "flux-2-klein-4b", w, h, huggingFace = true, coffre = false).first
-                    else throw e
-                }
-            }
-            val fichierPlan = File(travail, "plan_${i + 1}.jpg")
-            var f: File? = fichierPlan.takeIf { it.isFile }
-            if (f == null && !horsService) {
+            val prompt = sansPersonnagesProteges(Histoire.prompt(sc, p, persos, vertical, decor))
+            suspend fun dessiner(pr: String): File = ImageGen.generate(app, pr, "flux-2-klein-4b", w, h, huggingFace = refs.isEmpty(), references = refs,
+                coffre = false, referencesObligatoires = refs.isNotEmpty()).first
+            var f: File? = null
+            if (!horsService) {
                 f = runCatching { dessiner(prompt) }.recoverCatching { e ->
                     // Refus du filtre : la même scène décrite plus sobrement.
                     if (ImageGen.refusFiltre(e.message.orEmpty())) dessiner("Frame of an animated short film. ${sc.style}. " +
                         (sc.lieux[p.lieu]?.let { "Place: $it. " } ?: "") + "${p.personnages.joinToString(" and ").ifBlank { "The characters" }} in a calm, friendly scene. No text.")
                     else throw e
                 }.onFailure { e ->
-                    if (ImageGen.cloudflareHorsService(app) && !HfJetons.configure(app)) { horsService = true; echecs += "images de l'histoire : ${e.message?.take(220)}" }
+                    if (ImageGen.cloudflareHorsService(app)) { horsService = true; echecs += "images de l'histoire : ${e.message?.take(220)}" }
                     else echecs += "image ${i + 1} : ${e.message?.take(160)}"
-                }.getOrNull()?.also { image ->
-                    ImageGen.reference(image, fichierPlan)
-                }
+                }.getOrNull()
                 // Un personnage en double (clone au second plan) ou collé sans s'intégrer au décor : un second essai, plus strict.
                 if (f != null && Personnages.planRate(app, f, p.personnages) == true) {
                     val strict = sansPersonnagesProteges(Histoire.prompt(sc, p, persos, vertical, decor, strict = true))
@@ -1454,8 +1212,6 @@ object Montage {
             if (f == null) f = parLieu[p.lieu] ?: out.lastOrNull { it != null } ?: presents.firstNotNullOfOrNull { pr -> File(pr.image).takeIf { it.isFile } }
             if (f != null) parLieu[p.lieu] = f
             out += f
-            if (horsService && i < sc.plans.lastIndex)
-                throw QuotaHistoireException("quota d'images atteint après le plan ${i + 1}")
         }
         if (ratees > 0) echecs += "$ratees plan${if (ratees > 1) "s" else ""} où un personnage reste peu ressemblant malgré un second essai"
         if (clones > 0) echecs += "$clones plan${if (clones > 1) "s" else ""} où un personnage reste dessiné en double malgré un second essai"
@@ -1472,11 +1228,8 @@ object Montage {
      */
     private suspend fun animerPlans(app: JarvisApp, sc: Histoire.Scenario, images: List<File?>, repliques: Map<Int, Pair<ShortArray, Int>>, travail: File,
                                     vertical: Boolean, echecs: MutableList<String>, progres: (String) -> Unit): Map<Int, ClipPlan> {
-        // Utiliser en priorité le quota vidéo fal.ai déjà configuré ; Hugging Face reste le secours gratuit.
-        val falDisponible = ImageToVideoGen.disponible(app)
-        val hfDisponible = HfJetons.configure(app)
-        if (!falDisponible && !hfDisponible) {
-            echecs += "animation IA des plans : configure un quota vidéo fal.ai ou un jeton Hugging Face dans Réglages › IA › Images & vidéo"
+        if (!HfJetons.configure(app)) {
+            echecs += "animation IA des plans : ajoute ton jeton Hugging Face gratuit (Réglages › IA › Images & vidéo) pour que les personnages bougent vraiment"
             return emptyMap()
         }
         val out = HashMap<Int, ClipPlan>()
@@ -1487,26 +1240,14 @@ object Montage {
             val reste = limite - System.currentTimeMillis()
             if (reste < 60_000L) { echecs += "animation IA : ${out.size} plan${if (out.size > 1) "s" else ""} animé${if (out.size > 1) "s" else ""} sur ${candidats.size} (20 min écoulées)"; break }
             val p = sc.plans[i]
-            progres("🎥 Animation IA du plan ${n + 1}/${candidats.size} (${if (falDisponible) "quota vidéo" else "Hugging Face"})…")
+            progres("🎥 Animation IA du plan ${n + 1}/${candidats.size} (Hugging Face)…")
             val repliqueMs = repliques[i]?.let { (pcm, f) -> pcm.size * 1000L / f }
             val secondes = if (repliqueMs != null) ceil((repliqueMs + 600) / 1000.0).toInt().coerceIn(2, 5)
                 else ceil(Histoire.dureePlan(p, null) / 1000.0).toInt().coerceIn(2, 3)   // plan muet : court (et moins de quota)
             var raison = ""
             val clip = withTimeoutOrNull(reste) {
-                runCatching {
-                    val prompt = sansPersonnagesProteges(Histoire.promptAnimation(p))
-                    if (falDisponible) {
-                        // Le quota vidéo récent permet réellement d'animer chaque image du scénario (image → vidéo).
-                        ImageToVideoGen.generate(app, images[i]!!, prompt, secondes.toDouble()).first.readBytes()
-                    } else withContext(Dispatchers.IO) {
-                        VideoGen.genereClip(app, prompt, secondes, vertical, image = images[i])
-                    }
-                }.recoverCatching { falError ->
-                    // Si fal.ai échoue, tenter le quota Hugging Face configuré avant de figer le plan.
-                    if (hfDisponible) withContext(Dispatchers.IO) {
-                        VideoGen.genereClip(app, sansPersonnagesProteges(Histoire.promptAnimation(p)), secondes, vertical, image = images[i])
-                    } else throw falError
-                }.onFailure { raison = it.message?.take(160).orEmpty() }.getOrNull()
+                runCatching { withContext(Dispatchers.IO) { VideoGen.genereClip(app, sansPersonnagesProteges(Histoire.promptAnimation(p)), secondes, vertical, image = images[i]) } }
+                    .onFailure { raison = it.message?.take(160).orEmpty() }.getOrNull()
             }
             if (clip == null || clip.size <= 10_000) {
                 // Quota du jour épuisé (ou service indisponible) : les plans suivants restent des images animées au montage.
@@ -1714,8 +1455,6 @@ object Montage {
                 }
                 s.startsWith("jarvis-video-ia:") -> VideoGen.fichier(app, s)?.let { out += it }
                 s.startsWith("jarvis-img:") -> ImageGen.fichier(app, s.removePrefix("jarvis-img:"))?.let { out += it }
-                // Chemin absolu d'une vidéo privée déjà récupérée (ex. recréation TikTok) : la transmettre telle quelle.
-                File(s).takeIf { it.isAbsolute && it.isFile && it.canRead() } != null -> out += File(s)
                 // Fichier joint à la conversation (bouton +) ou importé dans la bibliothèque.
                 DocumentStore.find(app, s)?.takeIf { it.extension.lowercase() in VIDEO + IMAGE } != null ->
                     out += DocumentStore.find(app, s)!!
