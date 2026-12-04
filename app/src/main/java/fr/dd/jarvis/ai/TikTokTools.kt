@@ -16,6 +16,19 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
         // succès au lieu d'appeler quoi que ce soit.
         val KEYWORDS = Regex("tiktok|tik tok|vid[ée]o|montage|clip|reels?|shorts?|niches?|concurren\\w*|hashtags?|tendances?|brouillons? tiktok|id[ée]es? de (vid[ée]os?|contenus?)|heures? (pour |de )?(poster|publier|publication)|moments? pour (poster|publier)|personnages?|avatar|r[ée]cite|fais[- ](le |la )?(parler|dire)|courts?[- ]?m[ée]trages?", RegexOption.IGNORE_CASE)
         fun concerned(t: String) = KEYWORDS.containsMatchIn(t)
+
+        /** Une source existante est seulement remontée : aucune retouche des pixels/personnages n'est réalisée. */
+        private val RETOUCHE_VISUELLE = Regex(
+            "(?i)sans\\s+barbe|enlever\\s+(la\\s+)?barbe|retirer\\s+(la\\s+)?barbe|raser\\s+(sa\\s+)?barbe|" +
+                "plus\\s+âg[ée]e?s?|vieillir|vieilli|rajeunir|rajeun[iî]|plus\\s+jeune|modifier\\s+(le\\s+)?visage|" +
+                "changer\\s+(le\\s+)?visage|visage\\s+(diff[ée]rent|modifi[ée])|apparence\\s+(physique|du\\s+personnage)|" +
+                "changer\\s+(les\\s+)?v[êe]tements?|changer\\s+(la\\s+)?coiffure|couleur\\s+des\\s+yeux|" +
+                "moustache|lunettes|cheveux\\s+(blancs|gris|longs|courts)"
+        )
+        internal fun demandeRetoucheVisuelle(phrase: String): Boolean =
+            RETOUCHE_VISUELLE.containsMatchIn(phrase) ||
+                Regex("(?i)\\b(modifie|modifier|change|changer|transforme|transformer)\\b.{0,50}\\b(personnage|homme|femme|visage|apparence)\\b")
+                    .containsMatchIn(phrase)
         /** « les paroles à l'écran », « paroles affichées », « paroles en sous-titres » : du texte affiché, pas une chanson. */
         private val PAROLES_ECRAN = Regex("(?i)paroles? (à|a|sur) l['’ ]?[ée]cran|paroles? affich[ée]e?s?|paroles? en sous[- ]?titres?|paroles? écrites?")
 
@@ -70,7 +83,7 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                 "duree" to prop("Durée visée en secondes (optionnel, ex. 30)."),
                 "objectif" to prop("Ce que la vidéo doit privilégier : vues, abonnés, ventes, notoriété… (optionnel).")
             ), listOf("sujet")),
-        tool("tiktok_video", "TikTok : APPELLE-LE DIRECTEMENT, sans jamais demander « voulez-vous que je lance… ? » (le montage se lance en arrière-plan et peut être annulé). « En lien avec ma niche » : le sujet est pris dans la niche enregistrée. « Avec Pixabay / Pexels / plans libres de droits » : plans = stock. Crée VRAIMENT une ou plusieurs vidéos TikTok montées (pas juste un script), d'une durée précise : plans générés par IA (fal.ai) et/ou vidéos et images existantes, texte incrusté, voix off, musique ou chanson avec paroles. Le montage tourne en arrière-plan (quelques minutes) et le résultat arrive dans le chat. Ne demande pas de précisions inutiles : valeurs par défaut raisonnables. VRAIE HISTOIRE / court-métrage d'animation avec ses personnages (scènes, dialogues, chacun sa voix) : remplis « histoire ».",
+        tool("tiktok_video", "TikTok : APPELLE-LE DIRECTEMENT, sans jamais demander « voulez-vous que je lance… ? » (le montage se lance en arrière-plan et peut être annulé). « En lien avec ma niche » : le sujet est pris dans la niche enregistrée. « Avec Pixabay / Pexels / plans libres de droits » : plans = stock. Crée VRAIMENT une ou plusieurs vidéos TikTok montées (pas juste un script), d'une durée précise : plans générés par IA et/ou vidéos et images existantes, texte incrusté, voix off, musique ou chanson avec paroles. Une source vidéo existante est seulement remontée (coupes, son, textes, narration) : ses images et ses personnages ne sont PAS retouchés. Si l'utilisateur demande de changer visuellement un personnage dans une source existante, ne lance pas un faux montage ; indique que la retouche vidéo-à-vidéo n'est pas disponible gratuitement. Le montage tourne en arrière-plan et le résultat arrive dans le chat. VRAIE HISTOIRE / court-métrage d'animation avec ses personnages (scènes, dialogues, chacun sa voix) : remplis « histoire ».",
             mapOf(
                 "sujet" to prop("Le sujet / ce que doit raconter la vidéo."),
                 "script" to prop("Script déjà écrit à suivre (optionnel, ex. sortie de tiktok_script)."),
@@ -81,7 +94,7 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                 "paroles" to prop("Pour une CHANSON avec paroles chantées : « auto » (paroles écrites par l'IA) ou le texte des paroles. Vide = musique instrumentale."),
                 "voix_off" to prop("« auto » (défaut : narration écrite par l'IA et lue par la synthèse vocale), « aucune », ou le texte exact à dire."),
                 "textes" to prop("« true » seulement si l'utilisateur DEMANDE du texte à l'écran (phrases-chocs) ; par défaut aucun texte n'est affiché."),
-                "sources" to prop("Vidéos/images EXISTANTES à monter, séparées par « ; » : chemins ou dossiers du coffre (ex. « JARVIS/Images/Coloriage pompier »), fichiers du téléphone (« DCIM/Camera/xxx.mp4 »), « dernieres_videos:5 », « dernieres_images:8 », jarvis-video-ia:… Des plans IA complètent si la durée n'est pas atteinte."),
+                "sources" to prop("Vidéos/images EXISTANTES à REMONTER, séparées par « ; » : chemins ou dossiers du coffre, fichiers du téléphone, « dernieres_videos:5 », « dernieres_images:8 », jarvis-video-ia:… Cela permet coupes, son, textes et narration, mais ne retouche jamais les pixels, visages, âges, vêtements ou personnages de la source."),
                 "garder_son" to prop("« true » pour garder le son d'origine des vidéos existantes (mixé sous la musique/voix).")
             )),
         tool("video_montage", "Crée une ou plusieurs vidéos (montage) de durée précise, pour n'importe quel usage (souvenir, présentation, publicité, réseaux…) : enchaîne des plans IA et/ou des vidéos/images existantes jusqu'à la durée voulue, avec texte à l'écran, voix off, musique (générée ou fichier) ou chanson avec paroles chantées. Tourne en arrière-plan ; le résultat arrive dans le chat. Utilise-le pour toute demande de vidéo montée, de clip musical, ou de « montage de plusieurs vidéos ».",
@@ -95,7 +108,7 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                 "paroles" to prop("Pour une CHANSON avec paroles chantées : « auto » (paroles écrites par l'IA) ou le texte des paroles. Vide = musique instrumentale."),
                 "voix_off" to prop("« auto » (défaut : narration écrite par l'IA et lue par la synthèse vocale), « aucune », ou le texte exact à dire."),
                 "textes" to prop("« true » seulement si l'utilisateur DEMANDE du texte à l'écran (phrases-chocs) ; par défaut aucun texte n'est affiché."),
-                "sources" to prop("Vidéos/images EXISTANTES à monter, séparées par « ; » : chemins ou dossiers du coffre (ex. « JARVIS/Images/Coloriage pompier »), fichiers du téléphone (« DCIM/Camera/xxx.mp4 »), « dernieres_videos:5 », « dernieres_images:8 », jarvis-video-ia:… Des plans IA complètent si la durée n'est pas atteinte."),
+                "sources" to prop("Vidéos/images EXISTANTES à REMONTER, séparées par « ; » : chemins ou dossiers du coffre, fichiers du téléphone, « dernieres_videos:5 », « dernieres_images:8 », jarvis-video-ia:… Cela permet coupes, son, textes et narration, mais ne retouche jamais les pixels, visages, âges, vêtements ou personnages de la source."),
                 "garder_son" to prop("« true » pour garder le son d'origine des vidéos existantes (mixé sous la musique/voix)."),
                 "plans" to prop("« auto » (défaut : images générées pour les symboles comme le phénix, plans réels Pixabay/Pexels pour les scènes filmables), « images » (uniquement des images générées puis animées), « stock » (uniquement des plans réels libres de droits) ou « ia » (clips vidéo générés)."),
                 "sous_titres" to prop("« false » (défaut). Les sous-titres (texte de la voix off) ne sont ajoutés que si l'utilisateur les demande lui-même."),
@@ -121,7 +134,7 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
             mapOf("nombre" to prop("Nombre d'idées, 1 à 6 (défaut 3)."), "theme" to prop("Thème imposé (optionnel ; sinon la niche enregistrée)."))),
         tool("tiktok_brouillon", "TikTok : envoie une vidéo dans les BROUILLONS (boîte de réception) du compte TikTok connecté ; l'utilisateur ajoute le son et publie depuis l'appli TikTok. Par défaut, la dernière vidéo TikTok montée par JARVIS.",
             mapOf("fichier" to prop("Vidéo à envoyer (optionnel) : « derniere » (défaut), jarvis-video-ia:nom.mp4, tiktok_moi_….mp4 (vidéo récupérée par tiktok_video_recuperer), ou chemin du téléphone (DCIM/Camera/xxx.mp4)."))),
-        tool("tiktok_video_recuperer", "TikTok : RÉCUPÈRE une vidéo directement depuis TikTok (sans filigrane) dans l'espace privé de JARVIS (jamais dans la galerie, gardée 2 jours). Renvoie le nom du fichier, à passer ensuite dans « sources » de tiktok_video pour la MODIFIER / la refaire (nouvelle accroche, textes, voix, coupes…), ou dans tiktok_brouillon pour la renvoyer en brouillon. Seules les vidéos de l'utilisateur peuvent être retravaillées ou renvoyées ; celle d'un concurrent ne sert qu'à l'analyse.",
+        tool("tiktok_video_recuperer", "TikTok : RÉCUPÈRE une vidéo directement depuis TikTok (sans filigrane) dans l'espace privé de JARVIS (jamais dans la galerie, gardée 2 jours). Renvoie le nom du fichier, à passer dans « sources » de tiktok_video pour un REMONTAGE (accroche, textes, voix, coupes, son). Cela ne change pas visuellement les personnes ou les scènes de la vidéo. Une demande de retouche des personnages doit être refusée clairement tant qu'un moteur vidéo-à-vidéo gratuit n'est pas disponible. Ou dans tiktok_brouillon pour la renvoyer en brouillon. Seules les vidéos de l'utilisateur peuvent être remontées ou renvoyées ; celle d'un concurrent ne sert qu'à l'analyse.",
             mapOf("video" to prop("La vidéo : « la dernière » (défaut), « la plus vue », « la moins vue », un numéro (1 = la plus récente), un mot de son titre, ou un lien TikTok."),
                 "brouillon" to prop("« true » pour la renvoyer telle quelle dans les brouillons TikTok du compte (uniquement une vidéo de l'utilisateur)."))),
         tool("tiktok_video_analyser", "TikTok : analyse COMPLÈTE d'UNE vidéo (la sienne ou celle d'un concurrent) : JARVIS la télécharge et l'IA la REGARDE en entier (images, textes à l'écran, voix, musique, rythme), chiffres réels à l'appui (comparés aux vues médianes du compte) : accroche notée, structure, appel à l'action, pourquoi ces résultats, améliorations concrètes (ou mécanismes à reprendre si c'est un concurrent). Pour « analyse ma dernière vidéo », « pourquoi ma vidéo X a marché », « analyse cette vidéo : lien ».",
@@ -325,6 +338,14 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                     // Ta phrase exacte : elle prime sur le sujet résumé par l'IA, et décide si la chaîne (niche, phénix…) s'applique.
                     demande = derniereDemande()
                 )
+                // Ne jamais présenter un remontage comme une retouche visuelle d'une vidéo existante.
+                // Les histoires nouvellement générées (sans sources) restent totalement inchangées.
+                if (d.sources.isNotBlank() && demandeRetoucheVisuelle(d.demande)) {
+                    return ToolResult(
+                        "⚠️ Je peux remonter cette vidéo (coupes, son, textes et narration), mais je ne peux pas modifier réellement les images d'origine : barbe, âge, visage, vêtements ou apparence des personnages. " +
+                            "Avec ton plafond de 0 €, aucun service vidéo-à-vidéo payant ne sera appelé. Je préfère arrêter ici plutôt que te livrer une vidéo inchangée en prétendant l'avoir retouchée."
+                    )
+                }
                 // Personnage protégé demandé (Astérix…) : dit clairement, au lieu de le remplacer en silence.
                 val avis = Personnages.refusProteges(Personnages.proteges(brut + " " + script + " " + derniereDemande()))
                 ToolResult(Montage.lancer(app, d) + if (avis.isNotBlank()) "\n\n$avis" else "", direct = true)
@@ -406,8 +427,7 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                 val med = runCatching { TikTokAnalyse.mediane((if (c.aMoi) TikTokEtude.mesVideos(app, 30) else TikWm.videosDe(v.auteur, 25)).map { it.vues }) }.getOrNull()
                 ToolResult("📥 Vidéo récupérée depuis TikTok, sans filigrane : « $titreV »\n${TikTokEtude.stats(v, med)}\n" +
                     "Fichier privé (pas dans la galerie, gardé 2 jours) : ${f.name} (${(f.length() / 1024 / 1024.0).let { "%.1f".format(java.util.Locale.FRANCE, it) }} Mo)\n\n" +
-                    if (c.aMoi) "C'est une vidéo de l'utilisateur : pour la MODIFIER, appelle tiktok_video avec sources=« ${f.name} » (et garder_son=true pour garder sa voix d'origine) en décrivant les changements " +
-                        "dans le sujet (nouvelle accroche, textes, coupes…) ; pour la renvoyer telle quelle en brouillon : tiktok_brouillon avec fichier=« ${f.name} » ; pour l'analyser en entier : tiktok_video_analyser."
+                    if (c.aMoi) "C'est une vidéo de l'utilisateur : pour un REMONTAGE (accroche, textes, voix, coupes, son), appelle tiktok_video avec sources=« ${f.name} » et décris ces changements. Cela ne modifie pas visuellement les personnages ou les scènes ; une retouche de barbe, d'âge ou de visage n'est pas disponible gratuitement. Pour la renvoyer telle quelle en brouillon : tiktok_brouillon avec fichier=« ${f.name} » ; pour l'analyser en entier : tiktok_video_analyser."
                     else "C'est une vidéo du compte @${v.auteur} (pas celui de l'utilisateur) : elle peut seulement être ANALYSÉE (tiktok_video_analyser) pour s'en inspirer ; " +
                         "ne la monte pas, ne la modifie pas et ne la renvoie pas en brouillon.")
             }
