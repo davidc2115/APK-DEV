@@ -239,7 +239,7 @@ object Montage {
         // À 0 €, seuls les plans Hugging Face gratuits sont autorisés.
         val sansIa = !HfJetons.configure(app)
         if (sansIa && d.sources.isBlank() && !Stock.disponible(app))
-            return "❌ Pour créer des plans vidéo, configure Hugging Face, Gemini (si quota vidéo disponible) ou Dreamina dans Réglages › IA › Images & vidéo — ou donne-moi des vidéos/images existantes à monter (paramètre sources)."
+            return "❌ Pour créer des plans vidéo IA sans frais, configure un jeton Hugging Face avec autorisation de lecture du quota ZeroGPU dans Réglages › IA › Images & vidéo — ou donne-moi des vidéos/images existantes à monter (paramètre sources). Les fournisseurs vidéo payants sont désactivés."
         val duree = d.dureeS.coerceIn(5, 180)
         val n = d.nombre.coerceIn(1, 5)
         // Position dans la file : montages en attente + celui en cours.
