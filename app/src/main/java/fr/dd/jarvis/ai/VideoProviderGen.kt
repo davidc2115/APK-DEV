@@ -37,6 +37,9 @@ object VideoProviderGen {
 
     /** Gemini Omni 1.2 est essayé en premier avec les clés Google déjà enregistrées dans Réglages. */
     suspend fun genererClipSecours(app: JarvisApp, prompt: String, duration: Int, vertical: Boolean): ByteArray? {
+        // Plafond strict utilisateur : 0 €. Gemini vidéo et Dreamina ne sont jamais appelés.
+        throw IllegalStateException("Secours vidéo payants bloqués : plafond mensuel configuré à 0 €. Aucun appel Gemini vidéo ou Dreamina n'a été envoyé.")
+        @Suppress("UNREACHABLE_CODE")
         val erreurs = mutableListOf<String>()
         if (geminiDisponible(app)) {
             try { return genererGemini(app, prompt, duration, vertical) }
