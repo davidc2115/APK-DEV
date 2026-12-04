@@ -236,6 +236,12 @@ object Montage {
 
     /** Lance le(s) montage(s) en arrière-plan ; le résultat arrive dans le chat. Renvoie le message immédiat. */
     fun lancer(app: JarvisApp, d: Demande): String {
+        // Le pipeline HISTOIRE dessine un nouveau court-métrage à partir du texte, mais ne lit pas les vidéos de "sources".
+        // Ne jamais ignorer silencieusement une vidéo de référence : cela produirait une histoire sans rapport.
+        if (d.histoire.isNotBlank() && d.sources.isNotBlank()) {
+            return "⚠️ Je vois bien que tu veux conserver l'histoire de ta vidéo source. Mais le moteur actuel des histoires animées ne sait pas encore analyser cette vidéo : il repart du texte et dessine un nouveau film. Je ne vais donc pas lancer une vidéo qui risque de n'avoir aucun rapport avec ton original. " +
+                "Je peux uniquement remonter la vidéo existante (coupes, son, narration et textes) sans changer visuellement les personnages. La vraie adaptation de l'histoire depuis la vidéo reste à développer."
+        }
         val sansIa = !ImageToVideoGen.disponible(app) && !HfJetons.configure(app) && !VideoProviderGen.disponible(app)
         if (sansIa && d.sources.isBlank() && !Stock.disponible(app))
             return "❌ Pour créer des plans vidéo, configure Hugging Face, Gemini (si quota vidéo disponible) ou Dreamina dans Réglages › IA › Images & vidéo — ou donne-moi des vidéos/images existantes à monter (paramètre sources)."
