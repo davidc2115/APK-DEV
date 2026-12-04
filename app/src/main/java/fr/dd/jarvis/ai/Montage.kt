@@ -236,7 +236,8 @@ object Montage {
 
     /** Lance le(s) montage(s) en arrière-plan ; le résultat arrive dans le chat. Renvoie le message immédiat. */
     fun lancer(app: JarvisApp, d: Demande): String {
-        val sansIa = !ImageToVideoGen.disponible(app) && !HfJetons.configure(app) && !VideoProviderGen.disponible(app)
+        // À 0 €, seuls les plans Hugging Face gratuits sont autorisés.
+        val sansIa = !HfJetons.configure(app)
         if (sansIa && d.sources.isBlank() && !Stock.disponible(app))
             return "❌ Pour créer des plans vidéo, configure Hugging Face, Gemini (si quota vidéo disponible) ou Dreamina dans Réglages › IA › Images & vidéo — ou donne-moi des vidéos/images existantes à monter (paramètre sources)."
         val duree = d.dureeS.coerceIn(5, 180)
@@ -627,7 +628,7 @@ object Montage {
         // (fal.ai) ou sans quota gratuit (Gemini). L'IA vidéo ne sert qu'en l'absence de tout plan.
         val clipsStock = medias
         val manque = if (modePlans == "stock" || modePlans == "images" || (modePlans == "auto" && medias.isNotEmpty())) 0L else manqueTotal
-        val iaPossible = ImageToVideoGen.disponible(app) || HfJetons.configure(app) || VideoProviderGen.disponible(app)
+        val iaPossible = HfJetons.configure(app)
         suspend fun plansIa(): List<Triple<Int, File, String>> = if (manque > 0 && iaPossible) {
             val nb = max(1, ceil(manque / 5000.0).toInt())
             val dureeClip = (manque / 1000.0 / nb).coerceIn(2.0, 5.0)
@@ -665,11 +666,8 @@ object Montage {
                             verifierAnnulation()
                             if (fileBloquee.get()) throw IllegalStateException("annulé : la file fal.ai ne démarre pas")
                             etats[i] = "file"; resume(force = true)
-                            val bytes = if (ImageToVideoGen.disponible(app)) ImageToVideoGen.clipTexte(app, p.visuel, dureeClip, if (vertical) "9:16" else "16:9",
-                                suivi = { e -> verifierAnnulation(); etats[i] = if (e.startsWith("file")) "file" else "en cours"; resume() },
-                                limiteMs = 6 * 60_000L, limiteFileMs = 10 * 60_000L)
-                            else try { VideoGen.genereClip(app, p.visuel, dureeClip.toInt(), vertical) }
-                            catch (hf: Exception) { VideoProviderGen.genererClipSecours(app, p.visuel, dureeClip.toInt(), vertical) ?: throw hf }
+                            // Aucun fournisseur vidéo payant : Hugging Face gratuit uniquement.
+                            val bytes = VideoGen.genereClip(app, p.visuel, dureeClip.toInt(), vertical)
                             File(travail, "plan_$i.mp4").apply { writeBytes(bytes) }
                         }
                         var r = essai()
