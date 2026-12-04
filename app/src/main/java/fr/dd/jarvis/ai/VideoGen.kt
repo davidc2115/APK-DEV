@@ -230,7 +230,7 @@ object VideoGen {
         if (clips.isEmpty()) {
             val secours = buildString {
                 append("❌ Hugging Face n'a généré aucun plan. Tu peux poursuivre sans perdre le travail de préparation :")
-                append("\n\nConfigure une clé UseAPI Flow ou BytePlus Dreamina dans Réglages › IA › Images & vidéo pour activer les secours automatiques.")
+                append("\n\nLes fournisseurs vidéo payants sont désactivés (budget 0 €). Réessaie lorsque le quota gratuit Hugging Face sera disponible.")
                 append("\n\n**Prompts préparés :**")
                 listePlans.forEachIndexed { index, prompt ->
                     append("\n\nPlan ${index + 1} :\n")
@@ -247,13 +247,13 @@ object VideoGen {
         val fFinal = if (assemble.name == nomFinal) assemble else File(dossier(app), nomFinal).also { assemble.copyTo(it, overwrite = true) }
         val loc = app.obsidian.saveBytes("JARVIS/Vidéos TikTok", nomFinal, fFinal.readBytes(), "video/mp4")
         val msg = buildString {
-            append("🎬 Vidéo générée (${clips.size}/${listePlans.size} plans réussis, Hugging Face / Flow / Dreamina) : ${fFinal.name}")
+            append("🎬 Vidéo générée (${clips.size}/${listePlans.size} plans réussis avec Hugging Face ZeroGPU) : ${fFinal.name}")
             append("\n\n[▶ Lire la vidéo](jarvis-video-ia:${fFinal.name})")
             if (loc.isNotBlank()) append("\n📁 $loc")
             if (echecs.isNotEmpty()) {
                 append("\n⚠️ Plans manquants :\n")
                 append(echecs.joinToString("\n"))
-                append("\n\nConfigure Flow ou Dreamina dans Réglages › IA › Images & vidéo pour activer les fournisseurs de secours sur les prochaines générations.")
+                append("\n\nLes fournisseurs vidéo payants restent désactivés (budget 0 €). Les plans manquants ne seront pas remplacés par un service payant.")
                 echecs.forEach { detail ->
                     val plan = listePlans.firstOrNull { detail.contains(it.take(50)) }
                     if (plan != null) append("\n\nPrompt à reprendre :\n").append(plan)
