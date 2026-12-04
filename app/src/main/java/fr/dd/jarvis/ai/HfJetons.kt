@@ -1,6 +1,12 @@
 package fr.dd.jarvis.ai
 
 import fr.dd.jarvis.JarvisApp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -10,6 +16,58 @@ import java.util.concurrent.ConcurrentHashMap
  * sur les autres comptes, car elle ne dépend pas du compte (et chaque essai, même raté, consomme du quota).
  */
 object HfJetons {
+
+    /**
+     * Vérifie le quota ZeroGPU officiel avant tout envoi au Space.
+     * Échec fermé si le token ne peut pas lire la facturation, si la réponse est incomplète,
+     * si un dépassement a déjà été utilisé ou si la réserve de sécurité est insuffisante.
+     */
+    private const val ZERO_GPU_QUOTA_URL = "https://huggingface.co/api/spaces/zero-gpu/quota"
+    private const val RESERVE_GPU_SECONDS = 60.0
+    private val quotaHttp = OkHttpClient.Builder()
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .callTimeout(15, TimeUnit.SECONDS)
+        .build()
+
+    internal suspend fun verifierQuotaZeroGpu(token: String, reserveSeconds: Double = RESERVE_GPU_SECONDS) = withContext(Dispatchers.IO) {
+        if (token.isBlank()) throw ApiException(401, "Jeton Hugging Face absent : contrôle du quota impossible. Aucun envoi effectué.")
+        val request = Request.Builder()
+            .url(ZERO_GPU_QUOTA_URL)
+            .header("Authorization", "Bearer $token")
+            .get()
+            .build()
+        quotaHttp.newCall(request).execute().use { response ->
+            val raw = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                val detail = if (response.code == 401 || response.code == 403)
+                    "Le jeton Hugging Face doit autoriser la lecture de la facturation et du quota (Read billing usage / read-billing)."
+                else "Lecture du quota ZeroGPU impossible (HTTP ${response.code})."
+                throw ApiException(response.code, "$detail Aucun clip n'a été envoyé.")
+            }
+            val quota = runCatching { JSONObject(raw) }.getOrElse {
+                throw ApiException(0, "Réponse du quota ZeroGPU illisible. Aucun clip n'a été envoyé.")
+            }
+            val remaining = quota.optDouble("remaining", Double.NaN)
+            val overquotaRaw = quota.opt("overquota_used")
+            val overquota = when (overquotaRaw) {
+                is Number -> overquotaRaw.toDouble()
+                is Boolean -> if (overquotaRaw) 1.0 else 0.0
+                is String -> overquotaRaw.toDoubleOrNull() ?: Double.NaN
+                else -> Double.NaN
+            }
+            if (!remaining.isFinite() || !overquota.isFinite()) {
+                throw ApiException(0, "Le quota ZeroGPU ne fournit pas toutes les informations nécessaires (remaining / overquota_used). Aucun clip n'a été envoyé.")
+            }
+            if (overquota > 0.0) {
+                throw ApiException(429, "Hugging Face indique une utilisation au-delà du quota gratuit. Par sécurité, JARVIS bloque toute nouvelle génération vidéo.")
+            }
+            if (remaining < reserveSeconds) {
+                throw ApiException(429, "Quota ZeroGPU insuffisant : ${remaining.toInt()} s restantes, ${reserveSeconds.toInt()} s de réserve requises. Aucun clip n'a été envoyé.")
+            }
+        }
+    }
+
     private val pauses = ConcurrentHashMap<String, Long>()
 
     /** Tous les jetons enregistrés, le principal d'abord. */
@@ -48,7 +106,10 @@ object HfJetons {
             "(quelques minutes de GPU par jour et par compte ; il se recharge au fil des heures — redémarrer JARVIS refait un essai sur tous les comptes)")
         var derniere: Exception? = null
         for (j in liste) {
-            try { return bloc(j) }
+            try {
+                verifierQuotaZeroGpu(j)
+                return bloc(j)
+            }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) {
                 derniere = e
