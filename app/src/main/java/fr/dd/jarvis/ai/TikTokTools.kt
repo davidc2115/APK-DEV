@@ -26,14 +26,14 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                 "moustache|lunettes|cheveux\\s+(blancs|gris|longs|courts)"
         )
         private val TRANSFORMATION_VIDEO = Regex(
-            "(?i)\\\\b(refaire|recr[ée]er|transformer|transforme|modifier|modifie|changer|change|adapter|r[ée]inventer)\\\\b.{0,70}\\\\b(vid[ée]o|film|sc[èe]ne|image|personnage|histoire|action|d[ée]cor)\\\\b|" +
-                "\\\\b(vid[ée]o|film|sc[èe]nes?|images?)\\\\b.{0,70}\\\\b(diff[ée]rent|nouveau|nouvelle|modifi[ée]|transform[ée])\\\\b|" +
-                "(?i)\\\\b(garder|conserver)\\\\b.{0,50}\\\\b(histoire|sc[èe]nes?|personnages?)\\\\b.{0,40}\\\\b(mais|tout en|en)\\\\b"
+            "(?i)\\b(refaire|recr[ée]er|transformer|transforme|modifier|modifie|changer|change|adapter|réinventer)\\b.{0,70}\\b(vid[ée]o|film|sc[èe]ne|image|personnage|histoire|action|décor)\\b|" +
+                "\\b(vid[ée]o|film|sc[èe]nes?|images?)\\b.{0,70}\\b(diff[ée]rent|nouveau|nouvelle|modifi[ée]|transform[ée])\\b|" +
+                "\\b(garder|conserver)\\b.{0,50}\\b(histoire|sc[èe]nes?|personnages?)\\b.{0,40}\\b(mais|tout en|en)\\b"
         )
         internal fun demandeRetoucheVisuelle(phrase: String): Boolean =
             RETOUCHE_VISUELLE.containsMatchIn(phrase) ||
                 TRANSFORMATION_VIDEO.containsMatchIn(phrase) ||
-                Regex("(?i)\\\\b(modifie|modifier|change|changer|transforme|transformer)\\\\b.{0,50}\\\\b(personnage|homme|femme|visage|apparence)\\\\b")
+                Regex("(?i)\\b(modifie|modifier|change|changer|transforme|transformer)\\b.{0,50}\\b(personnage|homme|femme|visage|apparence)\\b")
                     .containsMatchIn(phrase)
         /** « les paroles à l'écran », « paroles affichées », « paroles en sous-titres » : du texte affiché, pas une chanson. */
         private val PAROLES_ECRAN = Regex("(?i)paroles? (à|a|sur) l['’ ]?[ée]cran|paroles? affich[ée]e?s?|paroles? en sous[- ]?titres?|paroles? écrites?")
