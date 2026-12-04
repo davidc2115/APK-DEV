@@ -1075,6 +1075,18 @@ class Brain(
         val users = history.filter { it.fromUser }.takeLast(3)
         val dernier = users.lastOrNull()?.text ?: return null
         val n = fr.dd.jarvis.societe.core.normaliser(dernier)
+        // Garde-fou AVANT l'analyse IA : une demande de retouche d'une vidéo existante ne doit
+        // jamais être interprétée comme une invitation à repartir de zéro ou à ne changer que la voix.
+        val videoExistante = Regex(
+            "\\b(recreer|refaire|transformer|modifier|changer)\\b.{0,45}\\b(cette|la)\\s+video\\b|" +
+                "\\bvideo\\b.{0,45}\\b(existante|jointe|originale)\\b"
+        ).containsMatchIn(n)
+        val retouchePersonnage = Regex(
+            "\\b(sans barbe|barbe|plus ages?|vieillir|vieilli|robe|vetements?|visage|apparence|cheveux|lunettes|plus vieux|plus vieille)\\b"
+        ).containsMatchIn(n)
+        if (videoExistante && retouchePersonnage) {
+            return "⚠️ Tu demandes bien de transformer les images de ta vidéo existante : homme sans barbe, personnages un peu plus âgés et femme en robe. Le moteur actuel de JARVIS ne sait pas encore effectuer cette retouche vidéo-à-vidéo. Je ne vais ni conserver les mêmes images en changeant seulement la voix, ni repartir de zéro en prétendant avoir modifié ton original. Avec ton plafond strict de 0 €, aucun service vidéo payant ne sera appelé."
+        }
         if (Regex("\\b(annule[rsz]?|arrete[rsz]?|stoppe[rsz]?|interromp\\w*)\\b.*\\b(videos?|montages?|tiktoks?|clips?)\\b").containsMatchIn(n)) return Montage.annuler(app)
         // « Où en est la vidéo ? », « le montage avance ? », « état du montage » : l'étape en cours, sans rien relancer.
         if (Regex("\\b(ou en est|ou en sont|avance|avancement|progression|etat|statut|toujours en cours|encore en cours|c ?est lance|bien lance|tourne)\\b").containsMatchIn(n) &&
