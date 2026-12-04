@@ -28,6 +28,14 @@ object ImageToVideoGen {
     private const val MODELE_TEXTE = "fal-ai/wan/v2.2-5b/text-to-video"
     private const val MAX_IMAGE_BYTES = 8L * 1024 * 1024
     private const val FPS = 24
+    // Plafond strict choisi par l'utilisateur : 0 € / mois.
+    private const val PLAFOND_MENSUEL_VIDEO_EUROS = 0
+
+    private fun verifierVideoPayanteAutorisee() {
+        check(PLAFOND_MENSUEL_VIDEO_EUROS > 0) {
+            "Secours vidéo payants bloqués : plafond mensuel configuré à 0 €. Aucun appel fal.ai vidéo n'a été envoyé."
+        }
+    }
     private val http = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(90, TimeUnit.SECONDS)
@@ -65,6 +73,7 @@ object ImageToVideoGen {
 
     /** Octets MP4 d'un clip texte → vidéo (utilisé aussi pour les plans des vidéos TikTok). */
     fun clipTexte(app: JarvisApp, prompt: String, secondes: Double, rapport: String, suivi: ((String) -> Unit)? = null, limiteMs: Long = 12 * 60_000L, limiteFileMs: Long = limiteMs): ByteArray {
+        verifierVideoPayanteAutorisee()
         if (prompt.isBlank()) throw IllegalStateException("Décris la vidéo à générer.")
         val input = JSONObject()
             .put("prompt", prompt)
@@ -80,6 +89,7 @@ object ImageToVideoGen {
     /** Anime une image (image → vidéo). */
     suspend fun generate(app: JarvisApp, image: File, prompt: String, duration: Double = 3.5): Pair<File, String> =
         withContext(Dispatchers.IO) {
+            verifierVideoPayanteAutorisee()
             val key = cle(app)
             if (!image.exists() || !image.isFile) throw IllegalStateException("Image source introuvable.")
             if (image.length() > MAX_IMAGE_BYTES) throw IllegalStateException("L'image dépasse 8 Mo. Réduis sa taille puis réessaie.")
