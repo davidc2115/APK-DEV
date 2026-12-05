@@ -100,8 +100,13 @@ fun PersonnagesEcran(app: JarvisApp, onFermer: () -> Unit, onDemander: (String) 
 
         // Designs proposés, pas encore gardés.
         if (propositions.isNotEmpty()) {
-            Text("En attente de ton choix (${propositions.size})", color = accent, fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                fontFamily = FontFamily.Monospace, modifier = Modifier.padding(top = 14.dp, bottom = 6.dp))
+            Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("En attente de ton choix (${propositions.size})", color = accent, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f))
+                HudButton("🗑️ Aucune ne me plaît") {
+                    portee.launch { withContext(Dispatchers.IO) { Personnages.effacerPropositions(app) }; message = "Propositions effacées."; tour++ }
+                }
+            }
             propositions.forEach { p ->
                 HudPanel(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {

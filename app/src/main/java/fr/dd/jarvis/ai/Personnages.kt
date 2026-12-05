@@ -325,18 +325,23 @@ Réponds UNIQUEMENT en JSON : {"trop_proches":[numéros], "hors_demande":[numér
         val brief = remplacerProteges(idee).replace("original ancient Gaulish warriors of our own design", "des Gaulois").replace("original characters of our own design", "des personnages")
         val contexte = "DEMANDE EXACTE DE L'UTILISATEUR : $brief\nNombre de propositions : $n" +
             (app.store.tiktokNiche.value.takeIf { it.isNotBlank() }?.let { "\nNiche de la chaîne (simple contexte) : $it" } ?: "")
-        var designs = emptyList<Design>()
-        for (essai in 1..2) {
-            val brut = app.llm.agent(CREATEUR, contexte + if (essai > 1) "\nATTENTION : les propositions précédentes ne respectaient pas la demande ou rappelaient un personnage " +
-                "existant. Respecte STRICTEMENT ce que la demande impose et reste 100 % original." else "")
-            val lus = lireDesigns(brut, n)
+        // Toujours PLUSIEURS designs au choix : tant qu'il en manque (l'IA n'en écrit qu'un, le contrôle en écarte), on en
+        // redemande — 3 tours au plus.
+        val designs = mutableListOf<Design>()
+        for (essai in 1..3) {
+            if (designs.size >= n) break
+            val manque = n - designs.size
+            val brut = runCatching { app.llm.agent(CREATEUR, contexte.replace("Nombre de propositions : $n", "Nombre de propositions : $manque (toutes DIFFÉRENTES les unes des autres)") +
+                (if (designs.isNotEmpty()) "\nDéjà proposés (n'en refais aucun, change de variante) : ${designs.joinToString { "${it.nom} — ${it.description.take(80)}" }}" else "") +
+                (if (essai > 1 && designs.isEmpty()) "\nATTENTION : les propositions précédentes ne respectaient pas la demande ou rappelaient un personnage " +
+                    "existant. Respecte STRICTEMENT ce que la demande impose et reste 100 % original." else "")) }.getOrDefault("")
+            val lus = lireDesigns(brut, manque + 1).filter { d -> designs.none { slug(it.nom) == slug(d.nom) } }
             if (lus.isEmpty()) continue
             // Seconde lecture : écarte ce qui rappelle un personnage existant ou s'éloigne de la demande.
             val ecartes = runCatching {
                 lireControle(app.llm.agent(VERIFICATION, "Demande : $brief\n\n" + lus.mapIndexed { i, d -> "${i + 1}. ${d.nom} — ${d.resume} — ${d.description}" }.joinToString("\n")))
             }.getOrDefault(emptySet())
-            designs = lus.filterIndexed { i, _ -> (i + 1) !in ecartes }
-            if (designs.isNotEmpty()) break
+            designs += lus.filterIndexed { i, _ -> (i + 1) !in ecartes }.take(manque)
         }
         if (designs.isEmpty()) throw IllegalStateException("aucun design fidèle à ta demande et original n'a été trouvé : réessaie en précisant ce que tu veux voir")
         val dossier = dossierPropositions(app)
@@ -368,8 +373,12 @@ Réponds UNIQUEMENT en JSON : {"trop_proches":[numéros], "hors_demande":[numér
         val p = l.firstOrNull { it.numero == numero } ?: throw IllegalStateException("pas de proposition n° $numero (choix : ${l.joinToString { "${it.numero}" }})")
         val final = nom.trim().ifBlank { p.nom }
         if (proteges(final).isNotEmpty()) throw IllegalStateException(refusProteges(proteges(final)))
-        return garder(app, final, p.description, "original", "", File(p.image), resume = p.resume)
+        // Choix fait : les autres propositions ne restent pas « en attente » (elles réapparaissaient à chaque fois).
+        return garder(app, final, p.description, "original", "", File(p.image), resume = p.resume).also { effacerPropositions(app) }
     }
+
+    /** Oublie les propositions en attente (après un choix, ou si aucune ne te plaît). */
+    fun effacerPropositions(app: JarvisApp) { runCatching { File(dossierPropositions(app), "propositions.json").delete() } }
 
     /** Ton personnage, depuis une image (pièce jointe, image JARVIS, chemin du téléphone ou du coffre). */
     suspend fun depuisImage(app: JarvisApp, nom: String, description: String, fichier: String): Personnage = withContext(Dispatchers.IO) {

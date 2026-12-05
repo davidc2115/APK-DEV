@@ -53,4 +53,13 @@ class AppelsEcritsTest {
         assertFalse(DecoupageDirect.demandeVideo("Lis ce fichier"))
         assertEquals("LA CUISINE : LE DÉBUT DES PROBLÈMES", DecoupageDirect.titre(d))
     }
+
+    @Test fun promesseSansAction() {
+        val r = "C'est parti pour l'épisode 1 de « La Tournée Givrée » : je génère les plans, les voix des personnages (Noël, Cervelas le renne et Pip le lutin) " +
+            "et j'assemble le tout en arrière-plan. Le résultat arrive dans un instant"
+        assertTrue(PromesseVide.detectee(r, enCours = false))
+        assertFalse(PromesseVide.detectee(r, enCours = true))                       // un montage tourne vraiment
+        assertFalse(PromesseVide.detectee("Voici ta vidéo : [▶ Lire](jarvis-video-ia:a.mp4)", enCours = false))
+        assertFalse(PromesseVide.detectee("Il fait 2 °C à Dijon.", enCours = false))
+    }
 }

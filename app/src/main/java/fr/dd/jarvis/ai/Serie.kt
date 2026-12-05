@@ -93,11 +93,13 @@ object Serie {
         val serie = Regex("\\b(series?|saga|feuilleton)\\b").containsMatchIn(n)
         val ecran = Regex("\\b(ouvre|affiche|montre)\\b.{0,20}\\b(mes|les|l ecran des?) series\\b").containsMatchIn(n)
         if (ecran) return "ecran"
-        if ((serie || fruit) && Regex("\\b(abandonne[rsz]?|abandon|laisse[rsz]? tomber|ferme[rsz]?)\\b").containsMatchIn(n)) return "abandonner"
+        if ((serie || fruit) && Regex("\\b(supprime[rsz]?|supprimer|suppression|efface[rsz]?|effacer|detrui[st]|detruire|jette[rsz]?)\\b").containsMatchIn(n)) return "supprimer"
+        if ((serie || fruit) && Regex("\\b(abandonne[rsz]?|abandon|laisse[rsz]? tomber|ferme[rsz]?|annule[rsz]?|annuler|arrete[rsz]?)\\b").containsMatchIn(n)) return "abandonner"
         val creer = Regex("\\b(cree[rsz]?|creation|nouvelle|nouveau|lance[rsz]?|commence[rsz]?|demarre[rsz]?|fais|faire|invente[rsz]?|imagine[rsz]?|prepare[rsz]?)\\b").containsMatchIn(n)
         val finale = Regex("\\b(dernier episode|episode final|grand final|finale|termine[rsz]? (l histoire|la serie|ma serie)|fin de (l histoire|la serie|ma serie)|conclus?|conclure)\\b").containsMatchIn(n)
         val refaire = Regex("\\b(refai[st]|refaire|relance[rsz]?|recommence[rsz]?)\\b.{0,25}\\bepisode\\b").containsMatchIn(n)
-        val suite = Regex("\\b(episode suivant|prochain episode|episode d apres|nouvel episode|episode \\d+)\\b").containsMatchIn(n) ||
+        val suite = Regex("\\b(episode suivant|prochain episode|episode d apres|nouvel episode|episode \\d+|(premier|1er|deuxieme|2e|second|troisieme|3e|quatrieme|4e|cinquieme|5e) episode)\\b").containsMatchIn(n) ||
+            creer && Regex("\\bepisodes?\\b").containsMatchIn(n) ||
             Regex("\\b(suite|continue[rsz]?|continuer|poursui[st]|poursuivre)\\b").containsMatchIn(n) && Regex("\\b(serie|histoire|episodes?|saga)\\b").containsMatchIn(n) ||
             Regex("^(et )?(la )?suite( (s il te plait|stp|please))?$").matches(n.trim())
         if ((serie || fruit) && !creer && Regex("\\b(ou en est|ou en sont|etat|bible|recap|recapitulatif|resume|episodes? (deja )?(faits|sortis))\\b").containsMatchIn(n)) return "etat"
@@ -110,6 +112,20 @@ object Serie {
         val plusieursVideos = Regex("\\bseries? (de|d) (\\d+ |plusieurs |quelques |trois |deux |cinq )?(videos?|tiktoks?|clips?|shorts?|reels?|images?|photos?|montages?)\\b").containsMatchIn(n)
         if (creer && (fruit || serie && !plusieursVideos && Regex("\\b(episodes?|histoire|personnages?|videos?|tiktok|fruits?|legumes?)\\b").containsMatchIn(n))) return "creer"
         return null
+    }
+
+    /**
+     * La phrase vise un épisode de ta série JARVIS plutôt que la télécommande Plex : une série est en cours, la phrase est
+     * une demande de série, elle ne parle ni de Plex ni de la télé, et — si Plex est configuré — elle désigne bien la série
+     * (« de la série », « ma série », « crée / lance l'épisode », « premier épisode ») et pas seulement « épisode suivant ».
+     */
+    internal fun prioritaireSurPlex(texte: String, plexConfigure: Boolean, active: Boolean): Boolean {
+        if (!active || intention(texte, true) == null) return false
+        val n = fr.dd.jarvis.societe.core.normaliser(texte)
+        if (Regex("\\b(plex|tele|televiseur|tv|chromecast|salon|chambre)\\b").containsMatchIn(n)) return false
+        if (!plexConfigure) return true
+        return Regex("\\b(series?|saga|feuilleton|bible|cree[rsz]?|creer|creation|lance[rsz]?|lancer|ecri[st]|ecrire|genere[rsz]?|fais|faire|" +
+            "premier|1er|deuxieme|2e|second|troisieme|3e|dernier|final|finale|refai[st]|refaire|ou en est|abandonne[rsz]?|supprime[rsz]?)\\b").containsMatchIn(n)
     }
 
     /** Nombre d'épisodes (« en 6 épisodes ») et durée d'un épisode (« de 1 minute », « 40 s ») demandés ; null : non précisé. */
@@ -251,8 +267,8 @@ Réponds UNIQUEMENT par ce JSON :
 
     /** Ce que la phrase ajoute à « épisode suivant » / « épisode final » (vide si rien). */
     internal fun consigneUtile(phrase: String): String =
-        phrase.trim().replace(Regex("(?iu)^(jarvis\\W+)?(et )?(lance |fais |écris |ecris )?(l[ae'] ?|le )?(la suite|[ée]pisode suivant|prochain [ée]pisode|nouvel [ée]pisode|[ée]pisode final|dernier [ée]pisode|grand final|finale?)" +
-            "( de (la|ma) (s[ée]rie|histoire))?( [«\"].{1,60}[»\"])?\\s*[:,.!—-]*\\s*"), "").trim()
+        phrase.trim().replace(Regex("(?iu)^(jarvis\\W+)?(et )?(lance |fais |écris |ecris |crée |cree )?(l[ae'’] ?|le )?(la suite|[ée]pisode suivant|prochain [ée]pisode|nouvel [ée]pisode|[ée]pisode final|dernier [ée]pisode|grand final|finale?|[ée]pisode \\d+)" +
+            "( de (la|ma) (s[ée]rie|histoire))?( [«\"][^»\"]{1,60}[»\"])?\\s*[:,.!—-]*\\s*"), "").trim()
 
     /** Épisode lu dans la réponse du scénariste ; null si le script est vide ou trop court. */
     internal fun lireEpisode(brut: String, numero: Int, finale: Boolean): Episode? = runCatching {
@@ -550,11 +566,31 @@ Réponds UNIQUEMENT par ce JSON :
         }
     }
 
+    /** La série dont la phrase cite le titre ; sinon celle en cours ; sinon la plus récente. */
+    fun designee(app: JarvisApp, phrase: String): Bible? {
+        val l = toutes(app)
+        val n = " " + Personnages.slug(phrase).replace('-', ' ') + " "
+        return l.firstOrNull { b -> Personnages.slug(b.titre).replace('-', ' ').let { t -> t.length >= 3 && n.contains(" $t ") } } ?: l.firstOrNull { it.active } ?: l.firstOrNull()
+    }
+
+    /**
+     * SUPPRIME complètement une série : bible, personnages, fiches, décors et épisodes (les vidéos déjà sorties restent dans
+     * ta galerie). Ses personnages peuvent ensuite être recréés autrement.
+     */
+    fun supprimer(app: JarvisApp, id: String): String {
+        val b = charger(app, id) ?: return "Aucune série à supprimer."
+        if (enCours()) return "⏳ Attends que je finisse le travail en cours sur la série, puis redis-le-moi."
+        runCatching { dossier(app, id).deleteRecursively() }
+        File(app.filesDir, "images").listFiles()?.filter { it.name.startsWith("serie_${id}_") }?.forEach { runCatching { it.delete() } }
+        return "🗑️ Série « ${b.titre} » supprimée (bible, personnages, décors, épisodes). Les vidéos déjà montées restent dans ta galerie."
+    }
+
     /** Met fin à la série en cours sans final (ses personnages ne sont plus verrouillés). */
     fun abandonner(app: JarvisApp): String {
         val b = active(app) ?: return "Aucune série en cours."
         sauver(app, b.copy(statut = ABANDONNEE))
         return "⏹️ Série « ${b.titre} » mise de côté (${b.episodes.size} épisode${if (b.episodes.size > 1) "s" else ""}). Tu peux créer une nouvelle série, " +
-            "avec de nouveaux personnages ou en reprenant ceux-ci (« crée une fruit story avec ${b.membres.first().nom} … »)."
+            "avec de nouveaux personnages ou en reprenant ceux-ci (« crée une série avec ${b.membres.first().nom} … »).\n" +
+            "Pour l'effacer complètement : « supprime la série ${b.titre} » (ou 🗑️ dans Plus › Séries)."
     }
 }

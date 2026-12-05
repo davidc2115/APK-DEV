@@ -30,8 +30,9 @@ class SerieTools(private val app: JarvisApp) {
                 "finale" to prop("oui : c'est le dernier épisode, il dénoue l'histoire.")), emptyList()),
         tool("serie_personnage", "AVANT le premier épisode seulement : change l'apparence d'un personnage de la série (son méta-prompt) et redessine sa fiche.",
             mapOf("nom" to prop("Nom du personnage."), "changement" to prop("Ce qu'il faut changer (tenue, couleur, accessoire…).")), listOf("nom")),
-        tool("serie_suivi", "Série : etat (bible, épisodes, liens), refaire (remonte un épisode déjà écrit), abandonner (clôt la série sans final).",
-            mapOf("action" to prop("etat | refaire | abandonner"), "numero" to prop("refaire : numéro de l'épisode (vide = le dernier).")), listOf("action"))
+        tool("serie_suivi", "Série : etat (bible, épisodes, liens), refaire (remonte un épisode déjà écrit), abandonner (clôt la série sans final), supprimer (efface complètement une série).",
+            mapOf("action" to prop("etat | refaire | abandonner | supprimer"), "numero" to prop("refaire : numéro de l'épisode (vide = le dernier)."),
+                "titre" to prop("supprimer : titre de la série (vide = celle en cours, sinon la plus récente).")), listOf("action"))
     )
 
     fun execute(name: String, a: JSONObject): ToolResult = ToolResult(when (name) {
@@ -43,6 +44,7 @@ class SerieTools(private val app: JarvisApp) {
         "serie_suivi" -> when (a.optString("action").trim().lowercase()) {
             "refaire" -> Serie.refaireEpisode(app, a.optString("numero").trim().toIntOrNull())
             "abandonner" -> Serie.abandonner(app)
+            "supprimer" -> Serie.designee(app, a.optString("titre"))?.let { Serie.supprimer(app, it.id) } ?: "Aucune série à supprimer."
             else -> Serie.etat(app)
         }
         else -> "Outil inconnu : $name"

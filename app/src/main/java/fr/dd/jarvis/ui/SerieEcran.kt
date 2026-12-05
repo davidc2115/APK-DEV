@@ -36,6 +36,7 @@ import fr.dd.jarvis.JarvisApp
 import fr.dd.jarvis.ai.Serie
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -63,6 +64,8 @@ fun SerieEcran(app: JarvisApp, onFermer: () -> Unit, onDemander: (String) -> Uni
     var changement by remember { mutableStateOf("") }
     var abandon by remember { mutableStateOf(false) }
     var ouverte by remember { mutableStateOf("") }
+    var aSupprimer by remember { mutableStateOf<Serie.Bible?>(null) }
+    val portee = androidx.compose.runtime.rememberCoroutineScope()
     LaunchedEffect(tour) { series = withContext(Dispatchers.IO) { Serie.toutes(app) } }
     // Une bible ou un épisode en préparation : l'écran se met à jour tout seul.
     LaunchedEffect(Unit) {
@@ -121,7 +124,7 @@ fun SerieEcran(app: JarvisApp, onFermer: () -> Unit, onDemander: (String) -> Uni
                     }
                 }
                 Titre("Épisodes (${active.episodes.size}/${active.total})")
-                EpisodesListe(active, onVoir = { ouvrirMedia(ctx, "jarvis-video-ia", it) }, onRefaire = { onDemander("Refais l'épisode $it de la série") })
+                EpisodesListe(active, onVoir = { ouvrirMedia(ctx, "jarvis-video-ia", it) }, onRefaire = { onDemander("Refais l'épisode $it de ma série « ${active.titre} »") })
                 active.arc.drop(active.episodes.size).takeIf { it.isNotEmpty() }?.let { reste ->
                     Text("À venir : " + reste.mapIndexed { i, s -> "${active.episodes.size + i + 1}. ${s.take(90)}" }.joinToString("  ·  "),
                         color = HudDim, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
@@ -132,13 +135,15 @@ fun SerieEcran(app: JarvisApp, onFermer: () -> Unit, onDemander: (String) -> Uni
                         placeholder = "Fraisette découvre le message de la pêche…", singleLine = false)
                     Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         HudButton(if (final) "🏁 Épisode ${active.prochain} (final)" else "▶ Épisode ${active.prochain}", filled = true, enabled = !Serie.enCours()) {
-                            onDemander((if (final) "Épisode final de la série" else "Épisode suivant de la série") + consigne.trim().takeIf { it.isNotBlank() }?.let { " : $it" }.orEmpty())
+                            onDemander((if (final) "Lance l'épisode final de ma série « ${active.titre} »" else "Lance l'épisode ${active.prochain} de ma série « ${active.titre} »") +
+                                consigne.trim().takeIf { it.isNotBlank() }?.let { " : $it" }.orEmpty())
                             consigne = ""
                         }
                         if (!final) HudButton("🏁 Conclure maintenant", enabled = !Serie.enCours()) {
-                            onDemander("Épisode final de la série" + consigne.trim().takeIf { it.isNotBlank() }?.let { " : $it" }.orEmpty()); consigne = ""
+                            onDemander("Lance l'épisode final de ma série « ${active.titre} »" + consigne.trim().takeIf { it.isNotBlank() }?.let { " : $it" }.orEmpty()); consigne = ""
                         }
                         HudButton("⏹ Abandonner") { abandon = true }
+                        HudButton("🗑️ Supprimer") { aSupprimer = active }
                     }
                 }
             }
@@ -181,7 +186,10 @@ fun SerieEcran(app: JarvisApp, onFermer: () -> Unit, onDemander: (String) -> Uni
                         b.membres.joinToString { it.nom }, color = HudDim, fontSize = 11.sp)
                     if (ouverte == b.id) {
                         EpisodesListe(b, onVoir = { ouvrirMedia(ctx, "jarvis-video-ia", it) }, onRefaire = null)
-                        HudChip("📋 Copier son méta-prompt") { presse.setText(AnnotatedString(Serie.metaPrompt(b))); message = "📋 Méta-prompt de « ${b.titre} » copié." }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            HudChip("📋 Copier son méta-prompt") { presse.setText(AnnotatedString(Serie.metaPrompt(b))); message = "📋 Méta-prompt de « ${b.titre} » copié." }
+                            HudChip("🗑️ Supprimer") { aSupprimer = b }
+                        }
                     }
                 }
             }
@@ -197,6 +205,19 @@ fun SerieEcran(app: JarvisApp, onFermer: () -> Unit, onDemander: (String) -> Uni
             text = { HudTextField(changement, { changement = it }, Modifier.fillMaxWidth(), label = "Ce qui change", placeholder = "une robe rouge à paillettes, des lunettes de soleil", singleLine = false) },
             confirmButton = { TextButton({ aChanger = null; onDemander("Change ${m.nom} : ${changement.trim()}") }, enabled = changement.isNotBlank()) { Text("Redessiner", color = accent) } },
             dismissButton = { TextButton({ aChanger = null }) { Text("Annuler", color = HudDim) } }
+        )
+    }
+    aSupprimer?.let { b ->
+        AlertDialog(
+            onDismissRequest = { aSupprimer = null },
+            containerColor = Color(0xFF0B1424), titleContentColor = accent, textContentColor = HudText,
+            title = { Text("Supprimer « ${b.titre} » ?") },
+            text = { Text("La série est effacée complètement : bible, personnages, décors et épisodes. Les vidéos déjà montées restent dans ta galerie.") },
+            confirmButton = { TextButton({
+                aSupprimer = null
+                portee.launch { message = withContext(Dispatchers.IO) { Serie.supprimer(app, b.id) }; ouverte = ""; tour++ }
+            }) { Text("Supprimer", color = Color(0xFFFF6B6B)) } },
+            dismissButton = { TextButton({ aSupprimer = null }) { Text("Annuler", color = HudDim) } }
         )
     }
     if (abandon) AlertDialog(

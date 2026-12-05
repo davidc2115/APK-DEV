@@ -120,6 +120,9 @@ class Brain(
             }
             // Réponse rendue sans l'IA (réflexe, résultat d'outil direct) : tes consignes de forme s'y appliquent aussi.
             var finale = brut
+            // L'IA (ou Hermès) annonce une vidéo / un épisode / une chanson « en cours »… sans avoir rien lancé : dit clairement.
+            if (!pourHermes && !sortieDirecte && PromesseVide.detectee(brut, Montage.occupe() || Serie.enCours() || Chanson.enCours() || Retouche.enCours()))
+                finale = brut.trimEnd() + "\n\n" + PromesseVide.AVERTISSEMENT
             if (!pourHermes && sortieDirecte) {
                 val demande = h.lastOrNull { it.fromUser }?.text.orEmpty()
                 val remise = runCatching { Restitution.appliquer(app, demande, brut) }
@@ -508,6 +511,11 @@ class Brain(
                 onStatus("🌍 Accès à distance…")
                 return reflexe(tools.execute("appareil_acces_distant", args).text)
             }
+            // Épisode de TA série JARVIS (« épisode suivant de la série », « lance le premier épisode ») AVANT Plex, qui prenait
+            // « épisode suivant » pour la télécommande (« Plex : élément introuvable »). Plex garde la phrase qui le nomme
+            // (« épisode suivant sur la télé / sur Plex ») et, s'il est configuré, le simple « épisode suivant ».
+            if (!multi && Serie.prioritaireSurPlex(texteUser, app.store.plexToken.value.isNotBlank(), Serie.active(app) != null))
+                serieDirecte(texteUser, onStatus)?.let { return reflexe(it) }
             // Plex (lancer un film sur la télé, pause, reprise…) : directement par l'API de Plex, sans Home Assistant ni Hermès.
             if (app.store.plexToken.value.isNotBlank()) PlexTools.intention(texteUser)?.let { (outilBrut, argsBruts) ->
                 // Diagnostic du serveur Plex : par SSH s'il est configuré, sinon l'état donné par l'API de Plex.
@@ -653,6 +661,7 @@ class Brain(
             retoucheDirecte(texteUser)?.let { return reflexe(it) }
             serieDirecte(texteUser, onStatus)?.let { return reflexe(it) }
             chansonDirecte(texteUser, onStatus)?.let { return reflexe(it) }
+            personnageDirect(texteUser, onStatus)?.let { return reflexe(it) }
         }
         if (reflexes && !toutHermes) {
             positionDirecte(dernier, history, onStatus)?.let { return reflexe(it) }
@@ -1123,9 +1132,33 @@ class Brain(
             "refaire" -> tools.execute("serie_suivi", JSONObject().put("action", "refaire").put("numero", Regex("\\d+").find(texte)?.value.orEmpty())).text
             "etat" -> tools.execute("serie_suivi", JSONObject().put("action", "etat")).text
             "abandonner" -> tools.execute("serie_suivi", JSONObject().put("action", "abandonner")).text
+            "supprimer" -> tools.execute("serie_suivi", JSONObject().put("action", "supprimer").put("titre", texte)).text
             "ecran" -> "[🍓 Ouvrir mes séries](jarvis://ecran/series)"
             else -> null
         }
+    }
+
+    /**
+     * Créateur de personnages sans passer par le modèle (qui en créait parfois UN seul, enregistré d'office) :
+     * « propose-moi des personnages : … » → plusieurs designs au choix ; « je garde le 2 (appelle-le …) » ; « aucune ne me plaît ».
+     */
+    private suspend fun personnageDirect(texte: String, onStatus: (String) -> Unit): String? {
+        val n = fr.dd.jarvis.societe.core.normaliser(texte)
+        if (Personnages.propositions(app).isNotEmpty()) {
+            Regex("^(?:jarvis )?(?:je )?(?:garde|prends|choisis|retiens|valide)\\w*\\s+(?:le\\s+|la\\s+|numero\\s+|n\\s*)?(\\d)\\b").find(n.trim())?.let { m ->
+                val nom = Regex("(?iu)appelle[- ]?(?:le|la)\\s+([\\p{L}][\\p{L}' -]{1,39})").find(texte)?.groupValues?.get(1)?.trim()?.trimEnd('.', '!').orEmpty()
+                return tools.execute("personnage_choisir", JSONObject().put("numero", m.groupValues[1]).put("nom", nom)).text
+            }
+            if (Regex("\\b(ignore[rsz]?|oublie[rsz]?|efface[rsz]?|supprime[rsz]?|annule[rsz]?|jette[rsz]?)\\b.{0,25}\\b(propositions?|designs?)\\b|aucune? ne me plai").containsMatchIn(n)) {
+                Personnages.effacerPropositions(app)
+                return "🗑️ Propositions effacées. Redis « propose-moi des personnages : … » pour en voir d'autres."
+            }
+        }
+        val m = Regex("(?isu)^\\s*(?:jarvis\\W+)?propose[sz]?(?:[- ]?(?:moi|nous))?\\s+(?:\\d+\\s+|quelques\\s+|plusieurs\\s+)?(?:des\\s+|de nouveaux\\s+|d'autres\\s+|un\\s+|une\\s+)?" +
+            "(?:nouveaux\\s+)?(?:personnages?|designs?(?:\\s+de\\s+personnages?)?|mascottes?)\\b\\s*[:,—–-]?\\s*(.*)$").find(texte) ?: return null
+        val idee = m.groupValues[1].trim().ifBlank { return null }
+        onStatus("🎨 Je dessine plusieurs designs au choix…")
+        return tools.execute("personnage_proposer", JSONObject().put("idee", idee).put("nombre", "4")).text
     }
 
     /** Personnages d'anciennes séries que la phrase nomme (« avec Fraisette ») : repris tels quels dans la nouvelle série. */
