@@ -921,8 +921,8 @@ object Serveur {
             val req = Request.Builder().url(haBaseDirecte(app) + "/api/").header("Authorization", "Bearer ${app.store.haToken.value.trim()}").get().build()
             http.newBuilder().callTimeout(6, TimeUnit.SECONDS).build().newCall(req).execute().close()
         }
-        // La liste des appareils aussi : la commande dite trouve son poêle / sa télé sans attendre le serveur.
-        runCatching { ha(app, "GET", "/api/states", frais = true) }
+        // (Pas de téléchargement de la liste des appareils ici : il partait au moment du « Jarvis », pendant que le micro
+        // Bluetooth s'ouvrait, et Google ne recevait plus le son. La liste reste gardée 10 s après chaque commande.)
     }
 
     /** [frais] : relit toujours Home Assistant (attente d'une entité qui vient d'être créée, par exemple). */
