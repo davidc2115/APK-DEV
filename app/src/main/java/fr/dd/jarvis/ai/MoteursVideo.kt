@@ -153,6 +153,20 @@ object MoteursVideo {
         else -> "panne"
     }
 
+    /** Le service lui-même est indisponible chez son fournisseur (pas une panne passagère). */
+    internal fun horsService(message: String) = Regex("(?i)service indisponible chez").containsMatchIn(message)
+
+    /** Raison courte d'un moteur, pour que toutes tiennent dans le compte rendu du montage. */
+    internal fun court(message: String): String {
+        val m = message.replace(Regex("\\s+"), " ").trim()
+        return when {
+            Regex("(?i)quota|exceeded|épuisé").containsMatchIn(m) ->
+                "quota épuisé" + (Regex("sur tes (\\d+) comptes").find(m)?.let { " (${it.groupValues[1]} comptes)" } ?: "")
+            horsService(m) -> m.substringAfter(" : ").substringBefore(" — ").take(120)
+            else -> m.take(110)
+        }
+    }
+
     /** Erreur réseau passagère, qui mérite un second essai immédiat. */
     internal fun transitoire(message: String) = Regex("(?i)stream was reset|connection reset|unexpected end of stream|socket|broken pipe|timeout|timed out|failed to connect|EOF").containsMatchIn(message)
 
@@ -194,13 +208,14 @@ object MoteursVideo {
                 val code = (e as? ApiException)?.code ?: 0
                 val msg = e.message.orEmpty().ifBlank { e.javaClass.simpleName }
                 derniersRefus[m.id] = msg.take(200)
-                raisons += "${m.nom} : ${msg.take(150)}"
+                raisons += "${m.nom} : ${court(msg)}"
                 when (nature(code, msg)) {
                     // Chaque clé (et chaque compte Hugging Face) a déjà été mise de côté par avecCles / HfJetons.
                     "quota" -> {}
                     "cle" -> quotaPartout = false
                     "contenu" -> quotaPartout = false
-                    else -> { pauses[m.id] = maintenant + 15 * 60_000L; quotaPartout = false }
+                    // Service retiré ou en panne chez son fournisseur (404 de NVIDIA) : inutile de réessayer avant plusieurs heures.
+                    else -> { pauses[m.id] = maintenant + (if (horsService(msg)) 6 * 3_600_000L else 15 * 60_000L); quotaPartout = false }
                 }
             }
         }
@@ -288,6 +303,7 @@ object MoteursVideo {
                 code = r2.first; corps = r2.second; reqId = r2.third
             }
             if (code == 202) throw ApiException(503, "NVIDIA : génération trop longue (plus de 10 min)")
+            if (code == 404) throw ApiException(503, "NVIDIA Cosmos : service indisponible chez NVIDIA (404, panne connue de leur API vidéo) — tes clés n'y sont pour rien")
             if (code !in 200..299) throw ApiException(code, "NVIDIA Cosmos (${code}) : ${erreurJson(corps).take(200)}")
             return runCatching { videoCosmos(JSONObject(corps)) }.getOrNull() ?: throw ApiException(500, "NVIDIA Cosmos n'a rendu aucune vidéo")
         }

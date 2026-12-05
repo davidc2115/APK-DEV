@@ -1359,7 +1359,7 @@ object Montage {
             val clip = withTimeoutOrNull(reste) {
                 runCatching { withContext(Dispatchers.IO) { VideoGen.genereClip(app, sansPersonnagesProteges(Histoire.promptAnimation(p)), secondes(i), vertical, image = images[i], suivi = {
                     moteur -> progres("🎥 Animation IA du plan ${n + 1}/${candidats.size} ($moteur)…") }, lents = false) } }
-                    .onFailure { raison = it.message?.take(160).orEmpty() }.getOrNull()
+                    .onFailure { raison = it.message?.take(500).orEmpty() }.getOrNull()
             }
             // Quota du jour épuisé (ou service indisponible) : inutile d'insister sur les moteurs rapides.
             if (clip == null || clip.size <= 10_000) break

@@ -84,6 +84,13 @@ class MoteursGratuitsTest {
         assertEquals(sc, ProjetsVideo.scenarioDe(JSONObject(ProjetsVideo.scenarioJson(sc).toString())))
     }
 
+    @Test fun raisonsCourtes() {
+        assertEquals("quota épuisé (7 comptes)", MoteursVideo.court("quota GPU gratuit épuisé sur tes 7 comptes Hugging Face (quelques minutes de GPU par jour)"))
+        val nv = "NVIDIA Cosmos : service indisponible chez NVIDIA (404, panne connue de leur API vidéo) — tes clés n'y sont pour rien"
+        assertTrue(MoteursVideo.horsService(nv)); assertEquals("service indisponible chez NVIDIA (404, panne connue de leur API vidéo)", MoteursVideo.court(nv))
+        assertEquals("panne", MoteursVideo.nature(503, nv))
+    }
+
     @Test fun scenesEnVol() {
         for (p in listOf("Le traîneau pique du nez au-dessus des nuages", "Accroche-toi bien, Pip. Le vide est immense sous nous.",
                 "Santa's sleigh flying above the clouds", "Panique en altitude", "le traîneau s'envole", "le traîneau vole au-dessus des toits"))
