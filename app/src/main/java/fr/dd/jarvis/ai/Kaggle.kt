@@ -36,6 +36,7 @@ object Kaggle {
     /** Plans par lancement (la taille du script reste raisonnable). */
     const val PAR_LOT = 10
 
+    /** [utilisateur] vide : jeton d'API récent (« KGAT_… »), le nom est demandé à Kaggle (voir [utilisateur]). */
     data class Identifiants(val utilisateur: String, val cle: String)
     data class Plan(val id: Int, val image: File, val prompt: String, val secondes: Int)
 
@@ -50,23 +51,55 @@ object Kaggle {
     private val CLE = Regex("^[0-9a-fA-F]{32}$")
     private val UTILISATEUR = Regex("^[A-Za-z0-9_.-]{2,40}$")
 
-    private fun estCle(s: String) = CLE.matches(s) || (s.startsWith("KGAT_") && s.length >= 20)
+    /** Jeton d'API récent (« Generate New Token » : KGAT_…), utilisable seul. */
+    private fun estJeton(s: String) = s.startsWith("KGAT_", ignoreCase = true) && s.length >= 20 && Regex("^[A-Za-z0-9_.-]+$").matches(s)
+    private fun estCle(s: String) = CLE.matches(s) || estJeton(s)
 
-    /** Identifiants Kaggle : le contenu de kaggle.json, « utilisateur:clé » ou « utilisateur clé ». null si illisible. */
+    /**
+     * Identifiants Kaggle : le jeton « KGAT_… » seul (Settings › API › Generate New Token), le contenu de kaggle.json,
+     * « utilisateur:clé » ou « utilisateur clé ». null si illisible.
+     */
     fun identifiants(texte: String): Identifiants? {
-        val t = texte.trim()
+        val t = texte.trim().trim('"', '\'', '`')
         if (t.startsWith("{")) return runCatching { JSONObject(t) }.getOrNull()?.let { o ->
             val u = o.optString("username").trim(); val k = o.optString("key").trim()
-            if (UTILISATEUR.matches(u) && estCle(k)) Identifiants(u, k) else null
+            when { UTILISATEUR.matches(u) && estCle(k) -> Identifiants(u, k); estJeton(k) -> Identifiants("", k); else -> null }
         }
-        val parts = t.split(Regex("[\\s:;,|]+")).filter { it.isNotBlank() }
-        if (parts.size != 2) return null
+        val parts = t.split(Regex("[\\s:;,|=\"']+")).filter { it.isNotBlank() && !it.equals("KAGGLE_API_TOKEN", true) && !it.equals("export", true) }
+        if (parts.size == 1) return if (estJeton(parts[0])) Identifiants("", parts[0]) else null
+        if (parts.size != 2) return parts.firstOrNull { estJeton(it) }?.let { Identifiants("", it) }
         val (u, k) = if (estCle(parts[0]) && !estCle(parts[1])) parts[1] to parts[0] else parts[0] to parts[1]
-        return if (UTILISATEUR.matches(u) && estCle(k)) Identifiants(u, k) else null
+        return when { UTILISATEUR.matches(u) && estCle(k) -> Identifiants(u, k); estJeton(k) -> Identifiants("", k); else -> null }
     }
 
-    private fun autorisation(id: Identifiants) = if (id.cle.startsWith("KGAT_")) "Bearer ${id.cle}"
+    /** Ce qui ne va pas dans une clé Kaggle collée (null si elle est bonne). */
+    fun diagnostic(texte: String): String? = when {
+        identifiants(texte) != null -> null
+        CLE.matches(texte.trim()) -> "Il manque ton nom d'utilisateur Kaggle devant cette ancienne clé : « nom_utilisateur:clé » (ou génère plutôt un jeton KGAT_… : Settings › API › Generate New Token)."
+        else -> "Colle le jeton « KGAT_… » (kaggle.com › Settings › API › Generate New Token), ou le contenu du fichier kaggle.json."
+    }
+
+    private fun autorisation(id: Identifiants) = if (!CLE.matches(id.cle)) "Bearer ${id.cle}"
         else "Basic " + java.util.Base64.getEncoder().encodeToString("${id.utilisateur}:${id.cle}".toByteArray())
+
+    private val noms = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** Le nom d'utilisateur d'un jeton KGAT_…, demandé à Kaggle une fois (il sert à nommer le notebook). */
+    internal suspend fun utilisateur(id: Identifiants): String {
+        if (id.utilisateur.isNotBlank()) return id.utilisateur
+        noms[id.cle]?.let { return it }
+        val rep = withContext(Dispatchers.IO) {
+            val req = Request.Builder().url("https://api.kaggle.com/v1/security.OAuthService/IntrospectToken").header("Authorization", "Bearer ${id.cle}")
+                .header("User-Agent", "kaggle-api/v1.7.0").post(JSONObject().put("token", id.cle).toString().toRequestBody(JSON)).build()
+            http.newCall(req).execute().use { r -> r.code to r.body?.string().orEmpty() }
+        }
+        val o = runCatching { JSONObject(rep.second) }.getOrNull()
+        val u = o?.optString("username").orEmpty()
+        if (rep.first !in 200..299 || o?.optBoolean("active", true) == false || u.isBlank())
+            throw ApiException(401, "Kaggle : jeton refusé ou expiré (${rep.first}) — génère-en un nouveau (Settings › API › Generate New Token)")
+        noms[id.cle] = u
+        return u
+    }
 
     // ------------------------------------------------------------------ script du notebook
 
@@ -196,7 +229,8 @@ except Exception as e:
      * Anime [plans] sur le compte [id] (lots de [PAR_LOT]) ; clips mp4 par id de plan. [suivi] reçoit l'avancement.
      * Quota GPU de la semaine épuisé : ApiException 429.
      */
-    suspend fun animer(id: Identifiants, plans: List<Plan>, vertical: Boolean, suivi: (String) -> Unit = {}): Map<Int, ByteArray> = verrou.withLock {
+    suspend fun animer(id0: Identifiants, plans: List<Plan>, vertical: Boolean, suivi: (String) -> Unit = {}): Map<Int, ByteArray> = verrou.withLock {
+        val id = id0.copy(utilisateur = utilisateur(id0))
         val out = LinkedHashMap<Int, ByteArray>()
         for ((k, lot) in plans.chunked(PAR_LOT).withIndex()) {
             val jeton = java.util.UUID.randomUUID().toString()

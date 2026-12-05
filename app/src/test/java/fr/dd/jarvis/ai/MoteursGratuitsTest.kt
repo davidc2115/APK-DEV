@@ -19,7 +19,12 @@ class MoteursGratuitsTest {
         assertEquals(Kaggle.Identifiants("dd2115", cle), Kaggle.identifiants("dd2115:$cle"))
         assertEquals(Kaggle.Identifiants("dd2115", cle), Kaggle.identifiants("  $cle dd2115 "))
         assertEquals("KGAT_abcdefghijklmnopqrstu", Kaggle.identifiants("dd2115 KGAT_abcdefghijklmnopqrstu")?.cle)
+        // Jeton récent seul (Generate New Token) : le nom d'utilisateur est demandé à Kaggle.
+        assertEquals(Kaggle.Identifiants("", "KGAT_0a1b2c3d4e5f6a7b8c9d"), Kaggle.identifiants("KGAT_0a1b2c3d4e5f6a7b8c9d"))
+        assertEquals(Kaggle.Identifiants("", "KGAT_0a1b2c3d4e5f6a7b8c9d"), Kaggle.identifiants("export KAGGLE_API_TOKEN=KGAT_0a1b2c3d4e5f6a7b8c9d"))
+        assertNull(MoteursVideo.formatCle(MoteursVideo.KAGGLE, " KGAT_0a1b2c3d4e5f6a7b8c9d "))
         assertNull(Kaggle.identifiants(cle))
+        assertTrue(Kaggle.diagnostic(cle)!!.contains("nom d'utilisateur"))
         assertNull(Kaggle.identifiants("dd2115:pas-une-cle"))
         assertNull(MoteursVideo.formatCle(MoteursVideo.KAGGLE, "{\"username\": \"dd2115\", \"key\": \"$cle\"}"))
         assertTrue(MoteursVideo.formatCle(MoteursVideo.KAGGLE, "n'importe quoi")!!.contains("kaggle.json"))
@@ -30,6 +35,15 @@ class MoteursGratuitsTest {
         assertEquals("https://dd2115--jarvis-video.modal.run", a.url)
         assertEquals("wk-AbC123xyz", a.cle); assertEquals("ws-ZyX987abc", a.secret)
         assertEquals("https://mon-espace--jarvis-video.modal.run", ModalVideo.acces("https://mon-espace--jarvis-video.modal.run/ wk-AbC123xyz ws-ZyX987abc")!!.url)
+        // Jeton d'un seul bloc, comme l'affiche Modal, avec des libellés autour.
+        val b = ModalVideo.acces("davidc2115 wk-AbC123xyz.ws-ZyX987abc")!!
+        assertEquals("https://davidc2115--jarvis-video.modal.run", b.url); assertEquals("wk-AbC123xyz", b.cle); assertEquals("ws-ZyX987abc", b.secret)
+        assertEquals("https://davidc2115--jarvis-video.modal.run", ModalVideo.acces("Token ID: wk-AbC123xyz Token secret: ws-ZyX987abc espace : davidc2115")!!.url)
+        assertNull(ModalVideo.acces("wk-AbC123xyz.ws-ZyX987abc"))
+        assertTrue(ModalVideo.diagnostic("wk-AbC123xyz.ws-ZyX987abc")!!.contains("nom de ton espace"))
+        assertFalse(ModalVideo.diagnostic("wk-AbC123xyz.ws-ZyX987abc")!!.contains("wk-… »"))
+        assertTrue(ModalVideo.diagnostic("ak-123456:as-789012")!!.contains("MODAL_TOKENS"))
+        assertTrue(ModalVideo.diagnostic("davidc2115 wk-AbC123xyz")!!.contains("ws-"))
         assertNull(ModalVideo.acces("dd2115 wk-AbC123xyz"))
         assertNull(ModalVideo.acces("wk-AbC123xyz ws-ZyX987abc"))
         assertNull(MoteursVideo.formatCle(MoteursVideo.MODAL, "dd2115 wk-AbC123xyz ws-ZyX987abc"))

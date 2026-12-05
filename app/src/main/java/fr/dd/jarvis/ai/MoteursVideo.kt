@@ -88,8 +88,8 @@ object MoteursVideo {
 
     /** Format d'une clé : message d'erreur, ou null si elle a la bonne forme. */
     fun formatCle(reserve: String, cle: String): String? = when {
-        reserve == KAGGLE -> if (Kaggle.identifiants(cle) == null) "Colle le contenu du fichier kaggle.json ({\"username\":…,\"key\":…}) ou « nom_utilisateur:clé »." else null
-        reserve == MODAL -> if (ModalVideo.acces(cle) == null) "Il faut le nom de ton espace Modal (ou l'adresse …modal.run), le jeton « wk-… » et son secret « ws-… »." else null
+        reserve == KAGGLE -> Kaggle.diagnostic(cle)
+        reserve == MODAL -> ModalVideo.diagnostic(cle)
         cle.length < 16 || cle.any { it.isWhitespace() } -> "Clé incomplète : copie-la en entier."
         reserve == NVIDIA && !cle.startsWith("nvapi-") -> "Une clé NVIDIA commence par « nvapi- » (build.nvidia.com › API Keys)."
         else -> null

@@ -24,16 +24,42 @@ import java.util.concurrent.TimeUnit
 object ModalVideo {
     data class Acces(val url: String, val cle: String, val secret: String)
 
-    /** Accès Modal lu dans une clé libre (« mon-espace wk-… ws-… », ou avec l'adresse complète). null si incomplet. */
+    private val WK = Regex("wk-[A-Za-z0-9]{4,}")
+    private val WS = Regex("ws-[A-Za-z0-9]{4,}")
+    /** Mots que Modal affiche autour des jetons (« Token ID », « Token secret »…) : jamais un nom d'espace. */
+    private val MOTS = setOf("https", "http", "modal", "run", "token", "tokens", "id", "secret", "key", "proxy", "auth", "workspace", "espace", "name", "nom",
+        "export", "modal_proxy_token", "token_id", "token_secret", "bearer", "authorization", "modal-key", "modal-secret", "com", "settings")
+
+    /** Nom d'espace Modal trouvé dans le texte (hors jetons et adresse), ou null. */
+    private fun espace(texte: String, wk: String?, ws: String?): String? =
+        texte.let { t -> listOfNotNull(wk, ws).fold(t) { a, x -> a.replace(x, " ") } }.split(Regex("[\\s:;,|/.=\"']+"))
+            .map { it.trim().lowercase() }.firstOrNull { Regex("^[a-z0-9][a-z0-9_-]{1,60}$").matches(it) && it !in MOTS }
+
+    /**
+     * Accès Modal lu dans une clé libre : le nom de l'espace (ou l'adresse …modal.run) et le jeton d'accès — séparé
+     * (« wk-… » et « ws-… ») ou d'un seul bloc comme l'affiche Modal (« wk-….ws-… »). null si incomplet.
+     */
     fun acces(texte: String): Acces? {
-        val wk = Regex("wk-[A-Za-z0-9]{6,}").find(texte)?.value ?: return null
-        val ws = Regex("ws-[A-Za-z0-9]{6,}").find(texte)?.value ?: return null
+        val wk = WK.find(texte)?.value ?: return null
+        val ws = WS.find(texte)?.value ?: return null
         val url = Regex("https://[A-Za-z0-9.-]+\\.modal\\.run").find(texte)?.value
-            ?: texte.replace(wk, " ").replace(ws, " ").split(Regex("[\\s:;,|/]+"))
-                .firstOrNull { Regex("^[a-z0-9][a-z0-9_-]{1,60}$").matches(it.lowercase()) && it.lowercase() !in setOf("https", "http", "modal", "run") }
-                ?.let { "https://${it.lowercase().replace('_', '-')}--jarvis-video.modal.run" }
+            ?: espace(texte, wk, ws)?.let { "https://${it.replace('_', '-')}--jarvis-video.modal.run" }
             ?: return null
         return Acces(url.trimEnd('/'), wk, ws)
+    }
+
+    /** Ce qui manque dans une clé Modal collée (null si elle est complète). */
+    fun diagnostic(texte: String): String? {
+        if (acces(texte) != null) return null
+        if (Regex("\\bak-[A-Za-z0-9]").containsMatchIn(texte) && !WK.containsMatchIn(texte))
+            return "Ça, c'est le jeton d'API Modal (ak-…:as-…) : il va dans le secret GitHub MODAL_TOKENS. Ici, il faut un « Proxy Token » (modal.com › Settings › Proxy Tokens) : wk-….ws-…."
+        val wk = WK.find(texte)?.value; val ws = WS.find(texte)?.value
+        val manque = listOfNotNull(
+            if (wk == null) "le jeton « wk-… »" else null,
+            if (ws == null) "son secret « ws-… »" else null,
+            if (Regex("https://[A-Za-z0-9.-]+\\.modal\\.run").containsMatchIn(texte) || espace(texte, wk, ws) != null) null
+                else "le nom de ton espace Modal (en haut à gauche sur modal.com, ou dans l'adresse modal.com/apps/NOM/main)")
+        return "Il manque " + manque.joinToString(" et ") + ". Exemple : « davidc2115 wk-….ws-… »."
     }
 
     /** Premier appel du jour : chargement du modèle (jusqu'à plusieurs minutes) ; Modal fait patienter par redirections. */

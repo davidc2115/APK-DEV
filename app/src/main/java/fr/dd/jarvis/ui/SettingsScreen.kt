@@ -2596,17 +2596,17 @@ private fun MoteursGratuits(store: fr.dd.jarvis.data.Store) {
         Text("✅ Ta clé NVIDIA des fournisseurs IA est déjà utilisée pour la vidéo.", color = HudText, fontSize = 11.sp)
     BlocClesVideo(store, "modal", "Modal — LTX-Video 13B (30 \$ de GPU offerts par mois)",
         "1) Compte gratuit sur modal.com (connexion GitHub). 2) Settings › API Tokens › New Token : ajoute « ak-…:as-… » dans le secret GitHub " +
-        "MODAL_TOKENS du dépôt APK-DEV (une ligne par compte), puis lance l'action « Déployer Modal » (bouton ci-dessous). 3) Settings › Proxy Auth Tokens › " +
-        "New : colle ici le nom de ton espace Modal suivi de « wk-… » et « ws-… » (ex. « dd2115 wk-… ws-… »).",
-        "Créer les jetons Modal", "https://modal.com/settings")
+        "MODAL_TOKENS du dépôt APK-DEV (une ligne par compte), puis lance l'action « Déployer Modal » (bouton ci-dessous). 3) Settings › Proxy Tokens › " +
+        "New (autorise l'environnement « main » s'il le demande) : remplis ci-dessous le nom de ton espace et colle le jeton « wk-….ws-… ».",
+        "Créer le jeton d'accès Modal", "https://modal.com/settings/proxy-auth-tokens")
     HudButton("🚀 Déployer Modal (GitHub)") {
         runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/davidc2115/APK-DEV/actions/workflows/modal.yml")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
     BlocClesVideo(store, "kaggle", "Kaggle — LTX-Video (≈ 30 h de GPU par semaine, lent)",
         "Compte gratuit kaggle.com, numéro de téléphone vérifié (Settings › Phone verification : obligatoire pour le GPU). Settings › API › " +
-        "Create New Token : colle ici le contenu du fichier kaggle.json téléchargé (ou « nom_utilisateur:clé »). Kaggle anime les plans restants " +
+        "Generate New Token : colle ici le jeton « KGAT_… » tel quel (ou le contenu d'un ancien kaggle.json). Kaggle anime les plans restants " +
         "d'une histoire en un seul lot, en plusieurs minutes. Un seul compte par personne (règle de Kaggle).",
-        "Créer une clé Kaggle", "https://www.kaggle.com/settings")
+        "Créer un jeton Kaggle", "https://www.kaggle.com/settings/api")
     Spacer(Modifier.height(8.dp))
     Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         HudButton("État des moteurs") { etat = app?.let { fr.dd.jarvis.ai.MoteursVideo.etat(it) } ?: "" }
@@ -2626,6 +2626,24 @@ private fun BlocClesVideo(store: fr.dd.jarvis.data.Store, reserve: String, titre
     Spacer(Modifier.height(10.dp))
     Text(titre, color = HudText, fontSize = 13.sp)
     Text(info, color = HudDim, fontSize = 11.sp)
+    if (reserve == "modal") {
+        // Modal affiche le jeton d'un seul bloc (wk-….ws-…) sans le nom de l'espace : deux cases, assemblées par JARVIS.
+        var espace by remember { mutableStateOf("") }
+        var jeton by remember { mutableStateOf("") }
+        HudTextField(espace, { espace = it.trim() }, Modifier.fillMaxWidth(), label = "Nom de ton espace Modal (en haut à gauche sur modal.com)")
+        HudTextField(jeton, { jeton = it.trim() }, Modifier.fillMaxWidth(), label = "Proxy Token (wk-….ws-…, ou wk-… puis ws-…)", password = true)
+        val assemblee = "$espace $jeton".trim()
+        if (espace.isNotBlank() && jeton.isNotBlank()) fr.dd.jarvis.ai.MoteursVideo.formatCle(reserve, assemblee)?.let { Text("⚠️ $it", color = HudText, fontSize = 11.sp) }
+        HudButton(if (principale.value.isBlank()) "Enregistrer ce compte Modal" else "Ajouter ce compte Modal",
+            enabled = espace.isNotBlank() && jeton.isNotBlank() && fr.dd.jarvis.ai.MoteursVideo.formatCle(reserve, assemblee) == null) {
+            message = runCatching {
+                if (principale.value.isBlank()) { principale.set(assemblee); null } else store.addCleVideo(reserve, assemblee)
+            }.getOrElse { it.message }?.let { "❌ $it" }
+                ?: ("✅ Compte Modal enregistré : " + (fr.dd.jarvis.ai.ModalVideo.acces(assemblee)?.url ?: "")).also {
+                    espace = ""; jeton = ""; fr.dd.jarvis.ai.MoteursVideo.reprendre() }
+        }
+        Text("Ou tout dans une seule case :", color = HudDim, fontSize = 11.sp)
+    }
     HudTextField(principale.value, { v ->
         message = runCatching { principale.set(v.trim()); "" }.getOrElse { "❌ ${it.message}" }
         fr.dd.jarvis.ai.MoteursVideo.reprendre()
