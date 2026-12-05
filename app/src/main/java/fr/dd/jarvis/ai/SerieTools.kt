@@ -20,7 +20,7 @@ class SerieTools(private val app: JarvisApp) {
     }
 
     val schema: List<JSONObject> = listOf(
-        tool("serie_creer", "CRÉE une SÉRIE vidéo en épisodes façon « fruit story » (fruits anthropomorphes, drame, cliffhangers) ou dans l'univers demandé : " +
+        tool("serie_creer", "CRÉE une SÉRIE vidéo en épisodes façon « fruit story » (format court en épisodes, émotion, cliffhangers ; personnages de la nature DEMANDÉE : humains, animaux, fruits, objets…) : " +
             "écrit sa BIBLE (méta-prompt fixe : style, lieux, apparence et voix de chaque personnage, arc des épisodes) et dessine la fiche de chaque personnage. " +
             "Une seule série à la fois : ses personnages restent verrouillés jusqu'au final.",
             mapOf("idee" to prop("Sa phrase exacte : idée, univers, personnages imposés, nombre d'épisodes, durée d'un épisode."),

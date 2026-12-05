@@ -325,9 +325,15 @@ class TikTokTools(private val app: JarvisApp, private val confirm: suspend (Stri
                     // Ta phrase exacte : elle prime sur le sujet résumé par l'IA, et décide si la chaîne (niche, phénix…) s'applique.
                     demande = derniereDemande()
                 )
+                // Histoire avec les personnages de la SÉRIE en cours (épisode demandé à Hermès ou à l'IA plutôt qu'à la série) :
+                // leur bible s'applique — mêmes fiches, même style, mêmes décors — au lieu de personnages réinventés.
+                val serie = if (d.histoire.isBlank()) null else runCatching { Serie.active(app) }.getOrNull()?.takeIf { b ->
+                    Personnages.cites(b.membres.map { it.personnage() }, "${d.histoire} $brut ${derniereDemande()}").isNotEmpty()
+                }
+                val dFinal = if (serie != null) d.copy(serie = serie.id) else d
                 // Personnage protégé demandé (Astérix…) : dit clairement, au lieu de le remplacer en silence.
                 val avis = Personnages.refusProteges(Personnages.proteges(brut + " " + script + " " + derniereDemande()))
-                ToolResult(Montage.lancer(app, d) + if (avis.isNotBlank()) "\n\n$avis" else "", direct = true)
+                ToolResult(Montage.lancer(app, dFinal) + if (avis.isNotBlank()) "\n\n$avis" else "", direct = true)
             }
             "tiktok_tendances" -> {
                 val theme = a.optString("theme").trim()

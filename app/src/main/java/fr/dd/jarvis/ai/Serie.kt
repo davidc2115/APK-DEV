@@ -34,14 +34,15 @@ object Serie {
     const val ABANDONNEE = "abandonnee"
     private const val NOTIF = 7340
 
-    data class Membre(val nom: String, val fruit: String, val role: String, val caractere: String, val meta: String, val voix: String,
+    /** Un personnage de la série ; [espece] : sa nature (humain, renne, lutin, fraise, diamant, manette, planète…). */
+    data class Membre(val nom: String, val espece: String, val role: String, val caractere: String, val meta: String, val voix: String,
                       val image: String = "", val reference: String = "") {
-        fun json() = JSONObject().put("nom", nom).put("fruit", fruit).put("role", role).put("caractere", caractere).put("meta", meta)
+        fun json() = JSONObject().put("nom", nom).put("espece", espece).put("role", role).put("caractere", caractere).put("meta", meta)
             .put("voix", voix).put("image", image).put("reference", reference)
         /** Le personnage tel que le montage le connaît : son méta-prompt sert de description, sa fiche d'image de référence. */
         fun personnage() = Personnages.Personnage(nom, meta, "série", "", image, reference, resume = listOf(role, caractere).filter { it.isNotBlank() }.joinToString(". "), voix = voix)
         companion object {
-            fun de(o: JSONObject) = Membre(o.optString("nom").trim(), o.optString("fruit").trim(), o.optString("role").trim(), o.optString("caractere").trim(),
+            fun de(o: JSONObject) = Membre(o.optString("nom").trim(), o.optString("espece").ifBlank { o.optString("fruit") }.trim(), o.optString("role").trim(), o.optString("caractere").trim(),
                 o.optString("meta").trim(), o.optString("voix").trim(), o.optString("image"), o.optString("reference"))
         }
     }
@@ -123,9 +124,9 @@ object Serie {
 
     // ------------------------------------------------------------------ méta-prompts et consignes
 
-    /** Style visuel par défaut d'une fruit story (méta-prompt du rendu). */
-    const val STYLE_FRUIT = "ultra-detailed 3D animated film render, anthropomorphic fruit characters with photoreal glossy fruit skin textures, " +
-        "expressive faces with big eyes, stylized human bodies, cinematic soft lighting, shallow depth of field, vibrant saturated colours, dramatic soap-opera mood"
+    /** Style visuel par défaut d'une série (méta-prompt du rendu), quelle que soit la nature des personnages. */
+    const val STYLE_DEFAUT = "ultra-detailed 3D animated feature film render, expressive faces with big readable eyes, rich detailed materials and textures, " +
+        "cinematic soft lighting, shallow depth of field, vibrant saturated colours, emotional dramatic mood"
 
     /**
      * Le MÉTA-PROMPT complet de la série (anglais) : style, personnages et lieux, tels qu'ils restent jusqu'au dernier
@@ -135,7 +136,7 @@ object Serie {
         append("SERIES META PROMPT — \"${b.titre}\" (repeat in every shot, never change until the end of the series)\n")
         append("STYLE: ${b.style}\n")
         append("CHARACTERS (fixed appearance and outfit, each shown once per shot):\n")
-        b.membres.forEach { append("- ${it.nom}${if (it.fruit.isNotBlank()) " (${it.fruit})" else ""}: ${it.meta}\n") }
+        b.membres.forEach { append("- ${it.nom}${if (it.espece.isNotBlank()) " (${it.espece})" else ""}: ${it.meta}\n") }
         if (b.lieux.isNotEmpty()) {
             append("PLACES:\n")
             b.lieux.forEach { (k, v) -> append("- $k: $v\n") }
@@ -147,25 +148,27 @@ object Serie {
 
     /** Consigne de la BIBLE (showrunner). [reprises] : personnages d'une ancienne série repris tels quels. */
     internal fun consigneBible(episodes: Int, reprises: List<Membre>): String = """
-Tu es showrunner de séries TikTok en épisodes, au format « fruit story » : des FRUITS (ou légumes) anthropomorphes — tête et peau du fruit avec sa vraie texture brillante (pépins, reflets, feuilles ou tige en guise de cheveux), grands yeux très expressifs, corps humain stylisé avec bras et jambes, tenues modernes — dans des drames du quotidien : amour, jalousie, trahison, secrets de famille, rivalité, vengeance, réconciliation. Rendu de film d'animation 3D, répliques courtes et percutantes, un rebondissement et un cliffhanger par épisode.
-Si la demande impose un autre univers (animaux, objets, humains…), suis la demande : le format fruit story n'est que le défaut.
+Tu es showrunner de séries TikTok en épisodes, au format « fruit story » : de courtes histoires en épisodes, pleines d'émotion (amour, jalousie, trahison, secrets, rivalité, entraide, magie, aventure…), en rendu de film d'animation 3D, avec des répliques courtes et percutantes, un rebondissement et un cliffhanger par épisode.
+ATTENTION : « fruit story » désigne ce FORMAT, PAS la nature des personnages.
+NATURE DES PERSONNAGES = exactement celle que la DEMANDE donne ou suggère : humains, animaux, lutins, fruits, légumes, diamants, manettes de jeu, planètes, objets, robots… — chacun peut avoir la sienne (le Père Noël est un humain, ses rennes des rennes, ses lutins des lutins). Des fruits SEULEMENT si la demande parle de fruits. Si la demande ne dit rien de leur nature, ce sont des humains (ou ce que l'histoire implique).
+Un personnage non humain (fruit, diamant, manette, planète…) est anthropomorphe : la vraie matière de ce qu'il est (peau du fruit, facettes du diamant, plastique et boutons de la manette, surface de la planète…), un visage très expressif, des bras et des jambes.
 
 Crée la BIBLE de la série d'après la DEMANDE. Elle sert de MÉTA-PROMPT : elle sera recopiée telle quelle dans chaque plan de chaque épisode, jusqu'au dernier, sans jamais changer.
 - « titre » : court et accrocheur ; « pitch » : 2 phrases en français.
-- « style » EN ANGLAIS (35 à 50 mots) : le rendu visuel unique de toute la série (matières, lumière, palette, ambiance). Par défaut : « $STYLE_FRUIT ».
+- « style » EN ANGLAIS (35 à 50 mots) : le rendu visuel unique de toute la série (matières, lumière, palette, ambiance), assorti à l'univers de la demande, SANS y imposer une nature de personnage. Par défaut : « $STYLE_DEFAUT ».
 - « lieux » : 2 à 4 lieux récurrents ; clé = identifiant court sans espace (ex. "villa-salon"), valeur = décor en anglais (meubles, matières, couleurs, lumière).
 - « personnages » : ${if (reprises.isEmpty()) "2 à 5 (ce que la demande impose, sinon 3 ou 4)" else "les personnages REPRIS ci-dessous, plus ceux que la demande ajoute (5 au total au plus)"}. Pour chacun :
-  « nom » original et facile à dire (un jeu de mots sur son fruit est bienvenu), « fruit », « role » (en français : qui il est dans l'histoire), « caractere » (en français, 1 phrase), « voix » (une de la liste ci-dessous, assortie à son âge, son genre et son caractère ; deux personnages n'ont jamais la même voix),
-  « meta » EN ANGLAIS, 35 à 60 mots : son APPARENCE FIXE pour toute la série — fruit et texture de la peau, couleurs exactes, visage (yeux, sourcils, cils, bouche), haut de la tête (feuilles, tige), silhouette et taille, UNE tenue précise qu'il garde dans tous les épisodes, accessoires distinctifs. Aucune action, aucun décor, aucun nom d'œuvre.
+  « nom » original et facile à dire (un jeu de mots sur sa nature est bienvenu), « espece » (sa nature en français : humain, renne, lutin, fraise, diamant, manette, planète… — celle de la demande), « role » (en français : qui il est dans l'histoire), « caractere » (en français, 1 phrase), « voix » (une de la liste ci-dessous, assortie à son âge, son genre et son caractère ; deux personnages n'ont jamais la même voix),
+  « meta » EN ANGLAIS, 35 à 60 mots, qui COMMENCE par sa nature (« a jolly elderly human man… », « a young reindeer… », « an anthropomorphic diamond… ») : son APPARENCE FIXE pour toute la série — matière ou peau, couleurs exactes, visage (yeux, sourcils, bouche), cheveux ou haut de la tête, silhouette et taille, UNE tenue précise qu'il garde dans tous les épisodes, accessoires distinctifs. Aucune action, aucun décor, aucun nom d'œuvre.
 - « arc » : EXACTEMENT $episodes synopsis en français (2 à 3 phrases chacun), un par épisode, dans l'ordre : mise en place, tensions qui montent, révélations, et le DERNIER dénoue toute l'histoire (fin claire).
 - Tout public : pas de nudité, pas de contenu sexuel, pas de violence graphique.
 - Originalité absolue : aucun personnage, aucune série ni marque existants (ni nom, ni combinaison de traits reconnaissable), aucune personne réelle.
-${if (reprises.isNotEmpty()) "\nPERSONNAGES REPRIS (garde EXACTEMENT leur nom, leur fruit, leur voix et leur « meta », mot pour mot) :\n" + reprises.joinToString("\n") { "- ${it.nom} (${it.fruit}) — ${it.role} — voix ${it.voix} — meta : ${it.meta}" } + "\n" else ""}
+${if (reprises.isNotEmpty()) "\nPERSONNAGES REPRIS (garde EXACTEMENT leur nom, leur nature, leur voix et leur « meta », mot pour mot) :\n" + reprises.joinToString("\n") { "- ${it.nom} (${it.espece}) — ${it.role} — voix ${it.voix} — meta : ${it.meta}" } + "\n" else ""}
 Voix disponibles :
 ${catalogueVoix()}
 
 Réponds UNIQUEMENT par ce JSON :
-{"titre": "...", "pitch": "...", "style": "...", "lieux": {"villa-salon": "..."}, "personnages": [{"nom": "...", "fruit": "...", "role": "...", "caractere": "...", "voix": "Kore", "meta": "..."}], "arc": ["...", "..."]}
+{"titre": "...", "pitch": "...", "style": "...", "lieux": {"villa-salon": "..."}, "personnages": [{"nom": "...", "espece": "...", "role": "...", "caractere": "...", "voix": "Kore", "meta": "..."}], "arc": ["...", "..."]}
 """.trim()
 
     /** Bible lue dans la réponse du showrunner ; null si inexploitable (moins de 2 personnages complets, rien de protégé). */
@@ -183,7 +186,7 @@ Réponds UNIQUEMENT par ce JSON :
         val arc = o.optJSONArray("arc")?.let { l -> (0 until l.length()).map { l.optString(it).trim() } }.orEmpty().filter { it.isNotBlank() }.take(12)
         val titre = o.optString("titre").trim().ifBlank { "Ma série" }
         if (Personnages.proteges("$titre ${o.optString("pitch")}").isNotEmpty()) return null
-        Bible(id, titre.take(60), o.optString("pitch").trim(), o.optString("style").trim().takeIf { it.length >= 30 } ?: STYLE_FRUIT, lieux,
+        Bible(id, titre.take(60), o.optString("pitch").trim(), o.optString("style").trim().takeIf { it.length >= 30 } ?: STYLE_DEFAUT, lieux,
             arc.ifEmpty { List(episodes) { i -> if (i == episodes - 1) "Dénouement : toutes les intrigues se résolvent." else "L'intrigue avance, nouveau rebondissement." } },
             voixDistinctes(membres), statut = CASTING, dureeS = dureeS, sousTitres = sousTitres, idee = idee)
     }.getOrNull()
@@ -205,12 +208,12 @@ Réponds UNIQUEMENT par ce JSON :
 
     /** Consigne d'un ÉPISODE : le scénariste de la série, la bible sous les yeux. */
     internal fun consigneEpisode(b: Bible, numero: Int, finale: Boolean): String = """
-Tu es le scénariste de la série TikTok « ${b.titre} » (format fruit story : drame, émotion, répliques courtes et percutantes). Écris l'ÉPISODE $numero${if (b.total > 0) " sur ${b.total}" else ""}${if (finale) " — c'est l'ÉPISODE FINAL" else ""}.
+Tu es le scénariste de la série TikTok « ${b.titre} » (format fruit story : émotion, rebondissements, répliques courtes et percutantes). Écris l'ÉPISODE $numero${if (b.total > 0) " sur ${b.total}" else ""}${if (finale) " — c'est l'ÉPISODE FINAL" else ""}.
 
 BIBLE (ne change jamais) :
 Pitch : ${b.pitch}
 Personnages — les SEULS personnages nommés de la série ; écris EXACTEMENT ces noms :
-${b.membres.joinToString("\n") { "- ${it.nom} (${it.fruit}) : ${it.role}. ${it.caractere}" }}
+${b.membres.joinToString("\n") { "- ${it.nom} (${it.espece}) : ${it.role}. ${it.caractere}" }}
 Lieux récurrents : ${b.lieux.keys.joinToString(", ").ifBlank { "libres" }}
 
 RÈGLES
@@ -262,7 +265,7 @@ Réponds UNIQUEMENT par ce JSON :
 
     /** Fiche de référence d'un personnage : seul, en pied, de face, dans le style de la série. */
     internal fun promptFiche(b: Bible, m: Membre): String =
-        "Character reference sheet for an animated TikTok series. ${b.style}. ${m.nom}${if (m.fruit.isNotBlank()) ", an anthropomorphic ${m.fruit}" else ""}: ${m.meta}. " +
+        "Character reference sheet for an animated TikTok series. ${b.style}. ${m.nom}: ${m.meta}. " +
             "Full body, standing, front view, friendly neutral expression, mouth closed, plain light studio background, alone, nobody else. " +
             "Vertical 9:16. Original design. No text, no letters, no logo."
 
@@ -353,7 +356,7 @@ Réponds UNIQUEMENT par ce JSON :
                 "verrouillés jusqu'à la fin de l'histoire. Dis « épisode final » pour la conclure (ou « abandonne la série »), puis tu pourras créer une nouvelle série " +
                 "avec de nouveaux personnages.\n[🍓 Ouvrir mes séries](jarvis://ecran/series)"
         }
-        if (idee.isBlank()) return "Dis-moi l'idée de la série (ex. « une fruit story : une fraise découvre que son mari banane la trompe avec sa meilleure amie la pêche »)."
+        if (idee.isBlank()) return "Dis-moi l'idée de la série et la nature de ses personnages (ex. « le Père Noël et ses lutins en 3 épisodes », « une fraise trompée par son mari banane »…)."
         if (!ImageGen.disponible(app)) return "❌ Pour dessiner les personnages, ajoute un compte Cloudflare (ou ton jeton Hugging Face gratuit) dans Réglages › IA › Images & vidéo."
         val anciennes = toutes(app).filter { !it.active }
         // Personnages repris : ceux d'une série terminée, sinon tes personnages enregistrés (Plus › Personnages).
@@ -408,13 +411,13 @@ Réponds UNIQUEMENT par ce JSON :
         return m.copy(image = image.absolutePath, reference = ref.absolutePath)
     }
 
-    /** La bible présentée dans le chat : personnages (fiche, fruit, rôle, voix), épisodes prévus, et la suite. */
+    /** La bible présentée dans le chat : personnages (fiche, nature, rôle, voix), épisodes prévus, et la suite. */
     private fun presentation(app: JarvisApp, b: Bible, echecs: List<String>): String = buildString {
         append("🍓 **Bible de « ${b.titre} »** — ${b.arc.size} épisodes prévus, ~${b.dureeS} s chacun\n\n${b.pitch}\n\n")
         append("**Personnages** (méta-prompt fixe : mêmes visages, tenues et voix jusqu'au dernier épisode)\n")
         b.membres.forEach { m ->
             if (File(m.image).isFile && File(File(app.filesDir, "images"), apercu(b, m)).isFile) append("![${m.nom}](jarvis-img:${apercu(b, m)})\n")
-            append("**${m.nom}**${if (m.fruit.isNotBlank()) " (${m.fruit})" else ""} — ${m.role} · voix ${m.voix}\n")
+            append("**${m.nom}**${if (m.espece.isNotBlank()) " (${m.espece})" else ""} — ${m.role} · voix ${m.voix}\n")
         }
         append("\n**Épisodes prévus**\n")
         b.arc.forEachIndexed { i, s -> append("${i + 1}. ${s.take(220)}\n") }
@@ -426,7 +429,7 @@ Réponds UNIQUEMENT par ce JSON :
     /** La bible dans le coffre (JARVIS/Séries), avec le méta-prompt complet. */
     private fun noteCoffre(app: JarvisApp, b: Bible) = runCatching {
         app.obsidian.saveIn("JARVIS/Séries", b.titre, "---\njarvis: serie\nstatut: ${b.statut}\n---\n# ${b.titre}\n\n${b.pitch}\n\n## Personnages\n" +
-            b.membres.joinToString("\n") { "- **${it.nom}** (${it.fruit}) — ${it.role}. ${it.caractere} _Voix : ${it.voix}_" } +
+            b.membres.joinToString("\n") { "- **${it.nom}** (${it.espece}) — ${it.role}. ${it.caractere} _Voix : ${it.voix}_" } +
             "\n\n## Épisodes prévus\n" + b.arc.mapIndexed { i, s -> "${i + 1}. $s" }.joinToString("\n") +
             "\n\n## Épisodes\n" + b.episodes.joinToString("\n") { "${it.numero}. **${it.titre}** — ${it.resume}" }.ifBlank { "(aucun pour l'instant)" } +
             "\n\n## Méta-prompt\n```\n${metaPrompt(b)}\n```\n")
@@ -447,7 +450,7 @@ Réponds UNIQUEMENT par ce JSON :
             "Tu pourras en créer de nouveaux pour la prochaine série, une fois celle-ci terminée."
         lancerTravail(app, "🎨 Nouveau design de ${m.nom}…") {
             val meta = if (changement.isBlank() || b.verrouillee) m.meta else runCatching {
-                app.llm.agent("Tu réécris le méta-prompt d'apparence d'un personnage de série (anglais, 35 à 60 mots, apparence fixe : fruit, texture, couleurs, visage, " +
+                app.llm.agent("Tu réécris le méta-prompt d'apparence d'un personnage de série (anglais, 35 à 60 mots, qui commence par sa nature ; apparence fixe : matière, couleurs, visage, " +
                     "tête, silhouette, tenue, accessoires ; aucune action ni décor). Applique EXACTEMENT le changement demandé, garde tout le reste. Réponds uniquement par le méta-prompt.",
                     "MÉTA-PROMPT ACTUEL : ${m.meta}\nCHANGEMENT DEMANDÉ : ${changement.take(600)}", temperature = 0.3, maxTokens = 400)
             }.getOrDefault("").trim().trim('"').takeIf { it.length >= 60 && Personnages.proteges(it).isEmpty() } ?: throw IllegalStateException("le nouveau méta-prompt n'a pas pu être écrit")
@@ -533,7 +536,7 @@ Réponds UNIQUEMENT par ce JSON :
         val b = active(app) ?: toutes(app).firstOrNull() ?: return "Aucune série pour l'instant. Dis « crée une fruit story : … » pour en lancer une."
         return buildString {
             append("🍓 **« ${b.titre} »** — ${when (b.statut) { CASTING -> "casting (personnages encore modifiables)"; EN_COURS -> "en cours, distribution verrouillée"; TERMINEE -> "terminée"; else -> "abandonnée" }}\n")
-            append("${b.pitch}\n\nPersonnages : ${b.membres.joinToString { "${it.nom} (${it.fruit})" }}\n")
+            append("${b.pitch}\n\nPersonnages : ${b.membres.joinToString { "${it.nom} (${it.espece})" }}\n")
             if (b.episodes.isNotEmpty()) {
                 append("\n**Épisodes**\n")
                 b.episodes.sortedBy { it.numero }.forEach { e ->

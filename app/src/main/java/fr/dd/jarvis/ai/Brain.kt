@@ -646,18 +646,22 @@ class Brain(
         if (reflexes) {
             if (!multi) commandeImmediate(texteUser, onStatus)?.let { return reflexe(it) }
         }
+        // Systèmes à part de JARVIS — retouche d'une vidéo jointe, séries (bible, épisodes), chanson avec ta voix : toujours
+        // par JARVIS, même en mode « Hermès pour tout ». Hermès ne connaît ni la bible d'une série ni la vidéo à retoucher :
+        // il refaisait une vidéo ordinaire (personnages humains au lieu de ceux de la série).
+        if (reflexes && !multi) {
+            retoucheDirecte(texteUser)?.let { return reflexe(it) }
+            serieDirecte(texteUser, onStatus)?.let { return reflexe(it) }
+            chansonDirecte(texteUser, onStatus)?.let { return reflexe(it) }
+        }
         if (reflexes && !toutHermes) {
             positionDirecte(dernier, history, onStatus)?.let { return reflexe(it) }
             if (competence == null) {
                 rangementDirect(history, onStatus)?.let { return reflexe(it) }
                 if (!multi && !suite) rechercheDirecte(texteUser, onStatus)?.let { return reflexe(it) }
                 if (!multi && !suite) freeboxDirect(texteUser, onStatus)?.let { return reflexe(it) }
-                // Chanson avec ta voix AVANT la vidéo : « enregistre ma vidéo pour créer une chanson avec ma voix » n'est pas un montage.
-                // Retouche d'une vidéo existante AVANT la création : « recrée cette vidéo sans la barbe » n'est pas un nouveau montage.
-                if (!multi) retoucheDirecte(texteUser)?.let { return reflexe(it) }
-                // Série (fruit story) AVANT la vidéo : « épisode suivant » continue la série en cours, avec sa distribution verrouillée.
-                if (!multi) serieDirecte(texteUser, onStatus)?.let { return reflexe(it) }
-                if (!multi) chansonDirecte(texteUser, onStatus)?.let { return reflexe(it) }
+                // (Retouche, série et chanson passent plus haut, avant la vidéo : « recrée cette vidéo sans la barbe »,
+                // « épisode suivant », « une chanson avec ma voix » ne sont pas des montages ordinaires.)
                 if (!multi) videoDirecte(history, onStatus)?.let { return reflexe(it) }
                 if (!multi && !suite) installationDirecte(texteUser, onStatus)?.let { return reflexe(it) }
             }

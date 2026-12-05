@@ -272,7 +272,7 @@ object Montage {
                     "❌ ${prefixe}montage impossible : ${e.message ?: e.javaClass.simpleName}"
                 }
                 // Épisode d'une série : sa vidéo est rangée dans la série, et la suite est proposée.
-                val complet = if (d.serie.isBlank()) msg else msg + runCatching { Serie.episodeMonte(app, d.serie, d.episode, msg) }.getOrDefault("")
+                val complet = if (d.serie.isBlank() || d.episode <= 0) msg else msg + runCatching { Serie.episodeMonte(app, d.serie, d.episode, msg) }.getOrDefault("")
                 withContext(Dispatchers.Main) { app.chatAjouter(ChatMsg(false, complet)) }
                 notifier(app, prefixe + msg.lineSequence().first().take(120), enCours = false)
             }

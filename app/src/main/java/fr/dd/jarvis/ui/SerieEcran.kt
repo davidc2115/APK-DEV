@@ -111,7 +111,7 @@ fun SerieEcran(app: JarvisApp, onFermer: () -> Unit, onDemander: (String) -> Uni
                                 if (File(m.image).isFile) ouvrirMedia(ctx, "jarvis-img", Serie.apercu(active, m))
                             }
                             Column(Modifier.padding(start = 10.dp).weight(1f)) {
-                                Text(m.nom + (if (m.fruit.isNotBlank()) " · ${m.fruit}" else ""), color = HudText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                Text(m.nom + (if (m.espece.isNotBlank()) " · ${m.espece}" else ""), color = HudText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                                 Text("${m.role} · voix ${m.voix}", color = accent, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
                                 Text(m.caractere, color = HudDim, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
                                 Text(m.meta, color = HudDim, fontSize = 10.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(top = 4.dp))

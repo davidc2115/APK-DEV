@@ -16,7 +16,7 @@ class SerieTest {
         .put("style", "short").put("lieux", JSONObject().put("Villa Salon", "bright modern villa living room, white sofas, pool view, golden hour light"))
         .put("personnages", org.json.JSONArray()
             .put(JSONObject().put("nom", "Fraisette").put("fruit", "fraise").put("role", "l'épouse trompée").put("caractere", "Douce mais fière.").put("voix", "Kore").put("meta", meta))
-            .put(JSONObject().put("nom", "Pêchou").put("fruit", "pêche").put("role", "la meilleure amie").put("caractere", "Charmeuse.").put("voix", voix2)
+            .put(JSONObject().put("nom", "Pêchou").put("espece", "pêche").put("role", "la meilleure amie").put("caractere", "Charmeuse.").put("voix", voix2)
                 .put("meta", "female anthropomorphic peach, soft fuzzy orange-pink skin, small green leaf on top, hazel eyes, curvy body, yellow sundress, white sneakers"))
             .put(JSONObject().put("nom", "Pikachu").put("fruit", "citron").put("role", "x").put("caractere", "x").put("voix", "Puck").put("meta", meta))
             .put(JSONObject().put("nom", "Bananou").put("fruit", "banane").put("role", "le mari infidèle").put("caractere", "Menteur.").put("voix", "Inconnue")
@@ -57,17 +57,40 @@ class SerieTest {
         assertEquals(3, b.membres.map { it.voix }.distinct().size)                       // jamais deux fois la même voix
         assertTrue(b.membres.all { it.voix in fr.dd.jarvis.voice.VoixNaturelle.CATALOGUE })
         assertEquals("femme", fr.dd.jarvis.voice.VoixNaturelle.CATALOGUE[b.membres[1].voix]?.first)   // Pêchou garde une voix de femme
-        assertEquals(Serie.STYLE_FRUIT, b.style)                                          // style trop court : celui par défaut
+        assertEquals(Serie.STYLE_DEFAUT, b.style)                                          // style trop court : celui par défaut
         assertEquals(setOf("villa-salon"), b.lieux.keys)
         assertEquals(5, b.total); assertEquals(1, b.prochain); assertEquals(Serie.CASTING, b.statut); assertFalse(b.verrouillee)
         val mp = Serie.metaPrompt(b)
         assertTrue(mp.contains("never change") && mp.contains("- Fraisette (fraise): $meta"))
-        assertTrue(mp.contains("villa-salon") && mp.contains(Serie.STYLE_FRUIT))
+        assertTrue(mp.contains("villa-salon") && mp.contains(Serie.STYLE_DEFAUT))
         // Aller-retour JSON : rien ne se perd.
         assertEquals(b, Serie.Bible.de(b.json()))
         val enCours = b.copy(statut = Serie.EN_COURS, episodes = listOf(Serie.Episode(1, "Le message", "Elle trouve un message.", "Qui est P. ?", "x".repeat(200), false, creeLe = 1)))
         assertTrue(enCours.verrouillee); assertEquals(2, enCours.prochain); assertTrue(enCours.active)
         assertFalse(enCours.copy(statut = Serie.TERMINEE).active)
+    }
+
+    @Test fun natureDesPersonnagesSelonLaDemande() {
+        // « fruit story » est le format, pas la nature : des fruits seulement si la demande en parle.
+        val c = Serie.consigneBible(3, emptyList())
+        assertTrue(c.contains("PAS la nature des personnages") && c.contains("Des fruits SEULEMENT si la demande parle de fruits"))
+        assertTrue(c.contains("\"espece\""))
+        assertFalse(Serie.STYLE_DEFAUT.contains("fruit"))
+        // Ancienne bible (clé « fruit ») relue ; nouvelle (clé « espece »).
+        val b = Serie.lireBible(bibleJson(), "s3", "idée", 5, 50, false)!!
+        assertEquals("fraise", b.membres.first { it.nom == "Fraisette" }.espece)
+        assertEquals("pêche", b.membres.first { it.nom == "Pêchou" }.espece)
+        val pere = Serie.Membre("Gérard Nöel", "humain", "le Père Noël", "jovial", "a jolly elderly human man with a long white beard, red velvet coat with white fur trim", "Charon")
+        val fiche = Serie.promptFiche(b.copy(style = Serie.STYLE_DEFAUT), pere)
+        assertTrue(fiche.contains("a jolly elderly human man")); assertFalse(fiche.contains("anthropomorphic"))
+        // Prénom seul dans le scénario : le personnage de la série (s'il est le seul à le porter).
+        val cast = listOf(pere.personnage(), Serie.Membre("Pépita", "lutin", "cheffe des lutins", "", "a small elf girl", "Leda").personnage())
+        assertEquals("Gérard Nöel", Histoire.canonique("Gérard", cast, emptyList()))
+        assertEquals("Gérard Nöel", Histoire.canonique("Gérard Noël", cast, emptyList()))
+        assertEquals("Gérard", Histoire.canonique("Gérard", cast + Serie.Membre("Gérard Petit", "renne", "", "", "a reindeer", "Puck").personnage(), emptyList()))
+        // Un personnage de la série nommé dans le visuel est présent (sa fiche est donnée au dessin), même oublié de la liste.
+        val sc = Histoire.lire("""{"titre":"t","style":"s","plans":[{"lieu":"atelier","visuel":"Gérard Nöel looks out of the window at the storm","personnages":[],"duree":3}]}""", cast)!!
+        assertEquals(listOf("Gérard Nöel"), sc.plans[0].personnages)
     }
 
     @Test fun personnageReprisGardeSaBible() {

@@ -150,6 +150,10 @@ Réponds UNIQUEMENT par ce JSON :
         personnages.firstOrNull { cle(it.nom) == cle(n) }?.let { return it.nom }
         Personnages.cites(personnages, n).firstOrNull()?.let { return it.nom }
         figurants.firstOrNull { cle(it) == cle(n) }?.let { return it }
+        // Prénom seul (« Gérard » pour « Gérard Nöel ») : le personnage enregistré, s'il est le seul à le porter.
+        cle(n).split('-').first().takeIf { it.length >= 3 && '-' !in cle(n) }?.let { prenom ->
+            personnages.filter { cle(it.nom).split('-').first() == prenom }.singleOrNull()?.let { return it.nom }
+        }
         return n
     }
 
@@ -175,7 +179,10 @@ Réponds UNIQUEMENT par ce JSON :
         var replique = p.optString("replique").trim().trim('"', '«', '»', '“', '”').trim()
         if (parle.isBlank() || replique.isBlank()) { parle = ""; replique = "" }
         val noms = p.optJSONArray("personnages")?.let { l -> (0 until l.length()).map { l.optString(it) } }.orEmpty()
-        val presents = (noms + parle).map { canonique(it, personnages, figurants.keys) }.filter { n -> personnages.any { it.nom == n } }.distinct()
+        // Présents : ceux que le scénariste a listés, celui qui parle, et tout personnage enregistré que le visuel nomme (sans
+        // cela, sa fiche et sa description n'étaient pas données au dessin : il était réinventé).
+        val presents = (noms + parle + Personnages.cites(personnages, visuel).map { it.nom })
+            .map { canonique(it, personnages, figurants.keys) }.filter { n -> personnages.any { it.nom == n } }.distinct()
         return Plan(p.optString("lieu").trim().ifBlank { "lieu" }, visuel, presents, parle, replique, p.optString("ton").trim(),
             p.optBoolean("action", false) && replique.isBlank(), p.optDouble("duree", 3.0).let { if (it.isNaN()) 3.0 else it }.coerceIn(1.5, 6.0),
             p.optString("ecran").trim().trim('"', '«', '»').trim().take(80), p.optString("animation").trim().take(700))
