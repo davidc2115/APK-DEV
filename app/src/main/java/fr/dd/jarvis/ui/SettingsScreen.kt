@@ -1868,6 +1868,13 @@ fun SettingsScreen(app: JarvisApp, onAsk: (String) -> Unit = {}) {
                 }
                 val external = store.externalProvidersConfigured()
                 AgentStatusRow("Autres fournisseurs", external.isNotEmpty(), external.ifEmpty { listOf("aucun configuré") }.joinToString(", "))
+                val etatVideo = remember(tick) {
+                    java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.FRENCH).format(java.util.Date()) + "|" +
+                        runCatching { fr.dd.jarvis.ai.MoteursVideo.etat(app) }.getOrElse { "❌ ${it.message ?: it.javaClass.simpleName}" }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text("Moteurs vidéo (actualisé à ${etatVideo.substringBefore('|')}) :", color = HudText, fontSize = 12.sp)
+                Text(etatVideo.substringAfter('|'), color = HudDim, fontSize = 11.sp)
                 Text("Les secrets ne sont jamais affichés dans ce centre.", color = HudDim, fontSize = 10.sp)
                 HudButton("Actualiser les états", Modifier.fillMaxWidth()) { tick++ }
                 HudButton(if (agentTesting) "Test en cours…" else "Tester les clés et connexions IA", Modifier.fillMaxWidth(), enabled = !agentTesting, filled = true) {
@@ -2613,8 +2620,11 @@ private fun MoteursGratuits(store: fr.dd.jarvis.data.Store) {
     var verifEnCours by remember { mutableStateOf(false) }
     // État local (quotas, pannes) tout de suite, puis vérification en direct de Modal et Kaggle (clé acceptée, GPU restant).
     fun montrer() {
+        // Retour visible quoi qu'il arrive (le résultat s'affiche AU-DESSUS des boutons, là où tu regardes).
+        runCatching { android.widget.Toast.makeText(ctx, "🔎 État des moteurs vidéo…", android.widget.Toast.LENGTH_SHORT).show() }
         val horodatage = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.FRENCH).format(java.util.Date())
-        etat = "État à $horodatage :\n" + (app?.let { a -> runCatching { fr.dd.jarvis.ai.MoteursVideo.etat(a) }
+        val version = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?"
+        etat = "État à $horodatage (JARVIS $version) :\n" + (app?.let { a -> runCatching { fr.dd.jarvis.ai.MoteursVideo.etat(a) }
             .getOrElse { "❌ État illisible : ${it.message ?: it.javaClass.simpleName}" } } ?: "❌ application indisponible")
         val a = app ?: return
         if (!fr.dd.jarvis.ai.MoteursVideo.configure(a, fr.dd.jarvis.ai.MoteursVideo.MODAL) && !fr.dd.jarvis.ai.MoteursVideo.configure(a, fr.dd.jarvis.ai.MoteursVideo.KAGGLE)) { verif = ""; return }
@@ -2626,12 +2636,12 @@ private fun MoteursGratuits(store: fr.dd.jarvis.data.Store) {
             verifEnCours = false
         }
     }
+    if (etat.isNotBlank()) Text(etat, color = HudText, fontSize = 12.sp)
+    if (verif.isNotBlank()) Text(verif, color = HudText, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp, bottom = 4.dp))
     Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         HudButton(if (verifEnCours) "Vérification…" else "État des moteurs", enabled = !verifEnCours) { montrer() }
         HudButton("Remettre en service", enabled = !verifEnCours) { fr.dd.jarvis.ai.MoteursVideo.reprendre(); montrer() }
     }
-    if (etat.isNotBlank()) Text(etat, color = HudText, fontSize = 12.sp)
-    if (verif.isNotBlank()) Text(verif, color = HudText, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
 }
 
 /** Clés d'un moteur vidéo : principale, autres comptes (fin de la clé, retrait), ajout, et le lien pour en créer une. */
