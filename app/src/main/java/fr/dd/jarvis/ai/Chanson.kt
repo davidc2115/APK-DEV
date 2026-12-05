@@ -302,7 +302,7 @@ RÈGLES
             etape = ""
             if (n == fr.dd.jarvis.work.MontageService.NOTIF) {
                 fr.dd.jarvis.work.MontageService.titre = "🎬 Montage vidéo en cours"
-                if (!Montage.occupe()) fr.dd.jarvis.work.MontageService.arreter(app)
+                if (!Montage.occupe() && !Retouche.enCours()) fr.dd.jarvis.work.MontageService.arreter(app)
             }
             fr.dd.jarvis.work.SuiviTaches.termine(app, NOTIF, "🎵 Chanson avec ta voix", msg.lineSequence().first().take(120))
         }

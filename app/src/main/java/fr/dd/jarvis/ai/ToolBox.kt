@@ -31,6 +31,7 @@ class ToolBox(
     private val tiktok = TikTokTools(app, confirm)
     private val musique = MusicTools(app)
     private val chanson = ChansonTools(app)
+    private val retouche = RetoucheTools(app)
     private val plex = PlexTools(app, confirm)
     private val serveurAdmin = ServeurAdminTools(app, confirm)
     private val sitesWeb = SitesWebTools(app, confirm)
@@ -560,10 +561,11 @@ class ToolBox(
         val dis = DiscordTools.concerned(recentUserText); val tik = TikTokTools.concerned(recentUserText)
         val mus = MusicTools.concerned(recentUserText)
         val chs = ChansonTools.concerned(recentUserText)
+        val ret = RetoucheTools.concerned(recentUserText)
         val plx = PlexTools.concerned(recentUserText)
         val adm = !maisonSimple && ServeurAdminTools.concerned(recentUserText)
         val web = SitesWebTools.concerned(recentUserText)
-        if (!soc && !srv && !dis && !tik && !mus && !chs && !plx && !adm && !web) return schema
+        if (!soc && !srv && !dis && !tik && !mus && !chs && !ret && !plx && !adm && !web) return schema
         return JSONArray().also { out ->
             for (i in 0 until schema.length()) out.put(schema.get(i))
             if (soc) societe.schema.forEach { out.put(it) }
@@ -588,6 +590,7 @@ class ToolBox(
             if (tik) tiktok.schema.forEach { out.put(it) }
             if (mus) musique.schema.forEach { out.put(it) }
             if (chs) chanson.schema.forEach { out.put(it) }
+            if (ret) retouche.schema.forEach { out.put(it) }
             if (plx) plex.schema.forEach { out.put(it) }
         }
     }
@@ -605,6 +608,7 @@ class ToolBox(
         tiktok.schema.forEach { out.put(it) }
         musique.schema.forEach { out.put(it) }
         chanson.schema.forEach { out.put(it) }
+        retouche.schema.forEach { out.put(it) }
         plex.schema.forEach { out.put(it) }
     }
 
@@ -1674,6 +1678,7 @@ class ToolBox(
         in TikTokTools.NAMES -> tiktok.execute(name, a)
         in MusicTools.NAMES -> musique.execute(name, a)
         in ChansonTools.NAMES -> chanson.execute(name, a)
+        in RetoucheTools.NAMES -> retouche.execute(name, a)
         in PlexTools.NAMES -> plex.execute(name, a)
         else -> ToolResult("Outil inconnu : $name")
     } }

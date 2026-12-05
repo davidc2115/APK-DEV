@@ -227,7 +227,7 @@ object Montage {
         travaux.forEach { it.cancel() }
         travaux.clear(); enAttente.set(0)
         etape = ""
-        fr.dd.jarvis.work.MontageService.arreter(app)
+        if (!Chanson.enCours() && !Retouche.enCours()) fr.dd.jarvis.work.MontageService.arreter(app)
         notifier(app, "⏹️ Montage annulé.", enCours = false)
         return "⏹️ Montage vidéo annulé" + (if (n > 1) " ($n montages)" else "") + "."
     }
@@ -274,7 +274,7 @@ object Montage {
                montageEnCours.set(false)
                etape = ""
                // Une chanson en préparation garde le service au premier plan.
-               if (enAttente.get() == 0 && !Chanson.enCours()) fr.dd.jarvis.work.MontageService.arreter(app)
+               if (enAttente.get() == 0 && !Chanson.enCours() && !Retouche.enCours()) fr.dd.jarvis.work.MontageService.arreter(app)
            }
           }
         }
@@ -1480,7 +1480,7 @@ object Montage {
     // ------------------------------------------------------------------ médias existants
 
     /** Vidéos/images désignées par l'utilisateur : jarvis-video-ia:…, dernieres_videos:N, jarvis-img:…, coffre, stockage du téléphone. */
-    private fun resoudreSources(app: JarvisApp, sources: String, travail: File): List<Pair<File, Boolean>> {
+    internal fun resoudreSources(app: JarvisApp, sources: String, travail: File): List<Pair<File, Boolean>> {
         if (sources.isBlank()) return emptyList()
         val out = mutableListOf<File>()
         sources.split(';', '\n').map { it.trim().trim('"', '\'') }.filter { it.isNotBlank() }.forEach { s ->

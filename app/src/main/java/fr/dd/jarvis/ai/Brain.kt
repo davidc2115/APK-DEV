@@ -632,6 +632,8 @@ class Brain(
                 if (!multi && !suite) rechercheDirecte(texteUser, onStatus)?.let { return reflexe(it) }
                 if (!multi && !suite) freeboxDirect(texteUser, onStatus)?.let { return reflexe(it) }
                 // Chanson avec ta voix AVANT la vidéo : « enregistre ma vidéo pour créer une chanson avec ma voix » n'est pas un montage.
+                // Retouche d'une vidéo existante AVANT la création : « recrée cette vidéo sans la barbe » n'est pas un nouveau montage.
+                if (!multi) retoucheDirecte(texteUser)?.let { return reflexe(it) }
                 if (!multi) chansonDirecte(texteUser, onStatus)?.let { return reflexe(it) }
                 if (!multi) videoDirecte(history, onStatus)?.let { return reflexe(it) }
                 if (!multi && !suite) installationDirecte(texteUser, onStatus)?.let { return reflexe(it) }
@@ -1061,6 +1063,20 @@ class Brain(
      * le montage (Montage) — scénario et prompts précis écrits d'abord par l'agent Gemini, puis plans générés et montés à
      * la durée exacte. Aucun modèle ne peut répondre « seulement 5 secondes ».
      */
+    /** Retouche de vidéo : suivie, annulée, reprise, ou lancée sur la vidéo jointe — sans passer par le modèle. */
+    private suspend fun retoucheDirecte(texte: String): String? {
+        val n = fr.dd.jarvis.societe.core.normaliser(texte)
+        if (Regex("\\bretouche\\b").containsMatchIn(n)) {
+            when {
+                Regex("\\b(ou en est|avance|etat|toujours en cours)\\b").containsMatchIn(n) -> return tools.execute("video_retouche_suivi", JSONObject().put("action", "etat")).text
+                Regex("\\b(annule[rsz]?|arrete[rsz]?|stoppe[rsz]?)\\b").containsMatchIn(n) -> return tools.execute("video_retouche_suivi", JSONObject().put("action", "annuler")).text
+                Regex("\\b(reprends?|reprendre|continue[rsz]?|relance[rsz]?)\\b").containsMatchIn(n) -> return tools.execute("video_retouche_suivi", JSONObject().put("action", "reprendre")).text
+            }
+        }
+        if (!Retouche.demandee(texte)) return null
+        return tools.execute("video_retoucher", JSONObject().put("modification", texte).put("source", "")).text
+    }
+
     /** Chanson avec ta voix : créée, suivie, annulée, reprise, ou ta voix importée — sans passer par le modèle (qui écrivait des paroles à la place). */
     private suspend fun chansonDirecte(texte: String, onStatus: (String) -> Unit): String? {
         val action = Chanson.intention(texte) ?: return null
