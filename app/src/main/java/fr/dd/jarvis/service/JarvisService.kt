@@ -85,14 +85,26 @@ class JarvisService : Service() {
          */
         @Volatile var suspenduParAppli = false
             private set
+        /** Raisons de la suspension en cours : « appli » (conversation, enregistrement), « clavier » (clavier ouvert dans JARVIS). */
+        private val raisons = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
-        fun suspendrePourAppli(oui: Boolean) {
-            if (suspenduParAppli == oui) return
-            suspenduParAppli = oui
-            fr.dd.jarvis.voice.JournalVoix.noter("service", if (oui) "détecteur « Jarvis » suspendu (conversation dans l'appli)" else "détecteur « Jarvis » repris")
+        fun suspendrePourAppli(oui: Boolean) = suspendre("appli", oui)
+
+        /**
+         * Clavier ouvert dans JARVIS : le détecteur « Jarvis » rend le micro. Sinon Android le garde à JARVIS (l'appli à
+         * l'écran) et le micro du clavier (dictée Google) ne reçoit rien : « Impossible de recevoir le son ».
+         */
+        fun suspendrePourClavier(oui: Boolean) = suspendre("clavier", oui)
+
+        private fun suspendre(raison: String, oui: Boolean) {
+            if (oui) raisons.add(raison) else raisons.remove(raison)
+            val voulu = raisons.isNotEmpty()
+            if (suspenduParAppli == voulu) return
+            suspenduParAppli = voulu
+            fr.dd.jarvis.voice.JournalVoix.noter("service", if (voulu) "détecteur « Jarvis » suspendu (${raisons.joinToString()})" else "détecteur « Jarvis » repris")
             val s = actuel ?: return
             s.main.removeCallbacks(s.finSuspension)
-            if (oui) s.main.postDelayed(s.finSuspension, 5 * 60_000L)   // filet : jamais sourd plus de 5 min
+            if (voulu) s.main.postDelayed(s.finSuspension, 5 * 60_000L)   // filet : jamais sourd plus de 5 min
             s.main.post {
                 if (oui) {
                     s.main.removeCallbacks(s.relance)
@@ -105,6 +117,8 @@ class JarvisService : Service() {
                 } else if (!s.awake && !s.busy) s.goIdle()
             }
         }
+
+        private fun leverSuspensions() { raisons.clear(); suspendre("appli", false) }
 
         /** Bouton pause de la voiture : JARVIS se tait et la conversation se referme. */
         fun interrompreDepuisVoiture() {
@@ -538,7 +552,7 @@ class JarvisService : Service() {
         fr.dd.jarvis.voice.JournalVoix.noter("service", "détecteur « Jarvis » passé au modèle français")
         main.postDelayed({ vosk?.let { rearmer(it) } }, 600)
     }
-    private val finSuspension = Runnable { suspendrePourAppli(false) }
+    private val finSuspension = Runnable { leverSuspensions() }
 
     // ---- faux réveils : si « Jarvis » se déclenche tout seul (télé, conversation), le détecteur devient plus strict.
     private val fauxReveils = ArrayDeque<Long>()

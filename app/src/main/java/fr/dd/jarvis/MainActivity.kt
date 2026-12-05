@@ -394,6 +394,11 @@ private fun Root(app: JarvisApp, vm: ChatViewModel, terrainDemande: androidx.com
 
     // Clavier ouvert : l'en-tête et la barre d'onglets se masquent pour laisser toute la place à la conversation.
     val imeOpen = androidx.compose.foundation.layout.WindowInsets.Companion.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
+    // Clavier ouvert : l'écoute « Jarvis » rend le micro, pour que la dictée du clavier marche dans JARVIS aussi.
+    androidx.compose.runtime.DisposableEffect(imeOpen) {
+        fr.dd.jarvis.service.JarvisService.suspendrePourClavier(imeOpen)
+        onDispose { if (imeOpen) fr.dd.jarvis.service.JarvisService.suspendrePourClavier(false) }
+    }
     Box(Modifier.fillMaxSize().pointerInput(Unit) {
         awaitPointerEventScope {
             while (true) { awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial); dernierToucher[0] = System.currentTimeMillis() }
