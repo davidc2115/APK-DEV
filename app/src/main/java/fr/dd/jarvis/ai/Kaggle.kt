@@ -181,6 +181,19 @@ def installer():
 try:
     installer()
     import torch
+    # T4 (avant Ampere) : l'attention économe en mémoire de PyTorch ne prend pas le bf16, qui retombe sur le calcul
+    # naïf (matrice complète : ~9 Gio pour 5 s de vidéo -> CUDA out of memory). On la fait donc en fp16 sur ces cartes.
+    if torch.cuda.is_available() and torch.cuda.get_device_capability(0)[0] < 8:
+        _sdpa = torch.nn.functional.scaled_dot_product_attention
+        def _demi(x):
+            return x.half() if torch.is_tensor(x) and x.dtype == torch.bfloat16 else x
+        def _sdpa_t4(*a, **kw):
+            ref = a[0] if a else kw.get("query")
+            if torch.is_tensor(ref) and ref.is_cuda and ref.dtype == torch.bfloat16:
+                return _sdpa(*[_demi(x) for x in a], **{k: _demi(v) for k, v in kw.items()}).to(torch.bfloat16)
+            return _sdpa(*a, **kw)
+        torch.nn.functional.scaled_dot_product_attention = _sdpa_t4
+        log("attention fp16 (GPU sans bf16 rapide)")
     from PIL import Image
     from diffusers import LTXConditionPipeline
     from diffusers.pipelines.ltx.pipeline_ltx_condition import LTXVideoCondition
@@ -208,7 +221,13 @@ try:
         pipe = LTXConditionPipeline.from_pretrained(MODELE, torch_dtype=torch.bfloat16)
         pipe.enable_model_cpu_offload()
     pipe.vae.enable_tiling()
+    pipe.vae.use_framewise_decoding = True    # décodage par tranches de 16 images (sinon plusieurs Gio d'un coup)
     l, h = (480, 832) if VERTICAL else (832, 480)
+    def generer(img, p, n):
+        cond = LTXVideoCondition(image=img, frame_index=0)
+        return pipe(conditions=[cond], prompt=p["prompt"], negative_prompt=NEG, width=l, height=h, num_frames=n,
+                    num_inference_steps=30, guidance_scale=3.0, decode_timestep=0.05, image_cond_noise_scale=0.025,
+                    generator=torch.Generator().manual_seed(1000 + int(p["id"]))).frames[0]
     for p in PLANS:
         try:
             t0 = time.time()
@@ -220,16 +239,25 @@ try:
             else:
                 nh = int(w0 / r); img = img.crop((0, (h0 - nh) // 2, w0, (h0 - nh) // 2 + nh))
             img = img.resize((l, h))
-            cond = LTXVideoCondition(image=img, frame_index=0)
-            frames = pipe(conditions=[cond], prompt=p["prompt"], negative_prompt=NEG, width=l, height=h, num_frames=int(p["images"]),
-                          num_inference_steps=30, guidance_scale=3.0, decode_timestep=0.05, image_cond_noise_scale=0.025,
-                          generator=torch.Generator().manual_seed(1000 + int(p["id"]))).frames[0]
+            # Mémoire GPU insuffisante : on réessaie avec un clip plus court (32 images de moins, 65 au minimum) plutôt que d'abandonner.
+            n = int(p["images"])
+            while True:
+                try:
+                    frames = generer(img, p, n)
+                    break
+                except torch.cuda.OutOfMemoryError:
+                    torch.cuda.empty_cache()
+                    if n <= 65:
+                        raise
+                    n = max(65, n - 32)
+                    log("plan", p["id"], ": mémoire GPU insuffisante, nouvel essai avec", n, "images")
             export_to_video(frames, os.path.join(OUT, "plan_%d.mp4" % int(p["id"])), fps=24)
             resultat["ok"].append(int(p["id"]))
-            log("plan", p["id"], "fait en", int(time.time() - t0), "s")
+            log("plan", p["id"], "fait en", int(time.time() - t0), "s (", n, "images)")
         except Exception as e:
             traceback.print_exc()
             resultat["erreurs"][str(p["id"])] = str(e)[:300]
+        torch.cuda.empty_cache()
         ecrire()
 except Exception as e:
     traceback.print_exc()
