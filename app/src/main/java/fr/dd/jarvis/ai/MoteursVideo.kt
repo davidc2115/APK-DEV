@@ -26,8 +26,11 @@ import java.util.concurrent.TimeUnit
  *  - ModelScope (Alibaba, jeton ms- gratuit) : le Studio officiel Wan 2.2 5B, sur le GPU gratuit de ModelScope ;
  *  - Zhipu (open.bigmodel.cn, clé gratuite) : CogVideoX-Flash, gratuit sans limite de nombre (une vidéo à la fois).
  *
- * Ordre : la plus belle animation d'abord. Quota épuisé : toute la réserve est mise de côté et la suivante prend le
- * relais ; panne d'un moteur : lui seul est mis de côté 15 min ; contenu refusé : le moteur suivant essaie.
+ * Chaque réserve accepte PLUSIEURS clés (autres comptes gratuits), utilisées à tour de rôle comme les jetons Hugging Face :
+ * une clé à court de quota (ou refusée) est mise de côté, la suivante prend le relais.
+ *
+ * Ordre : la plus belle animation d'abord. Toutes les clés d'une réserve épuisées : la réserve suivante prend le relais ;
+ * panne d'un moteur : lui seul est mis de côté 15 min ; contenu refusé : le moteur suivant essaie.
  */
 object MoteursVideo {
     data class Moteur(val id: String, val nom: String, val reserve: String)
@@ -57,7 +60,7 @@ object MoteursVideo {
         .callTimeout(360, TimeUnit.SECONDS).build()
     private val JSON = "application/json".toMediaType()
 
-    /** Mises de côté : « id » d'un moteur (panne) ou « r:réserve » (quota, clé refusée) → jusqu'à quand. */
+    /** Mises de côté : « id » d'un moteur (panne) ou « k:… » d'une clé (quota, clé refusée) → jusqu'à quand. */
     private val pauses = ConcurrentHashMap<String, Long>()
     /** Dernier moteur qui a réussi (affiché dans les réglages). */
     @Volatile var dernier: String = ""
@@ -66,28 +69,74 @@ object MoteursVideo {
 
     // ------------------------------------------------------------------ clés et disponibilité
 
-    internal fun cleNvidia(app: JarvisApp) = app.store.nvidiaVideoKey.value.trim().ifBlank { app.store.externalProviderKey("nvidia").trim() }
-
-    fun configure(app: JarvisApp, reserve: String): Boolean = when (reserve) {
-        HF -> HfJetons.configure(app)
-        NVIDIA -> cleNvidia(app).isNotBlank()
-        MODELSCOPE -> app.store.modelscopeToken.value.isNotBlank()
-        ZHIPU -> app.store.zhipuVideoKey.value.isNotBlank()
-        else -> false
+    /** Toutes les clés d'une réserve (hors Hugging Face), la principale d'abord ; NVIDIA reprend aussi la clé des fournisseurs IA. */
+    fun cles(app: JarvisApp, reserve: String): List<String> {
+        val principales = when (reserve) {
+            NVIDIA -> listOf(app.store.nvidiaVideoKey.value, app.store.externalProviderKey("nvidia"))
+            else -> listOfNotNull(app.store.clePrincipaleVideo(reserve)?.value)
+        }
+        return (principales + app.store.clesVideoSupp[reserve].orEmpty()).map { it.trim() }.filter { it.isNotBlank() }.distinct()
     }
+
+    /** Identifiant d'une clé pour sa mise de côté (la clé elle-même n'est jamais gardée en clair ici). */
+    private fun idCle(cle: String) = "k:" + Integer.toHexString(cle.hashCode())
+
+    /** Clés de [reserve] pas mises de côté en ce moment. */
+    private fun clesLibres(app: JarvisApp, reserve: String, maintenant: Long = System.currentTimeMillis()) =
+        cles(app, reserve).filter { (pauses[idCle(it)] ?: 0L) <= maintenant }
+
+    /** Format d'une clé : message d'erreur, ou null si elle a la bonne forme. */
+    fun formatCle(reserve: String, cle: String): String? = when {
+        cle.length < 16 || cle.any { it.isWhitespace() } -> "Clé incomplète : copie-la en entier."
+        reserve == NVIDIA && !cle.startsWith("nvapi-") -> "Une clé NVIDIA commence par « nvapi- » (build.nvidia.com › API Keys)."
+        reserve == MODELSCOPE && !cle.startsWith("ms-") -> "Un jeton ModelScope commence par « ms- » (modelscope.cn › Access Token)."
+        reserve == ZHIPU && !cle.contains('.') -> "Une clé Zhipu a la forme « identifiant.secret » (open.bigmodel.cn › API Keys)."
+        else -> null
+    }
+
+    fun configure(app: JarvisApp, reserve: String): Boolean = if (reserve == HF) HfJetons.configure(app) else cles(app, reserve).isNotEmpty()
 
     /** Au moins un moteur gratuit est utilisable (une clé ou un jeton enregistré). */
     fun disponible(app: JarvisApp) = TOUS.any { configure(app, it.reserve) }
 
     /**
-     * Moteurs à essayer maintenant, dans l'ordre : configurés, ni en panne ni à court de quota. [hfEpuise] : plus aucun
-     * compte Hugging Face disponible (tous à court de quota).
+     * Moteurs à essayer maintenant, dans l'ordre : ceux dont la réserve a encore une clé libre ([utilisables] ; pour
+     * Hugging Face, un compte pas à court de quota) et qui ne sont pas en panne.
      */
-    internal fun aEssayer(configures: Set<String>, pausesActives: Map<String, Long>, maintenant: Long, hfEpuise: Boolean): List<Moteur> =
-        TOUS.filter { m ->
-            m.reserve in configures && (pausesActives[m.id] ?: 0L) <= maintenant && (pausesActives["r:${m.reserve}"] ?: 0L) <= maintenant &&
-                !(m.reserve == HF && hfEpuise)
+    internal fun aEssayer(utilisables: Set<String>, pausesActives: Map<String, Long>, maintenant: Long): List<Moteur> =
+        TOUS.filter { m -> m.reserve in utilisables && (pausesActives[m.id] ?: 0L) <= maintenant }
+
+    /** Réserves qui ont encore une clé (ou un compte Hugging Face) disponible maintenant. */
+    private fun utilisables(app: JarvisApp, maintenant: Long): Set<String> = TOUS.map { it.reserve }.distinct().filter { r ->
+        if (r == HF) HfJetons.disponibles(app).isNotEmpty() else clesLibres(app, r, maintenant).isNotEmpty()
+    }.toSet()
+
+    /**
+     * Exécute [bloc] avec chaque clé libre de [reserve] tour à tour (comme les comptes Hugging Face) : une clé à court
+     * de quota ou refusée est mise de côté et la suivante prend le relais ; une autre erreur (panne) est remontée.
+     */
+    internal suspend fun <T> avecCles(app: JarvisApp, reserve: String, bloc: suspend (String) -> T): T {
+        val libres = clesLibres(app, reserve)
+        if (libres.isEmpty()) throw ApiException(429, "toutes tes clés ${nomReserve(reserve)} sont à court de quota pour l'instant")
+        var derniere: Exception? = null
+        for (cle in libres) {
+            try { return bloc(cle) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) {
+                val msg = e.message.orEmpty()
+                when (nature((e as? ApiException)?.code ?: 0, msg)) {
+                    "quota" -> pauses[idCle(cle)] = System.currentTimeMillis() + pauseQuota(reserve, msg)
+                    "cle" -> pauses[idCle(cle)] = System.currentTimeMillis() + 24 * 3_600_000L
+                    else -> throw e
+                }
+                derniere = e
+            }
         }
+        val e = derniere as? ApiException
+        throw ApiException(e?.code ?: 429, (derniere?.message ?: "refus") + if (libres.size > 1) " (essayé sur tes ${libres.size} clés ${nomReserve(reserve)})" else "")
+    }
+
+    internal fun nomReserve(reserve: String) = when (reserve) { HF -> "Hugging Face"; NVIDIA -> "NVIDIA"; MODELSCOPE -> "ModelScope"; ZHIPU -> "Zhipu"; else -> reserve }
 
     /** Que faire d'un refus : « quota » (toute la réserve en pause), « cle » (clé refusée), « contenu » (refus du contenu : moteur suivant), « panne ». */
     internal fun nature(code: Int, message: String): String = when {
@@ -97,7 +146,7 @@ object MoteursVideo {
         else -> "panne"
     }
 
-    /** Durée de mise de côté d'une réserve à court de quota. */
+    /** Durée de mise de côté d'une clé à court de quota. */
     internal fun pauseQuota(reserve: String, message: String): Long = when (reserve) {
         ZHIPU -> if (Regex("(?i)并发|concurren").containsMatchIn(message)) 3 * 60_000L else 30 * 60_000L   // une vidéo à la fois
         NVIDIA -> if (Regex("(?i)rate limit|too many|per minute").containsMatchIn(message)) 10 * 60_000L else 12 * 3_600_000L
@@ -111,16 +160,14 @@ object MoteursVideo {
      * [suivi] reçoit le nom du moteur en cours. Échec de tous les moteurs : ApiException (429 si tout est à court de quota).
      */
     suspend fun animer(app: JarvisApp, image: File, prompt: String, secondes: Int, vertical: Boolean, suivi: (String) -> Unit = {}): ByteArray {
-        val configures = TOUS.map { it.reserve }.distinct().filter { configure(app, it) }.toSet()
-        if (configures.isEmpty()) throw ApiException(401, "aucun moteur vidéo gratuit : ajoute ton jeton Hugging Face (ou une clé NVIDIA, ModelScope ou Zhipu) " +
+        if (!disponible(app)) throw ApiException(401, "aucun moteur vidéo gratuit : ajoute ton jeton Hugging Face (ou une clé NVIDIA, ModelScope ou Zhipu) " +
             "dans Réglages › IA › Images & vidéo")
         val raisons = mutableListOf<String>()
         var quotaPartout = true
         val essayes = mutableSetOf<String>()
         while (true) {
             val maintenant = System.currentTimeMillis()
-            val m = aEssayer(configures, pauses, maintenant, HfJetons.configure(app) && HfJetons.disponibles(app).isEmpty())
-                .firstOrNull { it.id !in essayes } ?: break
+            val m = aEssayer(utilisables(app, maintenant), pauses, maintenant).firstOrNull { it.id !in essayes } ?: break
             essayes += m.id
             suivi(m.nom)
             try {
@@ -136,9 +183,9 @@ object MoteursVideo {
                 derniersRefus[m.id] = msg.take(200)
                 raisons += "${m.nom} : ${msg.take(150)}"
                 when (nature(code, msg)) {
-                    // Hugging Face : chaque compte est géré par HfJetons (mis de côté selon son propre quota).
-                    "quota" -> if (m.reserve != HF) pauses["r:${m.reserve}"] = maintenant + pauseQuota(m.reserve, msg)
-                    "cle" -> { if (m.reserve != HF) pauses["r:${m.reserve}"] = maintenant + 24 * 3_600_000L; quotaPartout = false }
+                    // Chaque clé (et chaque compte Hugging Face) a déjà été mise de côté par avecCles / HfJetons.
+                    "quota" -> {}
+                    "cle" -> quotaPartout = false
                     "contenu" -> quotaPartout = false
                     else -> { pauses[m.id] = maintenant + 15 * 60_000L; quotaPartout = false }
                 }
@@ -152,9 +199,9 @@ object MoteursVideo {
         "wan14b" -> HfJetons.avec(app) { tok -> VideoGen.animer(tok, image, prompt, secondes) }
         "ltx23" -> HfJetons.avec(app) { tok -> ltx23(tok, image, prompt, secondes, vertical) }
         "ltxfast" -> HfJetons.avec(app) { tok -> ltxFast(tok, image, prompt, secondes, vertical) }
-        "cosmos" -> cosmos(cleNvidia(app), image, prompt, secondes, vertical)
-        "wan5b" -> wan5b(app.store.modelscopeToken.value.trim(), image, prompt, secondes, vertical)
-        "cogvideox" -> cogvideox(app.store.zhipuVideoKey.value.trim(), image, prompt, secondes, vertical)
+        "cosmos" -> avecCles(app, NVIDIA) { cle -> cosmos(cle, image, prompt, secondes, vertical) }
+        "wan5b" -> avecCles(app, MODELSCOPE) { cle -> wan5b(cle, image, prompt, secondes, vertical) }
+        "cogvideox" -> avecCles(app, ZHIPU) { cle -> cogvideox(cle, image, prompt, secondes, vertical) }
         else -> throw ApiException(0, "moteur inconnu")
     }
 
@@ -311,23 +358,23 @@ object MoteursVideo {
     }
 
     private fun etatCourt(app: JarvisApp): String {
-        val n = System.currentTimeMillis()
-        val enPause = TOUS.map { it.reserve }.distinct().filter { configure(app, it) && (pauses["r:$it"] ?: 0L) > n }
-        return if (enPause.isEmpty()) "" else " (en pause : ${enPause.joinToString()})"
+        val enPause = TOUS.map { it.reserve }.distinct().filter { configure(app, it) && it !in utilisables(app, System.currentTimeMillis()) }
+        return if (enPause.isEmpty()) "" else " (à court de quota : ${enPause.joinToString { nomReserve(it) }})"
     }
 
     /** État de chaque moteur, pour les réglages : prêt, en pause (jusqu'à quelle heure), clé à ajouter. */
     fun etat(app: JarvisApp): String {
         val n = System.currentTimeMillis()
         val heure = java.text.SimpleDateFormat("HH:mm", java.util.Locale.FRENCH)
-        val hfEpuise = HfJetons.configure(app) && HfJetons.disponibles(app).isEmpty()
+        fun comptes(r: String): String = if (r == HF) HfJetons.tous(app).size.let { t -> "${HfJetons.disponibles(app).size}/$t compte${if (t > 1) "s" else ""} dispo" }
+            else cles(app, r).size.let { t -> "${clesLibres(app, r, n).size}/$t clé${if (t > 1) "s" else ""} dispo" }
         return TOUS.joinToString("\n") { m ->
-            val pause = maxOf(pauses[m.id] ?: 0L, pauses["r:${m.reserve}"] ?: 0L)
+            val pause = pauses[m.id] ?: 0L
             m.nom + " : " + when {
                 !configure(app, m.reserve) -> "⚙️ clé à ajouter"
-                m.reserve == HF && hfEpuise -> "⏳ quota du jour épuisé sur tes comptes"
-                pause > n -> "⏸️ en pause jusqu'à ${heure.format(java.util.Date(pause))}" + (derniersRefus[m.id]?.let { " — ${it.take(90)}" } ?: "")
-                else -> "✅ prêt" + (if (dernier == m.nom) " (dernier utilisé)" else "")
+                m.reserve !in utilisables(app, n) -> "⏳ quota épuisé sur toutes tes clés (${comptes(m.reserve)})"
+                pause > n -> "⏸️ en panne, nouvel essai à ${heure.format(java.util.Date(pause))}" + (derniersRefus[m.id]?.let { " — ${it.take(90)}" } ?: "")
+                else -> "✅ prêt, ${comptes(m.reserve)}" + (if (dernier == m.nom) " (dernier utilisé)" else "")
             }
         }
     }

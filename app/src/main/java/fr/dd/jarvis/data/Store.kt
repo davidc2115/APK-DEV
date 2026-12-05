@@ -567,6 +567,28 @@ class Store(context: Context) {
     val nvidiaVideoKey = SecretPref("nvidiaVideoKey")
     val modelscopeToken = SecretPref("modelscopeToken")
     val zhipuVideoKey = SecretPref("zhipuVideoKey")
+    /** Clés supplémentaires des moteurs vidéo gratuits (autres comptes, à tour de rôle) : « nvidia », « modelscope », « zhipu ». */
+    val clesVideoSupp: Map<String, SnapshotStateList<String>> = listOf("nvidia", "modelscope", "zhipu")
+        .associateWith { r -> mutableStateListOf<String>().also { it.addAll(readSecretList("video_${r}_supp")) } }
+    fun clePrincipaleVideo(reserve: String): SecretPref? = when (reserve) {
+        "nvidia" -> nvidiaVideoKey; "modelscope" -> modelscopeToken; "zhipu" -> zhipuVideoKey; else -> null
+    }
+    /** Ajoute une clé supplémentaire au moteur vidéo [reserve]. Message d'erreur, ou null si c'est bon. */
+    fun addCleVideo(reserve: String, brut: String): String? {
+        val liste = clesVideoSupp[reserve] ?: return "Moteur inconnu."
+        val t = brut.trim()
+        fr.dd.jarvis.ai.MoteursVideo.formatCle(reserve, t)?.let { return it }
+        if (t == clePrincipaleVideo(reserve)?.value?.trim() || t in liste) return "Cette clé est déjà enregistrée."
+        writeSecretList("video_${reserve}_supp", liste.toList() + t)
+        liste.add(t)
+        return null
+    }
+    fun removeCleVideo(reserve: String, i: Int) {
+        val liste = clesVideoSupp[reserve] ?: return
+        if (i !in liste.indices) return
+        writeSecretList("video_${reserve}_supp", liste.toList().toMutableList().also { it.removeAt(i) })
+        liste.removeAt(i)
+    }
     val dreaminaApiKey = SecretPref("dreaminaApiKey")
     val dreaminaModel = SPref("dreaminaModel", "seedance-1-5-pro-251215")
     // ---- Worker Cloudflare personnel pour animer une image avec Wan 2.2 (sans token Hugging Face côté Android)

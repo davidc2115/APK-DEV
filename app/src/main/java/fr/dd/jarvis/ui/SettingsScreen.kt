@@ -2566,10 +2566,11 @@ private fun PollinationsPanel(store: fr.dd.jarvis.data.Store) {
                     hfTestEnCours = false
                 }
             }
-            HudButton("Créer un token") {
+            HudButton("🔑 Créer un jeton Hugging Face") {
                 ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://huggingface.co/settings/tokens")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
             }
         }
+        Text("https://huggingface.co/settings/tokens (jeton de type « Read »)", color = HudDim, fontSize = 10.sp)
         if (hfTest.isNotBlank()) Text(hfTest, color = if (!hfTest.contains("❌")) HudText else HudDim, fontSize = 12.sp)
         MoteursGratuits(store)
         Text("Ordre vidéo : les moteurs gratuits ci-dessus (Hugging Face, NVIDIA, ModelScope, Zhipu), puis Gemini Omni si le projet dispose d’un quota vidéo, puis Dreamina. Dreamina peut facturer les générations. fal.ai reste disponible pour l’animation d’image.", color = HudDim, fontSize = 11.sp)
@@ -2578,35 +2579,68 @@ private fun PollinationsPanel(store: fr.dd.jarvis.data.Store) {
 
 /**
  * Autres moteurs vidéo GRATUITS (chacun sa réserve de quota, en plus de Hugging Face) : NVIDIA Cosmos3, ModelScope
- * Wan 2.2 5B, Zhipu CogVideoX-Flash — et l'état de chaque moteur (prêt, en pause, clé à ajouter).
+ * Wan 2.2 5B, Zhipu CogVideoX-Flash — plusieurs clés par moteur (autres comptes, à tour de rôle), un lien pour créer
+ * chaque clé, et l'état de chaque moteur (prêt, quota épuisé, clé à ajouter).
  */
 @Composable
 private fun MoteursGratuits(store: fr.dd.jarvis.data.Store) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val app = ctx.applicationContext as? fr.dd.jarvis.JarvisApp
     var etat by remember { mutableStateOf("") }
-    fun ouvrir(url: String) = runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
     Spacer(Modifier.height(12.dp))
     Text("Autres moteurs vidéo gratuits (quota séparé de Hugging Face)", color = HudText, fontSize = 13.sp)
-    Text("Quand le quota Hugging Face du jour est épuisé, JARVIS passe automatiquement au moteur suivant. Chaque clé est gratuite, sans carte bancaire.", color = HudDim, fontSize = 11.sp)
-    HudTextField(store.nvidiaVideoKey.value, { v -> runCatching { store.nvidiaVideoKey.set(v.trim()) }; fr.dd.jarvis.ai.MoteursVideo.reprendre() }, Modifier.fillMaxWidth(),
-        label = "NVIDIA — clé nvapi- (Cosmos3, vidéo 720p)", password = true)
+    Text("Quand le quota Hugging Face du jour est épuisé, JARVIS passe automatiquement au moteur suivant. Chaque moteur accepte plusieurs clés " +
+        "(un compte gratuit par clé) : quand une clé est à court de quota, la suivante prend le relais. Clés gratuites, sans carte bancaire.", color = HudDim, fontSize = 11.sp)
+    BlocClesVideo(store, "nvidia", "NVIDIA — Cosmos3 Nano (vidéo 720p)", "Compte gratuit NVIDIA Developer ; clé « nvapi-… ».",
+        "Créer une clé NVIDIA", "https://build.nvidia.com/settings/api-keys")
     if (store.nvidiaVideoKey.value.isBlank() && store.externalProviderKey("nvidia").isNotBlank())
         Text("✅ Ta clé NVIDIA des fournisseurs IA est déjà utilisée pour la vidéo.", color = HudText, fontSize = 11.sp)
-    HudTextField(store.modelscopeToken.value, { v -> runCatching { store.modelscopeToken.set(v.trim()) }; fr.dd.jarvis.ai.MoteursVideo.reprendre() }, Modifier.fillMaxWidth(),
-        label = "ModelScope — jeton ms- (Wan 2.2 5B, GPU gratuit d'Alibaba)", password = true)
-    HudTextField(store.zhipuVideoKey.value, { v -> runCatching { store.zhipuVideoKey.set(v.trim()) }; fr.dd.jarvis.ai.MoteursVideo.reprendre() }, Modifier.fillMaxWidth(),
-        label = "Zhipu — clé open.bigmodel.cn (CogVideoX-Flash)", password = true)
-    Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        HudButton("Clé NVIDIA") { ouvrir("https://build.nvidia.com/settings/api-keys") }
-        HudButton("Jeton ModelScope") { ouvrir("https://modelscope.cn/my/myaccesstoken") }
-        HudButton("Clé Zhipu") { ouvrir("https://open.bigmodel.cn/usercenter/apikeys") }
-    }
+    BlocClesVideo(store, "modelscope", "ModelScope — Wan 2.2 5B (GPU gratuit d'Alibaba)", "Compte ModelScope (connexion GitHub possible), relié à un compte Alibaba Cloud ; jeton « ms-… ».",
+        "Créer un jeton ModelScope", "https://modelscope.cn/my/myaccesstoken")
+    BlocClesVideo(store, "zhipu", "Zhipu — CogVideoX-Flash (gratuit, une vidéo à la fois)", "Compte open.bigmodel.cn (numéro de téléphone demandé) ; clé « identifiant.secret ».",
+        "Créer une clé Zhipu", "https://open.bigmodel.cn/usercenter/apikeys")
+    Spacer(Modifier.height(8.dp))
     Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         HudButton("État des moteurs") { etat = app?.let { fr.dd.jarvis.ai.MoteursVideo.etat(it) } ?: "" }
         HudButton("Remettre en service") { fr.dd.jarvis.ai.MoteursVideo.reprendre(); etat = app?.let { fr.dd.jarvis.ai.MoteursVideo.etat(it) } ?: "" }
     }
     if (etat.isNotBlank()) Text(etat, color = HudText, fontSize = 12.sp)
+}
+
+/** Clés d'un moteur vidéo : principale, autres comptes (fin de la clé, retrait), ajout, et le lien pour en créer une. */
+@Composable
+private fun BlocClesVideo(store: fr.dd.jarvis.data.Store, reserve: String, titre: String, info: String, libelleLien: String, lien: String) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val principale = store.clePrincipaleVideo(reserve) ?: return
+    val autres = store.clesVideoSupp[reserve].orEmpty()
+    var nouvelle by remember(reserve) { mutableStateOf("") }
+    var message by remember(reserve) { mutableStateOf("") }
+    Spacer(Modifier.height(10.dp))
+    Text(titre, color = HudText, fontSize = 13.sp)
+    Text(info, color = HudDim, fontSize = 11.sp)
+    HudTextField(principale.value, { v ->
+        message = runCatching { principale.set(v.trim()); "" }.getOrElse { "❌ ${it.message}" }
+        fr.dd.jarvis.ai.MoteursVideo.reprendre()
+    }, Modifier.fillMaxWidth(), label = "Clé principale", password = true)
+    principale.value.trim().takeIf { it.isNotBlank() }?.let { fr.dd.jarvis.ai.MoteursVideo.formatCle(reserve, it) }?.let { Text("⚠️ $it", color = HudText, fontSize = 11.sp) }
+    autres.forEachIndexed { i, c ->
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Compte ${i + 2} : …${c.takeLast(4)}", color = HudText, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            HudButton("Retirer") { runCatching { store.removeCleVideo(reserve, i) }; message = "" }
+        }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        HudTextField(nouvelle, { nouvelle = it.trim() }, Modifier.weight(1f), label = "Ajouter un autre compte", password = true)
+        HudButton("Ajouter", enabled = nouvelle.isNotBlank()) {
+            message = runCatching { store.addCleVideo(reserve, nouvelle) }.getOrElse { it.message }?.let { "❌ $it" }
+                ?: "✅ Clé ajoutée (${autres.size + 1} au total).".also { nouvelle = ""; fr.dd.jarvis.ai.MoteursVideo.reprendre() }
+        }
+    }
+    HudButton("🔑 $libelleLien") {
+        runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(lien)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    }
+    Text(lien, color = HudDim, fontSize = 10.sp)
+    if (message.isNotBlank()) Text(message, color = HudText, fontSize = 12.sp)
 }
 
 @Composable

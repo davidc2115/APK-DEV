@@ -14,15 +14,26 @@ class MoteursVideoTest {
 
     @Test fun ordreEtRelais() {
         // Tout est prêt : la plus belle animation d'abord.
-        assertEquals(listOf("wan14b", "ltx23", "cosmos", "wan5b", "ltxfast", "cogvideox"), MoteursVideo.aEssayer(tous, emptyMap(), 1_000, false).map { it.id })
+        assertEquals(listOf("wan14b", "ltx23", "cosmos", "wan5b", "ltxfast", "cogvideox"), MoteursVideo.aEssayer(tous, emptyMap(), 1_000).map { it.id })
         // Seulement Hugging Face configuré : ses trois Spaces.
-        assertEquals(listOf("wan14b", "ltx23", "ltxfast"), MoteursVideo.aEssayer(setOf(MoteursVideo.HF), emptyMap(), 1_000, false).map { it.id })
+        assertEquals(listOf("wan14b", "ltx23", "ltxfast"), MoteursVideo.aEssayer(setOf(MoteursVideo.HF), emptyMap(), 1_000).map { it.id })
         // Quota Hugging Face épuisé sur tous les comptes : les autres réserves prennent le relais.
-        assertEquals(listOf("cosmos", "wan5b", "cogvideox"), MoteursVideo.aEssayer(tous, emptyMap(), 1_000, true).map { it.id })
-        // Un Space en panne (lui seul) et la réserve NVIDIA à court de quota (jusqu'à 5 000).
-        val pauses = mapOf("wan14b" to 5_000L, "r:nvidia" to 5_000L)
-        assertEquals(listOf("ltx23", "wan5b", "ltxfast", "cogvideox"), MoteursVideo.aEssayer(tous, pauses, 1_000, false).map { it.id })
-        assertEquals(6, MoteursVideo.aEssayer(tous, pauses, 6_000, false).size)   // pauses terminées
+        assertEquals(listOf("cosmos", "wan5b", "cogvideox"), MoteursVideo.aEssayer(tous - MoteursVideo.HF, emptyMap(), 1_000).map { it.id })
+        // Un Space en panne (lui seul, jusqu'à 5 000) et plus aucune clé NVIDIA libre.
+        val pauses = mapOf("wan14b" to 5_000L)
+        assertEquals(listOf("ltx23", "wan5b", "ltxfast", "cogvideox"), MoteursVideo.aEssayer(tous - MoteursVideo.NVIDIA, pauses, 1_000).map { it.id })
+        assertEquals(6, MoteursVideo.aEssayer(tous, pauses, 6_000).size)   // panne terminée
+    }
+
+    @Test fun formatDesCles() {
+        assertNull(MoteursVideo.formatCle(MoteursVideo.NVIDIA, "nvapi-" + "a".repeat(40)))
+        assertTrue(MoteursVideo.formatCle(MoteursVideo.NVIDIA, "sk-" + "a".repeat(40))!!.contains("nvapi-"))
+        assertNull(MoteursVideo.formatCle(MoteursVideo.MODELSCOPE, "ms-" + "1".repeat(30)))
+        assertTrue(MoteursVideo.formatCle(MoteursVideo.MODELSCOPE, "x".repeat(30))!!.contains("ms-"))
+        assertNull(MoteursVideo.formatCle(MoteursVideo.ZHIPU, "a1b2c3d4e5f6a7b8.Xyz123Abc456"))
+        assertTrue(MoteursVideo.formatCle(MoteursVideo.ZHIPU, "a".repeat(30)) != null)
+        assertTrue(MoteursVideo.formatCle(MoteursVideo.NVIDIA, "nvapi-abc")!!.contains("incomplète"))
+        assertTrue(MoteursVideo.formatCle(MoteursVideo.NVIDIA, "nvapi-" + "a".repeat(20) + " b") != null)
     }
 
     @Test fun natureDesRefus() {
