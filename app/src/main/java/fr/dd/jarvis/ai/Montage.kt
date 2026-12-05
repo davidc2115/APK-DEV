@@ -611,7 +611,7 @@ object Montage {
         var animees = 0
         suspend fun animerImages() {
         if (aAnimer.isNotEmpty() && d.tiktok && modePlans != "stock") {
-            if (!MoteursVideo.disponible(app)) echecs += "animation IA des images : ajoute ton jeton Hugging Face gratuit (ou une clé NVIDIA, Modal, Kaggle) dans Réglages › IA › Images & vidéo pour de vraies images animées"
+            if (!MoteursVideo.disponible(app)) echecs += "animation IA des images : ajoute ton jeton Hugging Face gratuit (ou une clé NVIDIA, Kaggle) dans Réglages › IA › Images & vidéo pour de vraies images animées"
             else {
                 val limite = System.currentTimeMillis() + (if (avatar != null) 15 else 10) * 60_000L
                 for ((k, m) in aAnimer.withIndex()) {
@@ -1332,7 +1332,7 @@ object Montage {
     private suspend fun animerPlans(app: JarvisApp, sc: Histoire.Scenario, images: List<File?>, repliques: Map<Int, Pair<ShortArray, Int>>, travail: File,
                                     vertical: Boolean, echecs: MutableList<String>, progres: (String) -> Unit): Map<Int, ClipPlan> {
         if (!MoteursVideo.disponible(app)) {
-            echecs += "animation IA des plans : ajoute ton jeton Hugging Face gratuit (ou une clé NVIDIA, Modal, Kaggle) dans Réglages › IA › Images & vidéo pour que les personnages bougent vraiment"
+            echecs += "animation IA des plans : ajoute ton jeton Hugging Face gratuit (ou une clé NVIDIA, Kaggle) dans Réglages › IA › Images & vidéo pour que les personnages bougent vraiment"
             return emptyMap()
         }
         val out = HashMap<Int, ClipPlan>()

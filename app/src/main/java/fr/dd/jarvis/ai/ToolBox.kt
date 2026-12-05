@@ -852,7 +852,7 @@ class ToolBox(
                 !fr.dd.jarvis.ai.MoteursVideo.disponible(app) && !fr.dd.jarvis.ai.VideoProviderGen.disponible(app))
                 return ToolResult("❌ Aucun fournisseur vidéo configuré. Ajoute un token Hugging Face (gratuit) — ou une clé NVIDIA, BytePlus Dreamina — dans Réglages › IA › Images & vidéo.")
             if (nomImage.isNotBlank() && !fr.dd.jarvis.ai.ImageToVideoGen.disponible(app) && !fr.dd.jarvis.ai.MoteursVideo.disponible(app))
-                return ToolResult("❌ Pour animer une image, ajoute ton jeton Hugging Face gratuit (ou une clé NVIDIA, Modal, Kaggle) dans Réglages › IA › Images & vidéo.")
+                return ToolResult("❌ Pour animer une image, ajoute ton jeton Hugging Face gratuit (ou une clé NVIDIA, Kaggle) dans Réglages › IA › Images & vidéo.")
             val prompt = fr.dd.jarvis.ai.VideoGen.preparerPrompt(app, brief, duree, format, nomImage.isNotBlank())
             val (video, loc) = when {
                 nomImage.isNotBlank() -> {

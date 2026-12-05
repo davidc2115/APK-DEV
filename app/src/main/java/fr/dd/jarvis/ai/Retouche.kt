@@ -135,8 +135,7 @@ Si la demande déshabille quelqu'un, le rend sexuel, le fait ressembler à une p
      */
     fun lancer(app: JarvisApp, video: File?, demande: String, reprendre: Boolean = false): String {
         if (enCours()) return etat() + "\nAttends qu'elle soit finie (ou dis « annule la retouche »)."
-        if (!HfJetons.configure(app) && !MoteursVideo.configure(app, MoteursVideo.MODAL))
-            return "❌ La retouche utilise JoyAI sur Hugging Face (gratuit) ou sur ton compte Modal : ajoute ton jeton Hugging Face (ou une clé Modal) dans Réglages › IA › Images & vidéo."
+        if (!HfJetons.configure(app)) return "❌ La retouche utilise un service gratuit de Hugging Face : ajoute ton jeton gratuit dans Réglages › IA › Images & vidéo (huggingface.co/settings/tokens)."
         val etatPrecedent = File(dossierTravail(app), "etat.json").takeIf { it.isFile }?.let { runCatching { JSONObject(it.readText()) }.getOrNull() }
         if (reprendre && etatPrecedent == null) return "Aucune retouche à reprendre : envoie-moi la vidéo et dis ce qu'il faut changer."
         if (!reprendre && (video == null || !video.isFile)) return "🎬 Joins la vidéo à retoucher à la conversation (bouton +), puis redis-moi ce qu'il faut changer (« enlève la barbe de l'homme », « mets une robe rouge à la femme »…)."
@@ -221,45 +220,27 @@ Si la demande déshabille quelqu'un, le rend sexuel, le fait ressembler à une p
         val reference = File(dossier, "reference.jpg")
         val raisons = mutableListOf<String>()
         var quotaEpuise = false
-        // Relais : Hugging Face d'abord (Space JoyAI, quota gratuit), puis le même modèle sur tes comptes Modal.
-        var hfEpuise = !HfJetons.configure(app)
-        val modal = MoteursVideo.configure(app, MoteursVideo.MODAL)
-        var modalAppele = false
         for ((i, m) in morceaux.withIndex()) {
             kotlinx.coroutines.yield()   // annulation de la retouche
             val retouche = File(dossier, "retouche_$i.mp4")
             if (retouche.isFile && retouche.length() > 10_000) continue   // déjà fait (reprise)
             if (quotaEpuise) continue
-            progres("🎨 Retouche du morceau ${i + 1}/${morceaux.size} (JoyAI, ${if (hfEpuise) "Modal" else "Hugging Face"})…")
+            progres("🎨 Retouche du morceau ${i + 1}/${morceaux.size} (JoyAI, Hugging Face)…")
             val brut = File(dossier, "morceau_$i.mp4")
             if (!brut.isFile) exporter(app, Composition.Builder(listOf(EditedMediaItemSequence(listOf(
                 EditedMediaItem.Builder(MediaItem.Builder().setUri(Uri.fromFile(source)).setClippingConfiguration(
                     MediaItem.ClippingConfiguration.Builder().setStartPositionMs(m.debutMs).setEndPositionMs(m.envoiMs).build()).build())
                     .setRemoveAudio(true).setEffects(Effects(emptyList(), listOf(Presentation.createForWidthAndHeight(wEnvoi, hEnvoi, Presentation.LAYOUT_SCALE_TO_FIT)))).build()
             )))).build(), brut, 6_000_000)
-            var essai: Result<Any?> = if (hfEpuise) Result.failure(ApiException(429, "quota Hugging Face épuisé")) else runCatching {
+            val essai = runCatching {
                 withContext(Dispatchers.IO) {
                     HfJetons.avec(app) { tok -> retoucher(tok, brut, consigne, m.dureeMs / 1000.0, graine, reference.takeIf { it.isFile }, retouche) {
                         progres("🎨 Retouche du morceau ${i + 1}/${morceaux.size} : $it")
                     } }
                 }
             }
-            (essai.exceptionOrNull() as? kotlinx.coroutines.CancellationException)?.let { throw it }
-            if (essai.isFailure && (essai.exceptionOrNull() as? ApiException)?.code == 429) hfEpuise = true
-            // Quota Hugging Face épuisé : le même modèle sur Modal (premier appel : chargement de quelques minutes).
-            if (essai.isFailure && hfEpuise && modal) {
-                progres("🎨 Retouche du morceau ${i + 1}/${morceaux.size} (JoyAI sur Modal${if (!modalAppele) " : chargement du modèle, quelques minutes" else ""})…")
-                modalAppele = true
-                val surModal = runCatching {
-                    MoteursVideo.avecCles(app, MoteursVideo.MODAL) { cle ->
-                        ModalVideo.retoucher(cle, brut, consigne, m.dureeMs / 1000.0, graine, reference.takeIf { it.isFile }, retouche)
-                    }
-                }
-                (surModal.exceptionOrNull() as? kotlinx.coroutines.CancellationException)?.let { throw it }
-                // Modal indisponible aussi : la retouche se met en pause (jamais un morceau d'origine collé à la place).
-                essai = surModal.map { }.recoverCatching { e -> throw ApiException(429, "Modal : ${e.message?.take(160)}") }
-            }
             essai.exceptionOrNull()?.let { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 if (e is ApiException && e.code == 429) quotaEpuise = true
                 raisons += "morceau ${i + 1} : ${e.message?.take(160)}"
             }
@@ -269,9 +250,8 @@ Si la demande déshabille quelqu'un, le rend sexuel, le fait ressembler à une p
         val faits = morceaux.indices.count { File(dossier, "retouche_$it.mp4").let { f -> f.isFile && f.length() > 10_000 } }
         if (faits == 0) throw IllegalStateException(raisons.firstOrNull() ?: "aucun morceau n'a pu être retouché")
         if (quotaEpuise && faits < morceaux.size)
-            return "⏸️ Retouche arrêtée à $faits morceau${if (faits > 1) "x" else ""} sur ${morceaux.size} : quota GPU gratuit épuisé sur tes comptes Hugging Face" +
-                (if (modal) " et Modal indisponible" else " (ajoute une clé Modal pour continuer ailleurs : Réglages › IA › Images & vidéo)") +
-                " (${raisons.lastOrNull()?.substringAfter(" : ")?.take(140)}).\nDis « reprends la retouche » quand le quota sera revenu : je continuerai sans refaire ce qui est fait."
+            return "⏸️ Retouche arrêtée à $faits morceau${if (faits > 1) "x" else ""} sur ${morceaux.size} : quota GPU gratuit épuisé sur tes comptes Hugging Face " +
+                "(${raisons.lastOrNull()?.substringAfter(" : ")?.take(140)}).\nDis « reprends la retouche » quand le quota sera revenu : je continuerai sans refaire ce qui est fait."
         // Recollage : morceaux retouchés (l'original à la place d'un morceau raté), son d'origine.
         progres("🎞️ Recollage de la vidéo et du son d'origine…")
         val (w, h) = dimensions(inf.largeur, inf.hauteur, 1280)

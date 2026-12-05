@@ -23,7 +23,6 @@ import java.util.concurrent.TimeUnit
  *  - Hugging Face ZeroGPU (tes jetons hf_, à tour de rôle) : Wan 2.2 14B, LTX-2.3 et LTX Video Fast (Lightricks) — un
  *    même quota de GPU par compte, mais trois Spaces : si l'un est en panne, l'autre prend le relais ;
  *  - NVIDIA (build.nvidia.com, clé nvapi- gratuite) : Cosmos3 Nano, image → vidéo 720p ;
- *  - Modal (30 $ de GPU offerts par mois et par compte) : LTX-Video 13B distillé, déployé par l'action GitHub (voir [ModalVideo]) ;
  *  - Kaggle (≈ 30 h de GPU par semaine) : LTX-Video dans un notebook, LENT — par lots de plans (voir [Kaggle]).
  *
  * (ModelScope et Zhipu ont été retirés : inscription réservée en pratique aux numéros de téléphone chinois.)
@@ -40,14 +39,12 @@ object MoteursVideo {
 
     const val HF = "hf"
     const val NVIDIA = "nvidia"
-    const val MODAL = "modal"
     const val KAGGLE = "kaggle"
 
     val TOUS = listOf(
         Moteur("wan14b", "Wan 2.2 14B (Hugging Face)", HF),
         Moteur("ltx23", "LTX-2.3 (Hugging Face)", HF),
         Moteur("cosmos", "Cosmos3 Nano (NVIDIA)", NVIDIA),
-        Moteur("modal", "LTX-Video 13B (Modal)", MODAL),
         Moteur("ltxfast", "LTX Video Fast (Hugging Face)", HF),
         Moteur("kaggle", "LTX-Video (Kaggle, lent)", KAGGLE, lent = true),
     )
@@ -89,7 +86,6 @@ object MoteursVideo {
     /** Format d'une clé : message d'erreur, ou null si elle a la bonne forme. */
     fun formatCle(reserve: String, cle: String): String? = when {
         reserve == KAGGLE -> Kaggle.diagnostic(cle)
-        reserve == MODAL -> ModalVideo.diagnostic(cle)
         cle.length < 16 || cle.any { it.isWhitespace() } -> "Clé incomplète : copie-la en entier."
         reserve == NVIDIA && !cle.startsWith("nvapi-") -> "Une clé NVIDIA commence par « nvapi- » (build.nvidia.com › API Keys)."
         else -> null
@@ -147,7 +143,7 @@ object MoteursVideo {
         throw ApiException(e?.code ?: 429, (derniere?.message ?: "refus") + if (libres.size > 1) " (essayé sur tes ${libres.size} clés ${nomReserve(reserve)})" else "")
     }
 
-    internal fun nomReserve(reserve: String) = when (reserve) { HF -> "Hugging Face"; NVIDIA -> "NVIDIA"; MODAL -> "Modal"; KAGGLE -> "Kaggle"; else -> reserve }
+    internal fun nomReserve(reserve: String) = when (reserve) { HF -> "Hugging Face"; NVIDIA -> "NVIDIA"; KAGGLE -> "Kaggle"; else -> reserve }
 
     /** Que faire d'un refus : « quota » (toute la réserve en pause), « cle » (clé refusée), « contenu » (refus du contenu : moteur suivant), « panne ». */
     internal fun nature(code: Int, message: String): String = when {
@@ -163,7 +159,7 @@ object MoteursVideo {
     /** Durée de mise de côté d'une clé à court de quota. */
     internal fun pauseQuota(reserve: String, message: String): Long = when (reserve) {
         NVIDIA -> if (Regex("(?i)rate limit|too many|per minute").containsMatchIn(message)) 10 * 60_000L else 12 * 3_600_000L
-        MODAL, KAGGLE -> 24 * 3_600_000L   // crédits du mois / GPU de la semaine : nouvel essai le lendemain
+        KAGGLE -> 24 * 3_600_000L   // GPU de la semaine épuisé : nouvel essai le lendemain
         else -> 6 * 3_600_000L
     }
 
@@ -174,7 +170,7 @@ object MoteursVideo {
      * [suivi] reçoit le nom du moteur en cours. Échec de tous les moteurs : ApiException (429 si tout est à court de quota).
      */
     suspend fun animer(app: JarvisApp, image: File, prompt: String, secondes: Int, vertical: Boolean, suivi: (String) -> Unit = {}, lents: Boolean = true): ByteArray {
-        if (!disponible(app)) throw ApiException(401, "aucun moteur vidéo gratuit : ajoute ton jeton Hugging Face (ou une clé NVIDIA, Modal, Kaggle) " +
+        if (!disponible(app)) throw ApiException(401, "aucun moteur vidéo gratuit : ajoute ton jeton Hugging Face (ou une clé NVIDIA, Kaggle) " +
             "dans Réglages › IA › Images & vidéo")
         val raisons = mutableListOf<String>()
         var quotaPartout = true
@@ -217,7 +213,6 @@ object MoteursVideo {
         "ltx23" -> HfJetons.avec(app) { tok -> ltx23(tok, image, prompt, secondes, vertical) }
         "ltxfast" -> HfJetons.avec(app) { tok -> ltxFast(tok, image, prompt, secondes, vertical) }
         "cosmos" -> avecCles(app, NVIDIA) { cle -> cosmos(cle, image, prompt, secondes, vertical) }
-        "modal" -> avecCles(app, MODAL) { cle -> ModalVideo.animer(cle, image, prompt, secondes, vertical) }
         "kaggle" -> Kaggle.animerLot(app, listOf(Kaggle.Plan(0, image, prompt, secondes)), vertical)[0] ?: throw ApiException(500, "Kaggle n'a rendu aucun clip")
         else -> throw ApiException(0, "moteur inconnu")
     }
@@ -342,12 +337,9 @@ object MoteursVideo {
         }
     }
 
-    /** Vérification EN DIRECT des comptes Modal et Kaggle (clé acceptée, appli déployée, GPU restant). */
+    /** Vérification EN DIRECT des comptes Kaggle (clé acceptée, GPU restant). */
     suspend fun verifier(app: JarvisApp): String {
         val lignes = mutableListOf<String>()
-        cles(app, MODAL).forEachIndexed { k, c ->
-            lignes += "Modal, compte ${k + 1} : " + runCatching { ModalVideo.etat(c) }.getOrElse { "❌ ${it.message ?: it.javaClass.simpleName}" }
-        }
         cles(app, KAGGLE).forEachIndexed { k, c ->
             lignes += "Kaggle, compte ${k + 1} : " + runCatching { Kaggle.identifiants(c)?.let { Kaggle.etat(it) } ?: ("❌ " + (Kaggle.diagnostic(c) ?: "clé illisible")) }
                 .getOrElse { "❌ ${it.message ?: it.javaClass.simpleName}" }
@@ -355,10 +347,10 @@ object MoteursVideo {
         return lignes.joinToString("\n")
     }
 
-    /** La phrase demande l'état des moteurs vidéo ou un test des clés Kaggle / Modal (« teste mes clés Kaggle », « Modal marche ? »…). */
+    /** La phrase demande l'état des moteurs vidéo ou un test des clés Kaggle (« teste mes clés Kaggle », « Kaggle marche ? »…). */
     internal fun demandeEtat(texte: String): Boolean {
         val n = fr.dd.jarvis.societe.core.normaliser(texte)
-        val sujet = Regex("\\b(kaggle|modal|moteurs? (video|gratuits?)|cles? (video|kaggle|modal|des moteurs)|cosmos)\\b").containsMatchIn(n) ||
+        val sujet = Regex("\\b(kaggle|moteurs? (video|gratuits?)|cles? (video|kaggle|des moteurs)|cosmos)\\b").containsMatchIn(n) ||
             Regex("\\betat des moteurs\\b").containsMatchIn(n) || remiseEnService(texte)
         val verbe = Regex("\\b(teste[rsz]?|test|verifie[rsz]?|etat|marche(nt)?|fonctionne(nt)?|quota|restant(es)?|reste|statut|dispo(nible)?s?|valide[s]?)\\b").containsMatchIn(n)
         return sujet && verbe
@@ -368,14 +360,14 @@ object MoteursVideo {
     internal fun remiseEnService(texte: String): Boolean =
         Regex("\\bremet\\w* en service\\b.*\\bmoteurs?\\b").containsMatchIn(fr.dd.jarvis.societe.core.normaliser(texte))
 
-    /** Rapport complet pour le chat : version installée, état de chaque moteur, puis vérification en direct de Modal et Kaggle. */
+    /** Rapport complet pour le chat : version installée, état de chaque moteur, puis vérification en direct de Kaggle. */
     suspend fun rapport(app: JarvisApp, remettre: Boolean = false): String {
         if (remettre) reprendre()
         val version = runCatching { app.packageManager.getPackageInfo(app.packageName, 0).versionName }.getOrNull() ?: "?"
         val local = runCatching { etat(app) }.getOrElse { "❌ ${it.message ?: it.javaClass.simpleName}" }
-        val direct = if (configure(app, MODAL) || configure(app, KAGGLE))
+        val direct = if (configure(app, KAGGLE))
             withContext(Dispatchers.IO) { runCatching { verifier(app) }.getOrElse { "❌ ${it.message ?: it.javaClass.simpleName}" } }
-            else "Aucun compte Modal ni Kaggle enregistré (Réglages › IA › Médias › Vidéo IA)."
+            else "Aucun compte Kaggle enregistré (Réglages › IA › Médias › Vidéo IA)."
         return (if (remettre) "♻️ Moteurs vidéo remis en service.\n" else "") + "🎥 Moteurs vidéo — JARVIS $version\n\n$local\n\n🔎 Vérification en direct :\n$direct"
     }
 

@@ -777,7 +777,7 @@ fun SettingsScreen(app: JarvisApp, onAsk: (String) -> Unit = {}) {
         VoletReglages("ia", "medias", "Images", "images cloudflare workers generation dessin") {
             CfPanel(store, app)
         },
-        VoletReglages("ia", "medias", "Vidéo IA", "video fal wan generation animation nvidia cosmos ltx modal kaggle moteurs gratuits") {
+        VoletReglages("ia", "medias", "Vidéo IA", "video fal wan generation animation nvidia cosmos ltx kaggle moteurs gratuits") {
             PollinationsPanel(store)
         },
         VoletReglages("ia", "medias", "Ma voix (chansons)", "ma voix chanson chanter enregistrer micro seed vc musique ace step") {
@@ -2580,12 +2580,12 @@ private fun PollinationsPanel(store: fr.dd.jarvis.data.Store) {
         Text("https://huggingface.co/settings/tokens (jeton de type « Read »)", color = HudDim, fontSize = 10.sp)
         if (hfTest.isNotBlank()) Text(hfTest, color = if (!hfTest.contains("❌")) HudText else HudDim, fontSize = 12.sp)
         MoteursGratuits(store)
-        Text("Ordre vidéo : les moteurs gratuits ci-dessus (Hugging Face, NVIDIA, Modal, Kaggle), puis Gemini Omni si le projet dispose d’un quota vidéo, puis Dreamina. Dreamina peut facturer les générations. fal.ai reste disponible pour l’animation d’image.", color = HudDim, fontSize = 11.sp)
+        Text("Ordre vidéo : les moteurs gratuits ci-dessus (Hugging Face, NVIDIA, Kaggle), puis Gemini Omni si le projet dispose d’un quota vidéo, puis Dreamina. Dreamina peut facturer les générations. fal.ai reste disponible pour l’animation d’image.", color = HudDim, fontSize = 11.sp)
     }
 }
 
 /**
- * Autres moteurs vidéo GRATUITS (chacun sa réserve de quota, en plus de Hugging Face) : NVIDIA Cosmos3, Modal, Kaggle — plusieurs clés
+ * Autres moteurs vidéo GRATUITS (chacun sa réserve de quota, en plus de Hugging Face) : NVIDIA Cosmos3, Kaggle — plusieurs clés
  * (autres comptes, à tour de rôle), un lien pour créer chaque clé, et l'état de chaque moteur (prêt, quota épuisé, clé à ajouter).
  */
 @Composable
@@ -2601,14 +2601,6 @@ private fun MoteursGratuits(store: fr.dd.jarvis.data.Store) {
         "Créer une clé NVIDIA", "https://build.nvidia.com/settings/api-keys")
     if (store.nvidiaVideoKey.value.isBlank() && store.externalProviderKey("nvidia").isNotBlank())
         Text("✅ Ta clé NVIDIA des fournisseurs IA est déjà utilisée pour la vidéo.", color = HudText, fontSize = 11.sp)
-    BlocClesVideo(store, "modal", "Modal — LTX-Video 13B (30 \$ de GPU offerts par mois)",
-        "1) Compte gratuit sur modal.com (connexion GitHub). 2) Settings › API Tokens › New Token : ajoute « ak-…:as-… » dans le secret GitHub " +
-        "MODAL_TOKENS du dépôt APK-DEV (une ligne par compte), puis lance l'action « Déployer Modal » (bouton ci-dessous). 3) Settings › Proxy Tokens › " +
-        "New (autorise l'environnement « main » s'il le demande) : remplis ci-dessous le nom de ton espace et colle le jeton « wk-….ws-… ».",
-        "Créer le jeton d'accès Modal", "https://modal.com/settings/proxy-auth-tokens")
-    HudButton("🚀 Déployer Modal (GitHub)") {
-        runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/davidc2115/APK-DEV/actions/workflows/modal.yml")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
-    }
     BlocClesVideo(store, "kaggle", "Kaggle — LTX-Video (≈ 30 h de GPU par semaine, lent)",
         "Compte gratuit kaggle.com, numéro de téléphone vérifié (Settings › Phone verification : obligatoire pour le GPU). Settings › API › " +
         "Generate New Token : colle ici le jeton « KGAT_… » tel quel (ou le contenu d'un ancien kaggle.json). Kaggle anime les plans restants " +
@@ -2618,7 +2610,7 @@ private fun MoteursGratuits(store: fr.dd.jarvis.data.Store) {
     val portee = androidx.compose.runtime.rememberCoroutineScope()
     var verif by remember { mutableStateOf("") }
     var verifEnCours by remember { mutableStateOf(false) }
-    // État local (quotas, pannes) tout de suite, puis vérification en direct de Modal et Kaggle (clé acceptée, GPU restant).
+    // État local (quotas, pannes) tout de suite, puis vérification en direct de Kaggle (clé acceptée, GPU restant).
     fun montrer() {
         // Retour visible quoi qu'il arrive (le résultat s'affiche AU-DESSUS des boutons, là où tu regardes).
         runCatching { android.widget.Toast.makeText(ctx.applicationContext, "🔎 État des moteurs vidéo…", android.widget.Toast.LENGTH_SHORT).show() }
@@ -2627,8 +2619,8 @@ private fun MoteursGratuits(store: fr.dd.jarvis.data.Store) {
         etat = "État à $horodatage (JARVIS $version) :\n" + (app?.let { a -> runCatching { fr.dd.jarvis.ai.MoteursVideo.etat(a) }
             .getOrElse { "❌ État illisible : ${it.message ?: it.javaClass.simpleName}" } } ?: "❌ application indisponible")
         val a = app ?: return
-        if (!fr.dd.jarvis.ai.MoteursVideo.configure(a, fr.dd.jarvis.ai.MoteursVideo.MODAL) && !fr.dd.jarvis.ai.MoteursVideo.configure(a, fr.dd.jarvis.ai.MoteursVideo.KAGGLE)) { verif = ""; return }
-        verif = "⏳ Vérification en direct de Modal et Kaggle…"; verifEnCours = true
+        if (!fr.dd.jarvis.ai.MoteursVideo.configure(a, fr.dd.jarvis.ai.MoteursVideo.KAGGLE)) { verif = ""; return }
+        verif = "⏳ Vérification en direct de Kaggle…"; verifEnCours = true
         portee.launch {
             verif = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 runCatching { fr.dd.jarvis.ai.MoteursVideo.verifier(a) }.getOrElse { "❌ Vérification impossible : ${it.message ?: it.javaClass.simpleName}" }
@@ -2639,7 +2631,7 @@ private fun MoteursGratuits(store: fr.dd.jarvis.data.Store) {
     if (etat.isNotBlank()) Text(etat, color = HudText, fontSize = 12.sp)
     if (verif.isNotBlank()) Text(verif, color = HudText, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp, bottom = 4.dp))
     // Même chemin que les liens de ce bloc (qui marchent) : JARVIS s'ouvre sur le chat avec la demande, et le rapport
-    // complet (version, état de chaque moteur, vérification en direct de Modal et Kaggle) arrive dans la conversation.
+    // complet (version, état de chaque moteur, vérification en direct de Kaggle) arrive dans la conversation.
     fun demander(phrase: String) {
         runCatching { montrer() }
         runCatching {
@@ -2647,10 +2639,10 @@ private fun MoteursGratuits(store: fr.dd.jarvis.data.Store) {
                 .addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP or android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
         }
     }
-    HudButton("État des moteurs", Modifier.fillMaxWidth(), filled = true) { demander("teste mes clés Kaggle et Modal") }
+    HudButton("État des moteurs", Modifier.fillMaxWidth(), filled = true) { demander("teste mes clés Kaggle") }
     Spacer(Modifier.height(6.dp))
     HudButton("Remettre en service", Modifier.fillMaxWidth()) { demander("remets en service les moteurs vidéo") }
-    Text("Le rapport s'affiche dans le chat (ou demande-le : « teste mes clés Kaggle et Modal »).", color = HudDim, fontSize = 10.sp)
+    Text("Le rapport s'affiche dans le chat (ou demande-le : « teste mes clés Kaggle »).", color = HudDim, fontSize = 10.sp)
 }
 
 /** Clés d'un moteur vidéo : principale, autres comptes (fin de la clé, retrait), ajout, et le lien pour en créer une. */
@@ -2664,24 +2656,6 @@ private fun BlocClesVideo(store: fr.dd.jarvis.data.Store, reserve: String, titre
     Spacer(Modifier.height(10.dp))
     Text(titre, color = HudText, fontSize = 13.sp)
     Text(info, color = HudDim, fontSize = 11.sp)
-    if (reserve == "modal") {
-        // Modal affiche le jeton d'un seul bloc (wk-….ws-…) sans le nom de l'espace : deux cases, assemblées par JARVIS.
-        var espace by remember { mutableStateOf("") }
-        var jeton by remember { mutableStateOf("") }
-        HudTextField(espace, { espace = it.trim() }, Modifier.fillMaxWidth(), label = "Nom de ton espace Modal (en haut à gauche sur modal.com)")
-        HudTextField(jeton, { jeton = it.trim() }, Modifier.fillMaxWidth(), label = "Proxy Token (wk-….ws-…, ou wk-… puis ws-…)", password = true)
-        val assemblee = "$espace $jeton".trim()
-        if (espace.isNotBlank() && jeton.isNotBlank()) fr.dd.jarvis.ai.MoteursVideo.formatCle(reserve, assemblee)?.let { Text("⚠️ $it", color = HudText, fontSize = 11.sp) }
-        HudButton(if (principale.value.isBlank()) "Enregistrer ce compte Modal" else "Ajouter ce compte Modal",
-            enabled = espace.isNotBlank() && jeton.isNotBlank() && fr.dd.jarvis.ai.MoteursVideo.formatCle(reserve, assemblee) == null) {
-            message = runCatching {
-                if (principale.value.isBlank()) { principale.set(assemblee); null } else store.addCleVideo(reserve, assemblee)
-            }.getOrElse { it.message }?.let { "❌ $it" }
-                ?: ("✅ Compte Modal enregistré : " + (fr.dd.jarvis.ai.ModalVideo.acces(assemblee)?.url ?: "")).also {
-                    espace = ""; jeton = ""; fr.dd.jarvis.ai.MoteursVideo.reprendre() }
-        }
-        Text("Ou tout dans une seule case :", color = HudDim, fontSize = 11.sp)
-    }
     HudTextField(principale.value, { v ->
         message = runCatching { principale.set(v.trim()); "" }.getOrElse { "❌ ${it.message}" }
         fr.dd.jarvis.ai.MoteursVideo.reprendre()

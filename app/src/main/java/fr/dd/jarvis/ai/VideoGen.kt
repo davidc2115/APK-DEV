@@ -91,7 +91,7 @@ object VideoGen {
                                     lents: Boolean = true): ByteArray {
         // Génération vidéo GRATUITE : Hugging Face, NVIDIA (voir MoteursVideo). Aucun appel fal.ai n'est effectué.
         if (!MoteursVideo.disponible(app)) throw ApiException(401,
-            "Aucun moteur vidéo gratuit : ajoute ton jeton Hugging Face (huggingface.co/settings/tokens) — ou une clé NVIDIA, Modal ou Kaggle — dans Réglages › IA › Images & vidéo.")
+            "Aucun moteur vidéo gratuit : ajoute ton jeton Hugging Face (huggingface.co/settings/tokens) — ou une clé NVIDIA ou Kaggle — dans Réglages › IA › Images & vidéo.")
         // Le service anime une IMAGE : sans image fournie, JARVIS en crée une d'abord (Cloudflare ou Hugging Face, gratuits), au bon format.
         val depart = image ?: runCatching {
             ImageGen.generate(app, "$prompt, ${if (vertical) "vertical portrait 9:16" else "horizontal 16:9"} composition, cinematic, highly detailed, no text",

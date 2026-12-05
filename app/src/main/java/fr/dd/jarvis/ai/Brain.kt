@@ -659,7 +659,7 @@ class Brain(
         // par JARVIS, même en mode « Hermès pour tout ». Hermès ne connaît ni la bible d'une série ni la vidéo à retoucher :
         // il refaisait une vidéo ordinaire (personnages humains au lieu de ceux de la série).
         if (reflexes && !multi) {
-            // « Teste mes clés Kaggle / Modal », « état des moteurs vidéo » : vérification en direct, sans passer par l'IA.
+            // « Teste mes clés Kaggle », « état des moteurs vidéo » : vérification en direct, sans passer par l'IA.
             if (MoteursVideo.demandeEtat(texteUser)) { onStatus("🔎 Vérification des moteurs vidéo…"); return reflexe(MoteursVideo.rapport(app, MoteursVideo.remiseEnService(texteUser))) }
             retoucheDirecte(texteUser)?.let { return reflexe(it) }
             serieDirecte(texteUser, onStatus)?.let { return reflexe(it) }
