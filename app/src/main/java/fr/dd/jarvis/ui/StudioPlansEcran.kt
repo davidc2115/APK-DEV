@@ -57,6 +57,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
+/** Navigateur d'ordinateur annoncé au site (sa version complète, pas « télécharge l'appli »). */
+private const val AGENT_ORDINATEUR = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
 /** Google Flow : ouvert dans Chrome (Google refuse sa connexion dans les applis). */
 private const val FLOW = "https://flow.google.com/"
 /** Kling : ouvert DANS JARVIS (connexion par e-mail), le clip téléchargé arrive tout seul dans le plan. */
@@ -161,8 +164,10 @@ fun StudioPlansEcran(app: JarvisApp, onFermer: () -> Unit) {
                                     copier(i)
                                     ProjetsVideo.attendre(projet.id, i)
                                     val enGalerie = projet.images[i]?.let { rangerImage(ctx, it, "plan_${i + 1}") } == true
-                                    message = "📋 Consigne du plan ${i + 1} copiée" + (if (enGalerie) ", image dans ta galerie (JARVIS)" else "") +
-                                        ". Dans Flow : « Images vers vidéo », colle la consigne, puis télécharge le clip et partage-le vers JARVIS."
+                                    message = "📋 Consigne du plan ${i + 1} copiée" + (if (enGalerie) ", image rangée dans ta galerie (album JARVIS)" else "") +
+                                        ". C'est toi qui lances la génération dans Flow : connecte-toi avec ton compte Google › nouveau projet › mode image vers vidéo " +
+                                        "(« Frames to Video ») › ajoute l'image du plan › colle la consigne › Générer. Une fois prête : Télécharger, puis Partager › JARVIS " +
+                                        "(elle va dans le plan ${i + 1}). Flow s'affiche mal ? Menu ⋮ de Chrome › « Version pour ordinateur »."
                                     runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(FLOW)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                                 }
                                 HudButton("📋 Consigne") { copier(i); message = "📋 Consigne du plan ${i + 1} copiée." }
@@ -228,7 +233,11 @@ private fun SiteVideo(app: JarvisApp, url: String, projet: ProjetsVideo.Projet, 
     var web by remember { mutableStateOf<WebView?>(null) }
     var demandeFichier by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
     var parametres by remember { mutableStateOf<WebChromeClient.FileChooserParams?>(null) }
-    var etat by remember { mutableStateOf("Consigne copiée : colle-la dans Kling (image vers vidéo). Télécharge le clip terminé : il arrive dans le plan ${i + 1}.") }
+    var etat by remember { mutableStateOf("C'est toi qui lances la génération sur Kling : 1) connecte-toi (e-mail) ; 2) « Image to Video » ; 3) ajoute l'image " +
+        "(JARVIS propose celle du plan ${i + 1}) ; 4) colle la consigne (déjà copiée, bouton 📋) ; 5) « Generate » ; 6) une fois prête, « Download » : " +
+        "elle arrive toute seule dans le plan. Page incomplète ou « télécharge l'appli » : touche 🖥️ (version ordinateur).") }
+    // Version ordinateur du site : la version mobile de Kling renvoie souvent vers son appli au lieu de l'éditeur.
+    var ordinateur by remember { mutableStateOf(ctx.getSharedPreferences("studio_plans", android.content.Context.MODE_PRIVATE).getBoolean("ordinateur", true)) }
     val prompt = ProjetsVideo.prompt(projet.scenario.plans[i])
     LaunchedEffect(Unit) { presse.setText(AnnotatedString(prompt)) }
     BackHandler { if (web?.canGoBack() == true) web?.goBack() else onFermer("") }
@@ -276,7 +285,13 @@ private fun SiteVideo(app: JarvisApp, url: String, projet: ProjetsVideo.Projet, 
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             HudButton("← Studio") { onFermer("") }
             Text("Kling · plan ${i + 1}", color = accent, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            HudButton("📋") { presse.setText(AnnotatedString(prompt)); etat = "📋 Consigne copiée." }
+            HudButton("📋") { presse.setText(AnnotatedString(prompt)); etat = "📋 Consigne copiée : colle-la dans le champ de texte de Kling (appui long › Coller)." }
+            HudButton(if (ordinateur) "🖥️ ✓" else "🖥️") {
+                ordinateur = !ordinateur
+                ctx.getSharedPreferences("studio_plans", android.content.Context.MODE_PRIVATE).edit().putBoolean("ordinateur", ordinateur).apply()
+                web?.let { w -> w.settings.userAgentString = if (ordinateur) AGENT_ORDINATEUR else null; w.reload() }
+                etat = if (ordinateur) "🖥️ Version ordinateur du site (zoome avec deux doigts)." else "📱 Version mobile du site."
+            }
         }
         Text(etat, color = HudDim, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 10.dp))
         AndroidView(modifier = Modifier.fillMaxSize().padding(top = 4.dp), factory = { c ->
@@ -286,6 +301,13 @@ private fun SiteVideo(app: JarvisApp, url: String, projet: ProjetsVideo.Projet, 
                 settings.mediaPlaybackRequiresUserGesture = false
                 settings.loadWithOverviewMode = true
                 settings.useWideViewPort = true
+                settings.databaseEnabled = true
+                settings.builtInZoomControls = true
+                settings.displayZoomControls = false
+                // Fenêtres ouvertes par le site (connexion, aperçu) : dans la même vue, au lieu d'être bloquées.
+                settings.javaScriptCanOpenWindowsAutomatically = true
+                settings.setSupportMultipleWindows(false)
+                if (ordinateur) settings.userAgentString = AGENT_ORDINATEUR
                 CookieManager.getInstance().setAcceptCookie(true)
                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                 webViewClient = WebViewClient()
