@@ -777,7 +777,7 @@ fun SettingsScreen(app: JarvisApp, onAsk: (String) -> Unit = {}) {
         VoletReglages("ia", "medias", "Images", "images cloudflare workers generation dessin") {
             CfPanel(store, app)
         },
-        VoletReglages("ia", "medias", "Vidéo IA", "video fal wan generation animation nvidia cosmos modelscope zhipu cogvideox ltx moteurs gratuits") {
+        VoletReglages("ia", "medias", "Vidéo IA", "video fal wan generation animation nvidia cosmos ltx moteurs gratuits") {
             PollinationsPanel(store)
         },
         VoletReglages("ia", "medias", "Ma voix (chansons)", "ma voix chanson chanter enregistrer micro seed vc musique ace step") {
@@ -2573,14 +2573,13 @@ private fun PollinationsPanel(store: fr.dd.jarvis.data.Store) {
         Text("https://huggingface.co/settings/tokens (jeton de type « Read »)", color = HudDim, fontSize = 10.sp)
         if (hfTest.isNotBlank()) Text(hfTest, color = if (!hfTest.contains("❌")) HudText else HudDim, fontSize = 12.sp)
         MoteursGratuits(store)
-        Text("Ordre vidéo : les moteurs gratuits ci-dessus (Hugging Face, NVIDIA, ModelScope, Zhipu), puis Gemini Omni si le projet dispose d’un quota vidéo, puis Dreamina. Dreamina peut facturer les générations. fal.ai reste disponible pour l’animation d’image.", color = HudDim, fontSize = 11.sp)
+        Text("Ordre vidéo : les moteurs gratuits ci-dessus (Hugging Face, NVIDIA), puis Gemini Omni si le projet dispose d’un quota vidéo, puis Dreamina. Dreamina peut facturer les générations. fal.ai reste disponible pour l’animation d’image.", color = HudDim, fontSize = 11.sp)
     }
 }
 
 /**
- * Autres moteurs vidéo GRATUITS (chacun sa réserve de quota, en plus de Hugging Face) : NVIDIA Cosmos3, ModelScope
- * Wan 2.2 5B, Zhipu CogVideoX-Flash — plusieurs clés par moteur (autres comptes, à tour de rôle), un lien pour créer
- * chaque clé, et l'état de chaque moteur (prêt, quota épuisé, clé à ajouter).
+ * Autre moteur vidéo GRATUIT (sa propre réserve de quota, en plus de Hugging Face) : NVIDIA Cosmos3 — plusieurs clés
+ * (autres comptes, à tour de rôle), un lien pour créer chaque clé, et l'état de chaque moteur (prêt, quota épuisé, clé à ajouter).
  */
 @Composable
 private fun MoteursGratuits(store: fr.dd.jarvis.data.Store) {
@@ -2588,17 +2587,13 @@ private fun MoteursGratuits(store: fr.dd.jarvis.data.Store) {
     val app = ctx.applicationContext as? fr.dd.jarvis.JarvisApp
     var etat by remember { mutableStateOf("") }
     Spacer(Modifier.height(12.dp))
-    Text("Autres moteurs vidéo gratuits (quota séparé de Hugging Face)", color = HudText, fontSize = 13.sp)
+    Text("Autre moteur vidéo gratuit (quota séparé de Hugging Face)", color = HudText, fontSize = 13.sp)
     Text("Quand le quota Hugging Face du jour est épuisé, JARVIS passe automatiquement au moteur suivant. Chaque moteur accepte plusieurs clés " +
         "(un compte gratuit par clé) : quand une clé est à court de quota, la suivante prend le relais. Clés gratuites, sans carte bancaire.", color = HudDim, fontSize = 11.sp)
     BlocClesVideo(store, "nvidia", "NVIDIA — Cosmos3 Nano (vidéo 720p)", "Compte gratuit NVIDIA Developer ; clé « nvapi-… ».",
         "Créer une clé NVIDIA", "https://build.nvidia.com/settings/api-keys")
     if (store.nvidiaVideoKey.value.isBlank() && store.externalProviderKey("nvidia").isNotBlank())
         Text("✅ Ta clé NVIDIA des fournisseurs IA est déjà utilisée pour la vidéo.", color = HudText, fontSize = 11.sp)
-    BlocClesVideo(store, "modelscope", "ModelScope — Wan 2.2 5B (GPU gratuit d'Alibaba)", "Site chinois (sans version française) : compte ModelScope relié à un compte Alibaba Cloud, souvent avec un numéro de téléphone chinois. Jeton « ms-… ».",
-        "Créer un jeton ModelScope", "https://modelscope.cn/my/myaccesstoken")
-    BlocClesVideo(store, "zhipu", "Zhipu — CogVideoX-Flash (gratuit, une vidéo à la fois)", "Site chinois (sans version française) : compte open.bigmodel.cn, numéro de téléphone souvent chinois exigé. Clé « identifiant.secret ».",
-        "Créer une clé Zhipu", "https://open.bigmodel.cn/usercenter/apikeys")
     Spacer(Modifier.height(8.dp))
     Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         HudButton("État des moteurs") { etat = app?.let { fr.dd.jarvis.ai.MoteursVideo.etat(it) } ?: "" }

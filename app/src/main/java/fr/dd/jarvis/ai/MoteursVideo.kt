@@ -22,9 +22,9 @@ import java.util.concurrent.TimeUnit
  * Plusieurs réserves de quota indépendantes, chacune gratuite avec sa limite :
  *  - Hugging Face ZeroGPU (tes jetons hf_, à tour de rôle) : Wan 2.2 14B, LTX-2.3 et LTX Video Fast (Lightricks) — un
  *    même quota de GPU par compte, mais trois Spaces : si l'un est en panne, l'autre prend le relais ;
- *  - NVIDIA (build.nvidia.com, clé nvapi- gratuite) : Cosmos3 Nano, image → vidéo 720p ;
- *  - ModelScope (Alibaba, jeton ms- gratuit) : le Studio officiel Wan 2.2 5B, sur le GPU gratuit de ModelScope ;
- *  - Zhipu (open.bigmodel.cn, clé gratuite) : CogVideoX-Flash, gratuit sans limite de nombre (une vidéo à la fois).
+ *  - NVIDIA (build.nvidia.com, clé nvapi- gratuite) : Cosmos3 Nano, image → vidéo 720p.
+ *
+ * (ModelScope et Zhipu ont été retirés : inscription réservée en pratique aux numéros de téléphone chinois.)
  *
  * Chaque réserve accepte PLUSIEURS clés (autres comptes gratuits), utilisées à tour de rôle comme les jetons Hugging Face :
  * une clé à court de quota (ou refusée) est mise de côté, la suivante prend le relais.
@@ -37,24 +37,18 @@ object MoteursVideo {
 
     const val HF = "hf"
     const val NVIDIA = "nvidia"
-    const val MODELSCOPE = "modelscope"
-    const val ZHIPU = "zhipu"
 
     val TOUS = listOf(
         Moteur("wan14b", "Wan 2.2 14B (Hugging Face)", HF),
         Moteur("ltx23", "LTX-2.3 (Hugging Face)", HF),
         Moteur("cosmos", "Cosmos3 Nano (NVIDIA)", NVIDIA),
-        Moteur("wan5b", "Wan 2.2 5B (ModelScope)", MODELSCOPE),
         Moteur("ltxfast", "LTX Video Fast (Hugging Face)", HF),
-        Moteur("cogvideox", "CogVideoX-Flash (Zhipu)", ZHIPU),
     )
 
     private const val LTX23 = "https://lightricks-ltx-2-3.hf.space"
     private const val LTXFAST = "https://lightricks-ltx-video-distilled.hf.space"
-    private const val MS_WAN5B = "https://studio-wan-ai-wan-2-2-5b.api-inference.modelscope.net"
     private const val COSMOS = "https://ai.api.nvidia.com/v1/cosmos/nvidia/cosmos3-nano"
     private const val NVCF_STATUT = "https://api.nvcf.nvidia.com/v2/nvcf/pexec/status/"
-    private const val ZHIPU_API = "https://open.bigmodel.cn/api/paas/v4"
 
     private val http = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(330, TimeUnit.SECONDS)
         .callTimeout(360, TimeUnit.SECONDS).build()
@@ -89,8 +83,6 @@ object MoteursVideo {
     fun formatCle(reserve: String, cle: String): String? = when {
         cle.length < 16 || cle.any { it.isWhitespace() } -> "Clé incomplète : copie-la en entier."
         reserve == NVIDIA && !cle.startsWith("nvapi-") -> "Une clé NVIDIA commence par « nvapi- » (build.nvidia.com › API Keys)."
-        reserve == MODELSCOPE && !cle.startsWith("ms-") -> "Un jeton ModelScope commence par « ms- » (modelscope.cn › Access Token)."
-        reserve == ZHIPU && !cle.contains('.') -> "Une clé Zhipu a la forme « identifiant.secret » (open.bigmodel.cn › API Keys)."
         else -> null
     }
 
@@ -136,7 +128,7 @@ object MoteursVideo {
         throw ApiException(e?.code ?: 429, (derniere?.message ?: "refus") + if (libres.size > 1) " (essayé sur tes ${libres.size} clés ${nomReserve(reserve)})" else "")
     }
 
-    internal fun nomReserve(reserve: String) = when (reserve) { HF -> "Hugging Face"; NVIDIA -> "NVIDIA"; MODELSCOPE -> "ModelScope"; ZHIPU -> "Zhipu"; else -> reserve }
+    internal fun nomReserve(reserve: String) = when (reserve) { HF -> "Hugging Face"; NVIDIA -> "NVIDIA"; else -> reserve }
 
     /** Que faire d'un refus : « quota » (toute la réserve en pause), « cle » (clé refusée), « contenu » (refus du contenu : moteur suivant), « panne ». */
     internal fun nature(code: Int, message: String): String = when {
@@ -151,7 +143,6 @@ object MoteursVideo {
 
     /** Durée de mise de côté d'une clé à court de quota. */
     internal fun pauseQuota(reserve: String, message: String): Long = when (reserve) {
-        ZHIPU -> if (Regex("(?i)并发|concurren").containsMatchIn(message)) 3 * 60_000L else 30 * 60_000L   // une vidéo à la fois
         NVIDIA -> if (Regex("(?i)rate limit|too many|per minute").containsMatchIn(message)) 10 * 60_000L else 12 * 3_600_000L
         else -> 6 * 3_600_000L
     }
@@ -163,7 +154,7 @@ object MoteursVideo {
      * [suivi] reçoit le nom du moteur en cours. Échec de tous les moteurs : ApiException (429 si tout est à court de quota).
      */
     suspend fun animer(app: JarvisApp, image: File, prompt: String, secondes: Int, vertical: Boolean, suivi: (String) -> Unit = {}): ByteArray {
-        if (!disponible(app)) throw ApiException(401, "aucun moteur vidéo gratuit : ajoute ton jeton Hugging Face (ou une clé NVIDIA, ModelScope ou Zhipu) " +
+        if (!disponible(app)) throw ApiException(401, "aucun moteur vidéo gratuit : ajoute ton jeton Hugging Face (ou une clé NVIDIA) " +
             "dans Réglages › IA › Images & vidéo")
         val raisons = mutableListOf<String>()
         var quotaPartout = true
@@ -206,8 +197,6 @@ object MoteursVideo {
         "ltx23" -> HfJetons.avec(app) { tok -> ltx23(tok, image, prompt, secondes, vertical) }
         "ltxfast" -> HfJetons.avec(app) { tok -> ltxFast(tok, image, prompt, secondes, vertical) }
         "cosmos" -> avecCles(app, NVIDIA) { cle -> cosmos(cle, image, prompt, secondes, vertical) }
-        "wan5b" -> avecCles(app, MODELSCOPE) { cle -> wan5b(cle, image, prompt, secondes, vertical) }
-        "cogvideox" -> avecCles(app, ZHIPU) { cle -> cogvideox(cle, image, prompt, secondes, vertical) }
         else -> throw ApiException(0, "moteur inconnu")
     }
 
@@ -247,21 +236,6 @@ object MoteursVideo {
             "height_ui" to h, "width_ui" to w, "mode" to "image-to-video", "duration_ui" to secondes.toDouble().coerceIn(1.0, 8.0),
             "randomize_seed" to true, "improve_texture_flag" to true), obligatoires = setOf("prompt", "input_image_filepath"))
         return Gradio.telecharger(videoDe(LTXFAST, Gradio.appeler(LTXFAST, "image_to_video", data, token)), token)
-    }
-
-    // ---- ModelScope : Studio officiel Wan 2.2 5B (GPU gratuit d'Alibaba)
-
-    private fun wan5b(token: String, image: File, prompt: String, secondes: Int, vertical: Boolean): ByteArray {
-        val info = runCatching { Gradio.info(MS_WAN5B, token) }.getOrElse { e ->
-            if (e is ApiException && (e.code == 401 || e.code == 403)) throw ApiException(401, "jeton ModelScope refusé (vérifie-le dans Réglages › IA › Images & vidéo)")
-            throw e
-        }
-        val point = listOf("generate_video", "predict").firstOrNull { Gradio.parametres(info, it) != null }
-            ?: throw ApiException(500, "le Studio Wan 2.2 de ModelScope a changé d'interface")
-        val params = Gradio.parametres(info, point)!!
-        val data = Gradio.donnees(params, mapOf("#0" to Gradio.envoyer(MS_WAN5B, token, image, mime(image)), "#1" to prompt.take(800),
-            "#2" to if (vertical) "704*1280" else "1280*704", "#3" to secondes.toDouble().coerceIn(1.0, 5.0)), obligatoires = setOf("#0", "#1", "#2", "#3"))
-        return Gradio.telecharger(videoDe(MS_WAN5B, Gradio.appeler(MS_WAN5B, point, data, token)), token)
     }
 
     // ---- NVIDIA : Cosmos3 Nano (image → vidéo 720p, 24 i/s)
@@ -304,45 +278,6 @@ object MoteursVideo {
             // Le mode image → vidéo refuse peut-être le texte : un essai sans lui.
             if (e.code == 422 && Regex("(?i)prompt").containsMatchIn(e.message.orEmpty())) envoyer(false) else throw e
         }
-    }
-
-    // ---- Zhipu : CogVideoX-Flash (gratuit, une vidéo à la fois)
-
-    internal fun corpsZhipu(imageB64: String, prompt: String, vertical: Boolean): JSONObject =
-        JSONObject().put("model", "cogvideox-flash").put("prompt", prompt.take(500)).put("image_url", imageB64).put("quality", "quality")
-            .put("with_audio", false).put("size", if (vertical) "1080x1920" else "1920x1080").put("fps", 30).put("duration", 5)
-
-    /** Lien de la vidéo terminée dans une réponse « async-result » de Zhipu ; null tant qu'elle n'est pas prête. */
-    internal fun lienZhipu(reponse: JSONObject): String? {
-        val statut = reponse.optString("task_status").uppercase()
-        if (statut == "FAIL") throw ApiException(500, "Zhipu : génération échouée")
-        if (statut != "SUCCESS") return null
-        return reponse.optJSONArray("video_result")?.optJSONObject(0)?.optString("url")?.takeIf { it.startsWith("https://") }
-            ?: throw ApiException(500, "Zhipu : vidéo terminée mais sans lien")
-    }
-
-    private suspend fun cogvideox(cle: String, image: File, prompt: String, secondes: Int, vertical: Boolean): ByteArray {
-        val b64 = java.util.Base64.getEncoder().encodeToString(jpegReduit(image, 1280))
-        val req = Request.Builder().url("$ZHIPU_API/videos/generations").header("Authorization", "Bearer $cle")
-            .post(corpsZhipu(b64, prompt, vertical).toString().toRequestBody(JSON)).build()
-        val (code, corps) = withContext(Dispatchers.IO) { http.newCall(req).execute().use { r -> r.code to r.body?.string().orEmpty() } }
-        if (code !in 200..299) throw ApiException(code, "Zhipu CogVideoX (${code}) : ${erreurJson(corps).take(200)}")
-        val id = runCatching { JSONObject(corps).optString("id") }.getOrDefault("").ifBlank { throw ApiException(500, "Zhipu : réponse inattendue") }
-        val limite = System.currentTimeMillis() + 8 * 60_000L
-        while (System.currentTimeMillis() < limite) {
-            delay(6_000)
-            val s = Request.Builder().url("$ZHIPU_API/async-result/$id").header("Authorization", "Bearer $cle").build()
-            val (c2, b2) = withContext(Dispatchers.IO) { http.newCall(s).execute().use { r -> r.code to r.body?.string().orEmpty() } }
-            if (c2 !in 200..299) throw ApiException(c2, "Zhipu CogVideoX (${c2}) : ${erreurJson(b2).take(200)}")
-            val lien = lienZhipu(JSONObject(b2)) ?: continue
-            return withContext(Dispatchers.IO) {
-                http.newCall(Request.Builder().url(lien).build()).execute().use { r ->
-                    if (!r.isSuccessful) throw ApiException(r.code, "Zhipu : téléchargement refusé (${r.code})")
-                    r.body?.bytes() ?: ByteArray(0)
-                }
-            }
-        }
-        throw ApiException(503, "Zhipu : génération trop longue (plus de 8 min)")
     }
 
     // ------------------------------------------------------------------ outils

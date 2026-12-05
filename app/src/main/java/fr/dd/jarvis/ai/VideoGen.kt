@@ -26,8 +26,8 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /**
- * Génération de courtes vidéos IA (plans individuels). Le choix du moteur gratuit (Hugging Face, NVIDIA, ModelScope,
- * Zhipu) est fait par [MoteursVideo] ; ici, le Space Hugging Face historique (Wan 2.2 14B) et l'assemblage.
+ * Génération de courtes vidéos IA (plans individuels). Le choix du moteur gratuit (Hugging Face, NVIDIA)
+ * est fait par [MoteursVideo] ; ici, le Space Hugging Face historique (Wan 2.2 14B) et l'assemblage.
  * Historique : via Hugging Face — un Space officiel « ZeroGPU »
  * (Space ZeroGPU Wan 2.2 image → vidéo), utilisable GRATUITEMENT avec un simple compte Hugging Face (sans carte bancaire), mais avec
  * un vrai quota journalier de calcul GPU limité (≈5 min/jour pour un compte gratuit) : peut être lent (file
@@ -88,15 +88,15 @@ object VideoGen {
     /** Génère un plan (clip) via le Space Hugging Face ; retourne les octets mp4. Erreur explicite si le token
      *  manque/est refusé, si le quota GPU gratuit du jour est épuisé, ou si le service est indisponible. */
     internal suspend fun genereClip(app: JarvisApp, prompt: String, dureeDemandee: Int, vertical: Boolean, image: File? = null, suivi: (String) -> Unit = {}): ByteArray {
-        // Génération vidéo GRATUITE : Hugging Face, NVIDIA, ModelScope, Zhipu (voir MoteursVideo). Aucun appel fal.ai n'est effectué.
+        // Génération vidéo GRATUITE : Hugging Face, NVIDIA (voir MoteursVideo). Aucun appel fal.ai n'est effectué.
         if (!MoteursVideo.disponible(app)) throw ApiException(401,
-            "Aucun moteur vidéo gratuit : ajoute ton jeton Hugging Face (huggingface.co/settings/tokens) — ou une clé NVIDIA, ModelScope ou Zhipu — dans Réglages › IA › Images & vidéo.")
+            "Aucun moteur vidéo gratuit : ajoute ton jeton Hugging Face (huggingface.co/settings/tokens) — ou une clé NVIDIA — dans Réglages › IA › Images & vidéo.")
         // Le service anime une IMAGE : sans image fournie, JARVIS en crée une d'abord (Cloudflare ou Hugging Face, gratuits), au bon format.
         val depart = image ?: runCatching {
             ImageGen.generate(app, "$prompt, ${if (vertical) "vertical portrait 9:16" else "horizontal 16:9"} composition, cinematic, highly detailed, no text",
                 "flux-2-klein-4b", if (vertical) 768 else 1344, if (vertical) 1344 else 768).first
         }.getOrElse { throw ApiException(0, "pas d'image de départ à animer (génération d'image impossible : ${it.message?.take(160)})") }
-        // Le premier moteur gratuit disponible (comptes Hugging Face à tour de rôle, puis NVIDIA, ModelScope, Zhipu).
+        // Le premier moteur gratuit disponible (comptes Hugging Face à tour de rôle, puis NVIDIA).
         return MoteursVideo.animer(app, depart, prompt, dureeDemandee, vertical, suivi)
     }
 

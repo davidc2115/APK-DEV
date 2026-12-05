@@ -262,7 +262,6 @@ object Gradio {
         "seed-vc" in base -> "Seed-VC (ta voix)"
         "separator" in base || "separation" in base -> "séparation voix / musique"
         "s2v" in base -> "Wan S2V (parole)"
-        "api-inference.modelscope" in base -> "ModelScope (Wan 2.2)"
         "ltx-2-3" in base -> "LTX-2.3 (Lightricks)"
         "ltx-video" in base -> "LTX Video Fast (Lightricks)"
         else -> base.removePrefix("https://").substringBefore(".hf.space")
