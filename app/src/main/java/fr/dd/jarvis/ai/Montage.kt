@@ -366,7 +366,8 @@ object Montage {
         if (d.avatar.isNotBlank() && avatar == null) { travail.deleteRecursively(); return "❌ Aucun personnage « ${d.avatar} » enregistré (Plus › Personnages)." }
         if (avatar != null) d = d.copy(style = "", signature = "", suitLaChaine = false, personnages = listOf(avatar.nom), plans = "images")
         // Un format narratif différent des dernières vidéos (sauf variantes d'une même série : chacune le sien).
-        else if (d.formatCreatif.isBlank()) d = d.copy(formatCreatif = MontageCreatif.choisirFormat(MontageCreatif.historique(app).map { it.format }))
+        else if (d.formatCreatif.isBlank() && !MontageCreatif.estStructure(d.demande.ifBlank { d.sujet + " " + d.script }))
+            d = d.copy(formatCreatif = MontageCreatif.choisirFormat(MontageCreatif.historique(app).map { it.format }))
         // 1. Scénario : plans (visuel + texte à l'écran), voix off, musique, paroles, légende.
         progres("✍️ Écriture du scénario…")
         val existants = resoudreSources(app, d.sources, travail)
@@ -1343,7 +1344,7 @@ object Montage {
         val historique = MontageCreatif.historique(app)
         val user = buildString {
             // Ta phrase exacte d'abord : le sujet ci-dessous est un résumé rédigé par l'IA.
-            if (d.demande.isNotBlank()) append("DEMANDE EXACTE DE L'UTILISATEUR (prioritaire sur tout le reste) : ${d.demande.take(600)}\n")
+            if (d.demande.isNotBlank()) append("DEMANDE EXACTE DE L'UTILISATEUR (prioritaire sur tout le reste — à suivre fidèlement) : ${d.demande.take(4500)}\n")
             append("Sujet : ${d.sujet.ifBlank { "(voir script)" }}\n")
             if (d.script.isNotBlank()) append("Script fourni (prioritaire) :\n${d.script}\n")
             append("Durée totale : ${d.dureeS} secondes\nNombre de plans : $nbPlans\n")
@@ -1355,7 +1356,11 @@ object Montage {
             if (n > 1) append("C'est la variante $k sur $n : choisis un angle, une accroche et des visuels DIFFÉRENTS des autres variantes.\n")
             if (d.style.isNotBlank()) append("Signature et ton de la chaîne (à respecter dans chaque plan, la voix off et l'image « signature ») : ${d.style}\n")
             append(Personnages.consigneScenario(personnagesDe(app, d)))
-            if (d.formatCreatif.isNotBlank()) append("FORMAT CRÉATIF DE CETTE VIDÉO (sauf si la demande en impose un autre) : ${d.formatCreatif} — adapte-le à la demande.\n")
+            if (d.formatCreatif.isNotBlank() && !MontageCreatif.estStructure(d.demande.ifBlank { d.sujet + " " + d.script })) {
+                append("FORMAT CRÉATIF DE CETTE VIDÉO (sauf si la demande en impose un autre) : ${d.formatCreatif} — adapte-le à la demande.\n")
+            } else if (MontageCreatif.estStructure(d.demande.ifBlank { d.sujet + " " + d.script })) {
+                append("STRUCTURE FOURNIE PAR L'UTILISATEUR : la demande contient déjà un découpage détaillé. Suis-le fidèlement, ne force aucun autre format narratif.\n")
+            }
             if (d.tiktok) {
                 if (d.suitLaChaine) {
                     // Demande dans la niche : ressembler aux vidéos de la chaîne, sans en recopier les textes.
@@ -1382,7 +1387,7 @@ object Montage {
 
         // Passe 1 : comprendre le brief, les contraintes, le public et l'intention avant de rédiger les prompts.
         progres("🧠 Analyse de ta demande…")
-        val analyseBrute = runCatching { app.llm.agent(Prompts.MONTAGE_ANALYSE, user, temperature = 0.8) }.getOrDefault("")
+        val analyseBrute = runCatching { app.llm.agent(Prompts.MONTAGE_ANALYSE, user, temperature = 0.55) }.getOrDefault("")
         val analyseJson = runCatching {
             JSONObject(analyseBrute.substring(analyseBrute.indexOf('{'), analyseBrute.lastIndexOf('}') + 1))
         }.getOrNull()
@@ -1407,12 +1412,14 @@ object Montage {
         // Écriture créative (température haute) ; réécrite une fois si elle reprend les textes des dernières vidéos.
         fun lire(b: String) = runCatching { JSONObject(b.substring(b.indexOf('{'), b.lastIndexOf('}') + 1)) }.getOrNull()
         fun textes(x: JSONObject?) = x?.optJSONArray("plans")?.let { a -> (0 until a.length()).map { a.optJSONObject(it)?.optString("texte").orEmpty() } }.orEmpty()
-        val premier = lire(runCatching { app.llm.agent(Prompts.MONTAGE, contexte, temperature = 0.95, maxTokens = 4096) }.getOrDefault(""))
-        val j = if (premier != null && MontageCreatif.tropRepetitif(textes(premier), premier.optString("voix_off"), historique)) {
+        val premier = lire(runCatching { app.llm.agent(Prompts.MONTAGE, contexte, temperature = 0.60, maxTokens = 4096) }.getOrDefault(""))
+        // Si l'utilisateur a fourni un découpage détaillé, on privilégie la fidélité : pas de réécriture « originalité ».
+        val structureImposee = MontageCreatif.estStructure(d.demande.ifBlank { d.sujet + " " + d.script })
+        val j = if (!structureImposee && premier != null && MontageCreatif.tropRepetitif(textes(premier), premier.optString("voix_off"), historique)) {
             progres("✍️ Scénario trop proche des vidéos précédentes : réécriture…")
             val repris = MontageCreatif.repetitions(textes(premier), premier.optString("voix_off"), historique)
             lire(runCatching { app.llm.agent(Prompts.MONTAGE, contexte + "\nTON PREMIER JET REPRENAIT DES TEXTES DES VIDÉOS PRÉCÉDENTES (" +
-                repris.joinToString(" / ") { it.take(50) } + ") : réécris TOUT avec un angle, des textes et une voix off entièrement neufs.\n", temperature = 1.0, maxTokens = 4096) }
+                repris.joinToString(" / ") { it.take(50) } + ") : réécris TOUT avec un angle, des textes et une voix off entièrement neufs.\n", temperature = 0.65, maxTokens = 4096) }
                 .getOrDefault("")) ?: premier
         } else premier
         val plans = j?.optJSONArray("plans")?.let { a ->

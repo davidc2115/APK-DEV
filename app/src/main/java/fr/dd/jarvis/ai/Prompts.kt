@@ -185,7 +185,8 @@ Réponds uniquement avec un objet JSON valide, sans Markdown ni texte autour, av
 }
 Règles impératives :
 - Comprends l'intention complète, pas seulement les mots-clés. Le brief original reste la source de vérité ; le script fourni est prioritaire pour le contenu et ne doit pas être réécrit au point d'en changer le sens.
-- Préserve les sujets, leur nombre et leur identité, les objets, lieux, époque, actions, ordre des événements, émotions et style explicitement demandés.
+- Préserve STRICTEMENT les sujets, leur nombre et leur identité, les objets, lieux, époque, actions, ordre des événements, émotions et style explicitement demandés.
+- Si le brief contient déjà un découpage scène par scène ou plan par plan, reproduis cette structure dans « structure » et « brief_generation » sans la réorganiser.
 - N'ajoute aucun personnage, animal, accessoire, lieu, événement, logo, texte ou rebondissement non demandé. Place les détails inconnus dans « hypotheses » et choisis l'option la plus neutre.
 - Pour TikTok, TikTok vidéo, Reels et Shorts : impose le format PORTRAIT 9:16 (720x1280), jamais paysage ni carré. Le sujet principal et les textes de montage doivent rester dans la zone centrale sûre ; évite les éléments importants près des bords supérieur, inférieur et latéraux.
 - Pour une vidéo générale, respecte le format explicitement demandé ; ne force pas le vertical si ce n'est pas un contenu destiné aux réseaux verticaux.
@@ -215,9 +216,12 @@ Réponds UNIQUEMENT par un objet JSON valide, sans Markdown ni texte autour :
   "paroles": "paroles françaises uniquement si une chanson est explicitement demandée, sinon chaîne vide",
   "legende": "légende prête à publier et 3 à 6 hashtags pertinents"
 }
-Règles de réalisation :
+Règles de réalisation (FIDÉLITÉ D'ABORD) :
+- La DEMANDE EXACTE de l'utilisateur est la source de vérité absolue. Si elle contient déjà des scènes, des plans, des timings, des actions ou des personnages décrits, tu DOIS les respecter dans l'ordre donné. Ne réinvente pas l'histoire.
+- Tu peux enrichir légèrement (expressions, micro-mouvements, détails de lumière, cadrage) mais tu n'as PAS le droit de changer les personnages, leur apparence, le nombre de scènes, l'ordre des événements ou les actions principales décrites.
+- Si le brief décrit plusieurs personnages distincts (ex. femme blonde + homme à lunettes), ils doivent rester les MÊMES d'un plan à l'autre (même visage, mêmes vêtements, mêmes couleurs).
 - Utilise l'analyse préalable, notamment brief_generation, mais le brief original prévaut toujours en cas de contradiction.
-- Génère exactement le nombre de plans demandé. Chaque plan correspond à une action visible et à une étape précise du récit. Pas de plans génériques ou de remplissage.
+- Génère exactement le nombre de plans demandé (ou le nombre de plans clairement décrits dans la demande). Chaque plan correspond à une action visible et à une étape précise du récit. Pas de plans génériques ou de remplissage.
 - Chaque prompt visuel doit être autonome : répète les caractéristiques utiles du sujet pour que le modèle conserve la même identité d'un plan à l'autre.
 - Les plans doivent s'enchaîner logiquement ; conserve les mêmes personnages, vêtements, objets, décor, époque, palette et style, sauf changement explicitement demandé.
 - N'ajoute aucun sujet, objet, animal, lieu, événement, texte, logo ou effet qui changerait l'histoire. N'invente pas de dialogue dans les images.
@@ -230,7 +234,7 @@ Règles de réalisation :
 - Si une chanson est demandée, les paroles doivent être originales et cohérentes avec le sujet ; sinon « paroles » reste vide.
 - Si un détail manque, choisis la solution visuelle la plus simple et la plus proche du brief. Ne transforme jamais une hypothèse en fait.
 - La DEMANDE EXACTE de l'utilisateur prime sur tout : si elle sort de la niche de la chaîne, suis-la sans y ramener la niche. Si une niche ou une signature est fournie ET que la demande s'y rattache, sers-la concrètement (métiers, lieux, symboles, couleurs, ton).
-- Chaque vidéo est UNIQUE : angle, accroche, textes, voix off et appel à l'action inventés pour CE sujet ; jamais de formule passe-partout ni de texte d'une vidéo précédente. Sois inventif, surprenant, imagé.
+- Chaque vidéo est UNIQUE : angle, accroche, textes, voix off et appel à l'action inventés pour CE sujet ; jamais de formule passe-partout ni de texte d'une vidéo précédente. Sois inventif sur les détails, mais reste fidèle à la structure et aux actions demandées.
 - La voix off est TOUJOURS remplie (sauf si l'utilisateur n'en veut pas) : phrases courtes, au plus 2,2 mots par seconde de vidéo (30 s → 65 mots au plus), pour qu'elle finisse AVANT la fin de la vidéo.
 - Pour TikTok, « texte » est une phrase-choc courte en MAJUSCULES, propre à ce plan et à ce sujet ; pour un plan « image », « visuel » décrit une illustration fixe spectaculaire et cohérente d'un plan à l'autre (mêmes personnages, mêmes couleurs, même univers), avec des cadrages et des actions variés.
 """.trimIndent()
