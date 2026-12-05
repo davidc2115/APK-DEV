@@ -79,6 +79,11 @@ fun SerieEcran(app: JarvisApp, onFermer: () -> Unit, onDemander: (String) -> Uni
         Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("🍓 SÉRIES", color = accent, fontSize = 16.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace,
                 letterSpacing = 2.sp, modifier = Modifier.weight(1f))
+            HudButton("🎬 Plans") {
+                runCatching { ctx.startActivity(android.content.Intent(ctx, fr.dd.jarvis.MainActivity::class.java).putExtra("terrain", "plans")
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP or android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            }
+            Spacer(Modifier.width(6.dp))
             HudButton("↻") { tour++ }
             Spacer(Modifier.width(6.dp))
             HudButton("Fermer", onClick = onFermer)

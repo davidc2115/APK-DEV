@@ -22,7 +22,9 @@ import java.util.concurrent.TimeUnit
  * Plusieurs réserves de quota indépendantes, chacune gratuite avec sa limite :
  *  - Hugging Face ZeroGPU (tes jetons hf_, à tour de rôle) : Wan 2.2 14B, LTX-2.3 et LTX Video Fast (Lightricks) — un
  *    même quota de GPU par compte, mais trois Spaces : si l'un est en panne, l'autre prend le relais ;
- *  - NVIDIA (build.nvidia.com, clé nvapi- gratuite) : Cosmos3 Nano, image → vidéo 720p.
+ *  - NVIDIA (build.nvidia.com, clé nvapi- gratuite) : Cosmos3 Nano, image → vidéo 720p ;
+ *  - Modal (30 $ de GPU offerts par mois et par compte) : LTX-Video 13B distillé, déployé par l'action GitHub (voir [ModalVideo]) ;
+ *  - Kaggle (≈ 30 h de GPU par semaine) : LTX-Video dans un notebook, LENT — par lots de plans (voir [Kaggle]).
  *
  * (ModelScope et Zhipu ont été retirés : inscription réservée en pratique aux numéros de téléphone chinois.)
  *
@@ -33,16 +35,21 @@ import java.util.concurrent.TimeUnit
  * panne d'un moteur : lui seul est mis de côté 15 min ; contenu refusé : le moteur suivant essaie.
  */
 object MoteursVideo {
-    data class Moteur(val id: String, val nom: String, val reserve: String)
+    /** [lent] : plusieurs minutes par clip (Kaggle) ; mieux employé par lots, voir [Kaggle.animerLot]. */
+    data class Moteur(val id: String, val nom: String, val reserve: String, val lent: Boolean = false)
 
     const val HF = "hf"
     const val NVIDIA = "nvidia"
+    const val MODAL = "modal"
+    const val KAGGLE = "kaggle"
 
     val TOUS = listOf(
         Moteur("wan14b", "Wan 2.2 14B (Hugging Face)", HF),
         Moteur("ltx23", "LTX-2.3 (Hugging Face)", HF),
         Moteur("cosmos", "Cosmos3 Nano (NVIDIA)", NVIDIA),
+        Moteur("modal", "LTX-Video 13B (Modal)", MODAL),
         Moteur("ltxfast", "LTX Video Fast (Hugging Face)", HF),
+        Moteur("kaggle", "LTX-Video (Kaggle, lent)", KAGGLE, lent = true),
     )
 
     private const val LTX23 = "https://lightricks-ltx-2-3.hf.space"
@@ -81,6 +88,8 @@ object MoteursVideo {
 
     /** Format d'une clé : message d'erreur, ou null si elle a la bonne forme. */
     fun formatCle(reserve: String, cle: String): String? = when {
+        reserve == KAGGLE -> if (Kaggle.identifiants(cle) == null) "Colle le contenu du fichier kaggle.json ({\"username\":…,\"key\":…}) ou « nom_utilisateur:clé »." else null
+        reserve == MODAL -> if (ModalVideo.acces(cle) == null) "Il faut le nom de ton espace Modal (ou l'adresse …modal.run), le jeton « wk-… » et son secret « ws-… »." else null
         cle.length < 16 || cle.any { it.isWhitespace() } -> "Clé incomplète : copie-la en entier."
         reserve == NVIDIA && !cle.startsWith("nvapi-") -> "Une clé NVIDIA commence par « nvapi- » (build.nvidia.com › API Keys)."
         else -> null
@@ -95,8 +104,18 @@ object MoteursVideo {
      * Moteurs à essayer maintenant, dans l'ordre : ceux dont la réserve a encore une clé libre ([utilisables] ; pour
      * Hugging Face, un compte pas à court de quota) et qui ne sont pas en panne.
      */
-    internal fun aEssayer(utilisables: Set<String>, pausesActives: Map<String, Long>, maintenant: Long): List<Moteur> =
-        TOUS.filter { m -> m.reserve in utilisables && (pausesActives[m.id] ?: 0L) <= maintenant }
+    internal fun aEssayer(utilisables: Set<String>, pausesActives: Map<String, Long>, maintenant: Long, lents: Boolean = true): List<Moteur> =
+        TOUS.filter { m -> m.reserve in utilisables && (pausesActives[m.id] ?: 0L) <= maintenant && (lents || !m.lent) }
+
+    /** Un compte Kaggle a encore du quota : les plans restants peuvent partir en lot (voir [Kaggle.animerLot]). */
+    fun kaggleDisponible(app: JarvisApp) = clesLibres(app, KAGGLE).isNotEmpty() && (pauses["kaggle"] ?: 0L) <= System.currentTimeMillis()
+
+    /** Échec d'un lot Kaggle : mise de côté du moteur (panne) comme pour un clip. */
+    internal fun noterEchecKaggle(e: Throwable) {
+        val msg = e.message.orEmpty()
+        derniersRefus["kaggle"] = msg.take(200)
+        if (nature((e as? ApiException)?.code ?: 0, msg) == "panne") pauses["kaggle"] = System.currentTimeMillis() + 30 * 60_000L
+    }
 
     /** Réserves qui ont encore une clé (ou un compte Hugging Face) disponible maintenant. */
     private fun utilisables(app: JarvisApp, maintenant: Long): Set<String> = TOUS.map { it.reserve }.distinct().filter { r ->
@@ -128,12 +147,12 @@ object MoteursVideo {
         throw ApiException(e?.code ?: 429, (derniere?.message ?: "refus") + if (libres.size > 1) " (essayé sur tes ${libres.size} clés ${nomReserve(reserve)})" else "")
     }
 
-    internal fun nomReserve(reserve: String) = when (reserve) { HF -> "Hugging Face"; NVIDIA -> "NVIDIA"; else -> reserve }
+    internal fun nomReserve(reserve: String) = when (reserve) { HF -> "Hugging Face"; NVIDIA -> "NVIDIA"; MODAL -> "Modal"; KAGGLE -> "Kaggle"; else -> reserve }
 
     /** Que faire d'un refus : « quota » (toute la réserve en pause), « cle » (clé refusée), « contenu » (refus du contenu : moteur suivant), « panne ». */
     internal fun nature(code: Int, message: String): String = when {
         code == 401 || code == 403 || Regex("(?i)jeton .* refusé|invalid api key|unauthori[sz]ed|authentication failed").containsMatchIn(message) -> "cle"
-        code == 402 || code == 429 || Regex("(?i)quota|exceeded|runs limit|insufficient|余额|额度|rate limit|too many requests|并发").containsMatchIn(message) -> "quota"
+        code == 402 || code == 429 || Regex("(?i)quota|exceeded|runs limit|insufficient|rate limit|too many requests|crédits du mois|spend limit").containsMatchIn(message) -> "quota"
         code == 422 || Regex("(?i)safety|moderation|sensitive|refus|not allowed|policy|违规|敏感").containsMatchIn(message) -> "contenu"
         else -> "panne"
     }
@@ -144,6 +163,7 @@ object MoteursVideo {
     /** Durée de mise de côté d'une clé à court de quota. */
     internal fun pauseQuota(reserve: String, message: String): Long = when (reserve) {
         NVIDIA -> if (Regex("(?i)rate limit|too many|per minute").containsMatchIn(message)) 10 * 60_000L else 12 * 3_600_000L
+        MODAL, KAGGLE -> 24 * 3_600_000L   // crédits du mois / GPU de la semaine : nouvel essai le lendemain
         else -> 6 * 3_600_000L
     }
 
@@ -153,15 +173,15 @@ object MoteursVideo {
      * Anime [image] (premier plan de la vidéo) selon [prompt] (anglais) en un clip d'environ [secondes] s ; octets mp4.
      * [suivi] reçoit le nom du moteur en cours. Échec de tous les moteurs : ApiException (429 si tout est à court de quota).
      */
-    suspend fun animer(app: JarvisApp, image: File, prompt: String, secondes: Int, vertical: Boolean, suivi: (String) -> Unit = {}): ByteArray {
-        if (!disponible(app)) throw ApiException(401, "aucun moteur vidéo gratuit : ajoute ton jeton Hugging Face (ou une clé NVIDIA) " +
+    suspend fun animer(app: JarvisApp, image: File, prompt: String, secondes: Int, vertical: Boolean, suivi: (String) -> Unit = {}, lents: Boolean = true): ByteArray {
+        if (!disponible(app)) throw ApiException(401, "aucun moteur vidéo gratuit : ajoute ton jeton Hugging Face (ou une clé NVIDIA, Modal, Kaggle) " +
             "dans Réglages › IA › Images & vidéo")
         val raisons = mutableListOf<String>()
         var quotaPartout = true
         val essayes = mutableSetOf<String>()
         while (true) {
             val maintenant = System.currentTimeMillis()
-            val m = aEssayer(utilisables(app, maintenant), pauses, maintenant).firstOrNull { it.id !in essayes } ?: break
+            val m = aEssayer(utilisables(app, maintenant), pauses, maintenant, lents).firstOrNull { it.id !in essayes } ?: break
             essayes += m.id
             suivi(m.nom)
             try {
@@ -197,6 +217,8 @@ object MoteursVideo {
         "ltx23" -> HfJetons.avec(app) { tok -> ltx23(tok, image, prompt, secondes, vertical) }
         "ltxfast" -> HfJetons.avec(app) { tok -> ltxFast(tok, image, prompt, secondes, vertical) }
         "cosmos" -> avecCles(app, NVIDIA) { cle -> cosmos(cle, image, prompt, secondes, vertical) }
+        "modal" -> avecCles(app, MODAL) { cle -> ModalVideo.animer(cle, image, prompt, secondes, vertical) }
+        "kaggle" -> Kaggle.animerLot(app, listOf(Kaggle.Plan(0, image, prompt, secondes)), vertical)[0] ?: throw ApiException(500, "Kaggle n'a rendu aucun clip")
         else -> throw ApiException(0, "moteur inconnu")
     }
 

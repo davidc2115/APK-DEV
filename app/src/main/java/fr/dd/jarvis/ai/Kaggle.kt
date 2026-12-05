@@ -1,0 +1,266 @@
+package fr.dd.jarvis.ai
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import fr.dd.jarvis.JarvisApp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+/**
+ * KAGGLE : GPU gratuit (≈ 30 h par semaine et par compte vérifié par téléphone), par l'API officielle des notebooks.
+ *
+ * JARVIS envoie un script Python (les images des plans et leurs consignes y sont incluses) dans un notebook privé
+ * « jarvis-video » du compte, avec le GPU (T4) et Internet activés ; le notebook télécharge LTX-Video 0.9.5 (Lightricks,
+ * licence ouverte), anime chaque plan et range les clips dans sa sortie, que JARVIS récupère.
+ *
+ * Plus lent que Hugging Face (le modèle se charge à chaque lancement, quelques minutes, puis 2 à 5 min par plan) : il
+ * sert donc par LOTS — tous les plans restants d'une histoire en un seul lancement — quand les moteurs rapides n'ont
+ * plus de quota. Plusieurs comptes : chacun sa clé, à tour de rôle (Kaggle n'autorise qu'un compte par personne).
+ */
+object Kaggle {
+    private const val API = "https://api.kaggle.com/v1/kernels.KernelsApiService/"
+    const val SLUG = "jarvis-video"
+    const val MODELE = "Lightricks/LTX-Video-0.9.5"
+    /** Plans par lancement (la taille du script reste raisonnable). */
+    const val PAR_LOT = 10
+
+    data class Identifiants(val utilisateur: String, val cle: String)
+    data class Plan(val id: Int, val image: File, val prompt: String, val secondes: Int)
+
+    private val http = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(120, TimeUnit.SECONDS)
+        .callTimeout(180, TimeUnit.SECONDS).build()
+    private val JSON = "application/json".toMediaType()
+    /** Un lancement à la fois (un seul notebook « jarvis-video » par compte). */
+    private val verrou = Mutex()
+
+    // ------------------------------------------------------------------ clé
+
+    private val CLE = Regex("^[0-9a-fA-F]{32}$")
+    private val UTILISATEUR = Regex("^[A-Za-z0-9_.-]{2,40}$")
+
+    private fun estCle(s: String) = CLE.matches(s) || (s.startsWith("KGAT_") && s.length >= 20)
+
+    /** Identifiants Kaggle : le contenu de kaggle.json, « utilisateur:clé » ou « utilisateur clé ». null si illisible. */
+    fun identifiants(texte: String): Identifiants? {
+        val t = texte.trim()
+        if (t.startsWith("{")) return runCatching { JSONObject(t) }.getOrNull()?.let { o ->
+            val u = o.optString("username").trim(); val k = o.optString("key").trim()
+            if (UTILISATEUR.matches(u) && estCle(k)) Identifiants(u, k) else null
+        }
+        val parts = t.split(Regex("[\\s:;,|]+")).filter { it.isNotBlank() }
+        if (parts.size != 2) return null
+        val (u, k) = if (estCle(parts[0]) && !estCle(parts[1])) parts[1] to parts[0] else parts[0] to parts[1]
+        return if (UTILISATEUR.matches(u) && estCle(k)) Identifiants(u, k) else null
+    }
+
+    private fun autorisation(id: Identifiants) = if (id.cle.startsWith("KGAT_")) "Bearer ${id.cle}"
+        else "Basic " + java.util.Base64.getEncoder().encodeToString("${id.utilisateur}:${id.cle}".toByteArray())
+
+    // ------------------------------------------------------------------ script du notebook
+
+    /** Images d'un clip LTX (24 i/s) : 8k + 1, de 49 (2 s) à 121 (5 s). */
+    internal fun images(secondes: Int): Int = ((secondes.coerceIn(2, 5) * 24) / 8) * 8 + 1
+
+    /** Script Python du notebook : [plans] = (id, image JPEG en base64, consigne anglaise, nombre d'images). */
+    internal fun script(plans: List<Triple<Int, String, Pair<String, Int>>>, vertical: Boolean, jeton: String): String {
+        val donnees = JSONArray(plans.map { (id, b64, pr) -> JSONObject().put("id", id).put("image", b64).put("prompt", pr.first.take(1200)).put("images", pr.second) })
+        val paquet = java.util.Base64.getEncoder().encodeToString(donnees.toString().toByteArray())
+        return """
+# JARVIS : animation de plans (LTX-Video, Lightricks) sur le GPU gratuit de Kaggle. Script généré par l'appli JARVIS.
+import base64, io, json, os, subprocess, sys, time, traceback
+JETON = "$jeton"
+MODELE = "$MODELE"
+VERTICAL = ${if (vertical) "True" else "False"}
+PLANS = json.loads(base64.b64decode("$paquet").decode("utf-8"))
+NEG = "worst quality, inconsistent motion, blurry, jittery, distorted, deformed face, extra limbs, text, watermark"
+OUT = "/kaggle/working"
+resultat = {"jeton": JETON, "ok": [], "erreurs": {}}
+def log(*a):
+    print(time.strftime("%H:%M:%S"), *a, flush=True)
+def ecrire():
+    with open(os.path.join(OUT, "resultat.json"), "w") as f:
+        json.dump(resultat, f)
+ecrire()
+try:
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-U", "diffusers==0.43.0", "imageio", "imageio-ffmpeg", "sentencepiece"], check=True)
+    import torch
+    from PIL import Image
+    from diffusers import LTXConditionPipeline
+    from diffusers.pipelines.ltx.pipeline_ltx_condition import LTXVideoCondition
+    from diffusers.utils import export_to_video
+    nb = torch.cuda.device_count()
+    log("GPU :", nb, torch.cuda.get_device_name(0) if nb else "aucun")
+    if nb == 0:
+        raise RuntimeError("aucun GPU : active le GPU du compte Kaggle (vérification du numéro de téléphone)")
+    pipe = None
+    if nb >= 2:
+        try:
+            pipe = LTXConditionPipeline.from_pretrained(MODELE, torch_dtype=torch.bfloat16, device_map="balanced")
+        except Exception as e:
+            log("répartition sur 2 GPU impossible :", e)
+            pipe = None
+    if pipe is None:
+        pipe = LTXConditionPipeline.from_pretrained(MODELE, torch_dtype=torch.bfloat16)
+        pipe.enable_model_cpu_offload()
+    pipe.vae.enable_tiling()
+    l, h = (480, 832) if VERTICAL else (832, 480)
+    for p in PLANS:
+        try:
+            t0 = time.time()
+            img = Image.open(io.BytesIO(base64.b64decode(p["image"]))).convert("RGB")
+            r = l / h
+            w0, h0 = img.size
+            if w0 / h0 > r:
+                nw = int(h0 * r); img = img.crop(((w0 - nw) // 2, 0, (w0 - nw) // 2 + nw, h0))
+            else:
+                nh = int(w0 / r); img = img.crop((0, (h0 - nh) // 2, w0, (h0 - nh) // 2 + nh))
+            img = img.resize((l, h))
+            cond = LTXVideoCondition(image=img, frame_index=0)
+            frames = pipe(conditions=[cond], prompt=p["prompt"], negative_prompt=NEG, width=l, height=h, num_frames=int(p["images"]),
+                          num_inference_steps=30, guidance_scale=3.0, decode_timestep=0.05, image_cond_noise_scale=0.025,
+                          generator=torch.Generator().manual_seed(1000 + int(p["id"]))).frames[0]
+            export_to_video(frames, os.path.join(OUT, "plan_%d.mp4" % int(p["id"])), fps=24)
+            resultat["ok"].append(int(p["id"]))
+            log("plan", p["id"], "fait en", int(time.time() - t0), "s")
+        except Exception as e:
+            traceback.print_exc()
+            resultat["erreurs"][str(p["id"])] = str(e)[:300]
+        ecrire()
+except Exception as e:
+    traceback.print_exc()
+    resultat["fatal"] = str(e)[:500]
+    ecrire()
+""".trimStart()
+    }
+
+    // ------------------------------------------------------------------ API
+
+    private suspend fun appel(id: Identifiants, methode: String, corps: JSONObject): JSONObject = withContext(Dispatchers.IO) {
+        val req = Request.Builder().url(API + methode).header("Authorization", autorisation(id)).header("User-Agent", "kaggle-api/v1.7.0")
+            .post(corps.toString().toRequestBody(JSON)).build()
+        http.newCall(req).execute().use { r ->
+            val b = r.body?.string().orEmpty()
+            val o = runCatching { JSONObject(b) }.getOrNull()
+            val code = o?.optInt("code", 0) ?: 0
+            if (!r.isSuccessful || code >= 400) {
+                val c = if (!r.isSuccessful) r.code else code
+                val msg = MoteursVideo.erreurJson(b).take(220)
+                throw ApiException(c, "Kaggle ($c) : " + if (c == 401 || c == 403) "clé Kaggle refusée ($msg)" else msg)
+            }
+            o ?: JSONObject()
+        }
+    }
+
+    private suspend fun telecharger(url: String): ByteArray = withContext(Dispatchers.IO) {
+        http.newCall(Request.Builder().url(url).build()).execute().use { r ->
+            if (!r.isSuccessful) throw ApiException(r.code, "Kaggle : sortie illisible (${r.code})")
+            r.body?.bytes() ?: ByteArray(0)
+        }
+    }
+
+    /** L'image en JPEG réduit (832 px au plus), en base64. */
+    private fun imageB64(f: File): String {
+        val b = BitmapFactory.decodeFile(f.absolutePath) ?: return java.util.Base64.getEncoder().encodeToString(f.readBytes())
+        val k = 832.0 / maxOf(b.width, b.height)
+        val r = if (k < 1) Bitmap.createScaledBitmap(b, (b.width * k).toInt(), (b.height * k).toInt(), true) else b
+        val o = ByteArrayOutputStream()
+        r.compress(Bitmap.CompressFormat.JPEG, 82, o)
+        if (r !== b) r.recycle()
+        b.recycle()
+        return java.util.Base64.getEncoder().encodeToString(o.toByteArray())
+    }
+
+    /** Fin du journal du notebook (texte lisible), pour expliquer un échec. */
+    internal fun finJournal(log: String?, max: Int = 260): String {
+        if (log.isNullOrBlank()) return ""
+        val texte = runCatching {
+            val a = JSONArray(log)
+            (0 until a.length()).joinToString("") { a.optJSONObject(it)?.optString("data").orEmpty() }
+        }.getOrDefault(log)
+        return texte.lines().map { it.trim() }.filter { it.isNotBlank() }.takeLast(4).joinToString(" | ").takeLast(max)
+    }
+
+    /**
+     * Anime [plans] sur le compte [id] (lots de [PAR_LOT]) ; clips mp4 par id de plan. [suivi] reçoit l'avancement.
+     * Quota GPU de la semaine épuisé : ApiException 429.
+     */
+    suspend fun animer(id: Identifiants, plans: List<Plan>, vertical: Boolean, suivi: (String) -> Unit = {}): Map<Int, ByteArray> = verrou.withLock {
+        val out = LinkedHashMap<Int, ByteArray>()
+        for ((k, lot) in plans.chunked(PAR_LOT).withIndex()) {
+            val jeton = java.util.UUID.randomUUID().toString()
+            val texte = script(lot.map { Triple(it.id, imageB64(it.image), it.prompt to images(it.secondes)) }, vertical, jeton)
+            val etiquette = if (plans.size > PAR_LOT) " (lot ${k + 1}/${(plans.size + PAR_LOT - 1) / PAR_LOT})" else ""
+            suivi("Kaggle : envoi de ${lot.size} plan${if (lot.size > 1) "s" else ""}$etiquette…")
+            val rep = appel(id, "SaveKernel", JSONObject().put("slug", "${id.utilisateur}/$SLUG").put("newTitle", SLUG).put("text", texte)
+                .put("language", "python").put("kernelType", "script").put("isPrivate", true).put("enableGpu", true).put("enableInternet", true)
+                .put("machineShape", "NvidiaTeslaT4").put("datasetDataSources", JSONArray()).put("kernelDataSources", JSONArray())
+                .put("competitionDataSources", JSONArray()).put("modelDataSources", JSONArray()).put("categoryIds", JSONArray()))
+            rep.optString("error").takeIf { it.isNotBlank() && it != "null" }?.let { err ->
+                val c = when {
+                    Regex("(?i)phone|verif").containsMatchIn(err) -> 403
+                    Regex("(?i)quota|limit|exceed").containsMatchIn(err) -> 429
+                    else -> 500
+                }
+                throw ApiException(c, "Kaggle : " + if (c == 403) "vérifie ton numéro de téléphone sur kaggle.com (obligatoire pour le GPU et Internet) — $err" else err)
+            }
+            // Attente : file d'attente, chargement du modèle (quelques minutes), puis 2 à 5 min par plan.
+            val debut = System.currentTimeMillis()
+            val limite = debut + (25 + lot.size * 7) * 60_000L
+            delay(30_000)
+            var fini = false
+            while (System.currentTimeMillis() < limite) {
+                val essai = runCatching { appel(id, "GetKernelSessionStatus", JSONObject().put("userName", id.utilisateur).put("kernelSlug", SLUG)) }
+                essai.exceptionOrNull()?.let { e -> if (e is ApiException && (e.code == 401 || e.code == 403)) throw e }
+                val s = essai.getOrNull()
+                if (s == null) { delay(20_000); continue }
+                val statut = s.optString("status").uppercase()
+                val minutes = (System.currentTimeMillis() - debut) / 60_000
+                when {
+                    statut.contains("ERROR") || statut.contains("CANCEL") -> {
+                        val sortie = runCatching { appel(id, "ListKernelSessionOutput", JSONObject().put("userName", id.utilisateur).put("kernelSlug", SLUG)) }.getOrNull()
+                        val raison = (s.optString("failureMessage").takeIf { it.isNotBlank() && it != "null" } ?: "") + finJournal(sortie?.optString("log")).let { if (it.isBlank()) "" else " — $it" }
+                        throw ApiException(if (Regex("(?i)quota|exceed").containsMatchIn(raison)) 429 else 500, "Kaggle : le notebook a échoué${if (raison.isBlank()) "" else " ($raison)"}")
+                    }
+                    statut.contains("COMPLETE") -> {
+                        val sortie = appel(id, "ListKernelSessionOutput", JSONObject().put("userName", id.utilisateur).put("kernelSlug", SLUG))
+                        val fichiers = sortie.optJSONArray("files") ?: JSONArray()
+                        val liens = (0 until fichiers.length()).mapNotNull { fichiers.optJSONObject(it) }.associate { it.optString("fileName") to it.optString("url") }
+                        val resultat = liens["resultat.json"]?.let { runCatching { JSONObject(String(telecharger(it))) }.getOrNull() }
+                        if (resultat == null || resultat.optString("jeton") != jeton) { delay(20_000); continue }   // encore l'ancienne version du notebook
+                        resultat.optString("fatal").takeIf { it.isNotBlank() }?.let { f ->
+                            throw ApiException(if (Regex("(?i)quota|exceed").containsMatchIn(f)) 429 else 500, "Kaggle : $f")
+                        }
+                        for (p in lot) liens["plan_${p.id}.mp4"]?.let { u -> runCatching { telecharger(u) }.getOrNull()?.takeIf { it.size > 10_000 }?.let { out[p.id] = it } }
+                        val erreurs = resultat.optJSONObject("erreurs")
+                        if (out.isEmpty() && erreurs != null && erreurs.length() > 0)
+                            throw ApiException(500, "Kaggle : " + erreurs.optString(erreurs.keys().next()).take(200))
+                        fini = true
+                    }
+                    else -> suivi("Kaggle : ${if (statut.contains("RUNNING")) "animation en cours" else "en file d'attente"}$etiquette ($minutes min)…")
+                }
+                if (fini) break
+                delay(20_000)
+            }
+            if (!fini) throw ApiException(503, "Kaggle : notebook trop long (plus de ${(limite - debut) / 60_000} min)")
+        }
+        out
+    }
+
+    /** Lot via les comptes Kaggle de JARVIS, à tour de rôle (un compte à court de quota GPU passe la main). */
+    suspend fun animerLot(app: JarvisApp, plans: List<Plan>, vertical: Boolean, suivi: (String) -> Unit = {}): Map<Int, ByteArray> =
+        MoteursVideo.avecCles(app, MoteursVideo.KAGGLE) { cle ->
+            animer(identifiants(cle) ?: throw ApiException(401, "clé Kaggle illisible"), plans, vertical, suivi)
+        }
+}

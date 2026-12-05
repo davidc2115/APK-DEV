@@ -777,7 +777,7 @@ fun SettingsScreen(app: JarvisApp, onAsk: (String) -> Unit = {}) {
         VoletReglages("ia", "medias", "Images", "images cloudflare workers generation dessin") {
             CfPanel(store, app)
         },
-        VoletReglages("ia", "medias", "Vidéo IA", "video fal wan generation animation nvidia cosmos ltx moteurs gratuits") {
+        VoletReglages("ia", "medias", "Vidéo IA", "video fal wan generation animation nvidia cosmos ltx modal kaggle moteurs gratuits") {
             PollinationsPanel(store)
         },
         VoletReglages("ia", "medias", "Ma voix (chansons)", "ma voix chanson chanter enregistrer micro seed vc musique ace step") {
@@ -2573,12 +2573,12 @@ private fun PollinationsPanel(store: fr.dd.jarvis.data.Store) {
         Text("https://huggingface.co/settings/tokens (jeton de type « Read »)", color = HudDim, fontSize = 10.sp)
         if (hfTest.isNotBlank()) Text(hfTest, color = if (!hfTest.contains("❌")) HudText else HudDim, fontSize = 12.sp)
         MoteursGratuits(store)
-        Text("Ordre vidéo : les moteurs gratuits ci-dessus (Hugging Face, NVIDIA), puis Gemini Omni si le projet dispose d’un quota vidéo, puis Dreamina. Dreamina peut facturer les générations. fal.ai reste disponible pour l’animation d’image.", color = HudDim, fontSize = 11.sp)
+        Text("Ordre vidéo : les moteurs gratuits ci-dessus (Hugging Face, NVIDIA, Modal, Kaggle), puis Gemini Omni si le projet dispose d’un quota vidéo, puis Dreamina. Dreamina peut facturer les générations. fal.ai reste disponible pour l’animation d’image.", color = HudDim, fontSize = 11.sp)
     }
 }
 
 /**
- * Autre moteur vidéo GRATUIT (sa propre réserve de quota, en plus de Hugging Face) : NVIDIA Cosmos3 — plusieurs clés
+ * Autres moteurs vidéo GRATUITS (chacun sa réserve de quota, en plus de Hugging Face) : NVIDIA Cosmos3, Modal, Kaggle — plusieurs clés
  * (autres comptes, à tour de rôle), un lien pour créer chaque clé, et l'état de chaque moteur (prêt, quota épuisé, clé à ajouter).
  */
 @Composable
@@ -2587,13 +2587,26 @@ private fun MoteursGratuits(store: fr.dd.jarvis.data.Store) {
     val app = ctx.applicationContext as? fr.dd.jarvis.JarvisApp
     var etat by remember { mutableStateOf("") }
     Spacer(Modifier.height(12.dp))
-    Text("Autre moteur vidéo gratuit (quota séparé de Hugging Face)", color = HudText, fontSize = 13.sp)
+    Text("Autres moteurs vidéo gratuits (quota séparé de Hugging Face)", color = HudText, fontSize = 13.sp)
     Text("Quand le quota Hugging Face du jour est épuisé, JARVIS passe automatiquement au moteur suivant. Chaque moteur accepte plusieurs clés " +
         "(un compte gratuit par clé) : quand une clé est à court de quota, la suivante prend le relais. Clés gratuites, sans carte bancaire.", color = HudDim, fontSize = 11.sp)
     BlocClesVideo(store, "nvidia", "NVIDIA — Cosmos3 Nano (vidéo 720p)", "Compte gratuit NVIDIA Developer ; clé « nvapi-… ».",
         "Créer une clé NVIDIA", "https://build.nvidia.com/settings/api-keys")
     if (store.nvidiaVideoKey.value.isBlank() && store.externalProviderKey("nvidia").isNotBlank())
         Text("✅ Ta clé NVIDIA des fournisseurs IA est déjà utilisée pour la vidéo.", color = HudText, fontSize = 11.sp)
+    BlocClesVideo(store, "modal", "Modal — LTX-Video 13B (30 \$ de GPU offerts par mois)",
+        "1) Compte gratuit sur modal.com (connexion GitHub). 2) Settings › API Tokens › New Token : ajoute « ak-…:as-… » dans le secret GitHub " +
+        "MODAL_TOKENS du dépôt APK-DEV (une ligne par compte), puis lance l'action « Déployer Modal » (bouton ci-dessous). 3) Settings › Proxy Auth Tokens › " +
+        "New : colle ici le nom de ton espace Modal suivi de « wk-… » et « ws-… » (ex. « dd2115 wk-… ws-… »).",
+        "Créer les jetons Modal", "https://modal.com/settings")
+    HudButton("🚀 Déployer Modal (GitHub)") {
+        runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/davidc2115/APK-DEV/actions/workflows/modal.yml")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    }
+    BlocClesVideo(store, "kaggle", "Kaggle — LTX-Video (≈ 30 h de GPU par semaine, lent)",
+        "Compte gratuit kaggle.com, numéro de téléphone vérifié (Settings › Phone verification : obligatoire pour le GPU). Settings › API › " +
+        "Create New Token : colle ici le contenu du fichier kaggle.json téléchargé (ou « nom_utilisateur:clé »). Kaggle anime les plans restants " +
+        "d'une histoire en un seul lot, en plusieurs minutes. Un seul compte par personne (règle de Kaggle).",
+        "Créer une clé Kaggle", "https://www.kaggle.com/settings")
     Spacer(Modifier.height(8.dp))
     Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         HudButton("État des moteurs") { etat = app?.let { fr.dd.jarvis.ai.MoteursVideo.etat(it) } ?: "" }

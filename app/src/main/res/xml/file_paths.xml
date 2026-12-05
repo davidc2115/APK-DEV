@@ -8,4 +8,5 @@
     <files-path name="societe_paie" path="societe/paie/" />
     <files-path name="societe_frais" path="societe/frais/" />
     <files-path name="videos_ia" path="videos_ia/" />
+    <files-path name="projets_video" path="projets_video/" />
 </paths>

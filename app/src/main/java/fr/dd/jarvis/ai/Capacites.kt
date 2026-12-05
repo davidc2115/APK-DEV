@@ -247,7 +247,7 @@ object Capacites {
                 if (s.tiktokAccessToken.value.isNotBlank()) "✅ TikTok" else "⚙️ TikTok non connecté",
                 if (s.discordToken.value.isNotBlank()) "✅ Discord" else "⚙️ Discord non configuré",
                 fr.dd.jarvis.ai.MoteursVideo.TOUS.map { it.reserve }.distinct().count { fr.dd.jarvis.ai.MoteursVideo.configure(app, it) }.let { n ->
-                    if (n > 0) "✅ vidéos IA gratuites ($n réserve${if (n > 1) "s" else ""} de quota : Hugging Face, NVIDIA)" else "⚙️ vidéos IA : jeton Hugging Face gratuit à ajouter"
+                    if (n > 0) "✅ vidéos IA gratuites ($n réserve${if (n > 1) "s" else ""} de quota : Hugging Face, NVIDIA, Modal, Kaggle)" else "⚙️ vidéos IA : jeton Hugging Face gratuit à ajouter"
                 } + if (s.falApiKey.value.isNotBlank()) " · fal.ai" else ""
             ).joinToString(" · ")
             "notes" -> if (s.obsidianUri.value.isNotBlank()) "✅ coffre Obsidian relié" else "⚙️ coffre Obsidian à choisir dans les Réglages"

@@ -87,17 +87,18 @@ object VideoGen {
 
     /** Génère un plan (clip) via le Space Hugging Face ; retourne les octets mp4. Erreur explicite si le token
      *  manque/est refusé, si le quota GPU gratuit du jour est épuisé, ou si le service est indisponible. */
-    internal suspend fun genereClip(app: JarvisApp, prompt: String, dureeDemandee: Int, vertical: Boolean, image: File? = null, suivi: (String) -> Unit = {}): ByteArray {
+    internal suspend fun genereClip(app: JarvisApp, prompt: String, dureeDemandee: Int, vertical: Boolean, image: File? = null, suivi: (String) -> Unit = {},
+                                    lents: Boolean = true): ByteArray {
         // Génération vidéo GRATUITE : Hugging Face, NVIDIA (voir MoteursVideo). Aucun appel fal.ai n'est effectué.
         if (!MoteursVideo.disponible(app)) throw ApiException(401,
-            "Aucun moteur vidéo gratuit : ajoute ton jeton Hugging Face (huggingface.co/settings/tokens) — ou une clé NVIDIA — dans Réglages › IA › Images & vidéo.")
+            "Aucun moteur vidéo gratuit : ajoute ton jeton Hugging Face (huggingface.co/settings/tokens) — ou une clé NVIDIA, Modal ou Kaggle — dans Réglages › IA › Images & vidéo.")
         // Le service anime une IMAGE : sans image fournie, JARVIS en crée une d'abord (Cloudflare ou Hugging Face, gratuits), au bon format.
         val depart = image ?: runCatching {
             ImageGen.generate(app, "$prompt, ${if (vertical) "vertical portrait 9:16" else "horizontal 16:9"} composition, cinematic, highly detailed, no text",
                 "flux-2-klein-4b", if (vertical) 768 else 1344, if (vertical) 1344 else 768).first
         }.getOrElse { throw ApiException(0, "pas d'image de départ à animer (génération d'image impossible : ${it.message?.take(160)})") }
         // Le premier moteur gratuit disponible (comptes Hugging Face à tour de rôle, puis NVIDIA).
-        return MoteursVideo.animer(app, depart, prompt, dureeDemandee, vertical, suivi)
+        return MoteursVideo.animer(app, depart, prompt, dureeDemandee, vertical, suivi, lents)
     }
 
     /** Anime [image] sur le Space ZeroGPU (API Gradio : envoi de l'image, appel, suivi en flux) ; octets mp4. */
@@ -220,7 +221,7 @@ object VideoGen {
         val echecs = mutableListOf<String>()
         listePlans.forEachIndexed { i, plan ->
             try {
-                val bytes = try { genereClip(app, plan, dureePlan, vertical) }
+                val bytes = try { genereClip(app, plan, dureePlan, vertical, lents = false) }
                 catch (hf: Exception) { VideoProviderGen.genererClipSecours(app, plan, dureePlan, vertical) ?: throw hf }
                 val f = File(dossier(app), "clip_" + System.currentTimeMillis() + "_" + i + ".mp4")
                 f.writeBytes(bytes)

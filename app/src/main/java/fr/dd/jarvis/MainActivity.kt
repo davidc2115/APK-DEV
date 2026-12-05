@@ -248,6 +248,15 @@ class MainActivity : ComponentActivity() {
         i.removeExtra(android.content.Intent.EXTRA_STREAM)
         val app = application as JarvisApp
         val ext = contentResolver.getType(uri)?.substringAfterLast('/')?.takeIf { it.length in 2..4 } ?: "mp4"
+        // Un plan du studio attend son clip (généré sur Google Flow, puis « Partager → JARVIS ») : il y va directement.
+        fr.dd.jarvis.ai.ProjetsVideo.enAttente()?.let { (projet, plan) ->
+            val r = runCatching {
+                fr.dd.jarvis.ai.ProjetsVideo.importer(app, projet, plan, contentResolver.openInputStream(uri) ?: throw IllegalStateException("flux illisible"), ext)
+            }
+            android.widget.Toast.makeText(this, r.fold({ "✅ Clip rangé dans le plan ${plan + 1} du studio" }, { "❌ Clip non importé : ${it.message}" }), android.widget.Toast.LENGTH_LONG).show()
+            terrainDemande.value = "plans"
+            return
+        }
         val nom = "video_" + java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.FRENCH).format(java.util.Date()) + "_" + (100 + (Math.random() * 899).toInt()) + ".$ext"
         runCatching {
             contentResolver.openInputStream(uri)?.use { ins ->
@@ -420,6 +429,7 @@ private fun Root(app: JarvisApp, vm: ChatViewModel, terrainDemande: androidx.com
             else if (terrain == "ma_voix") fr.dd.jarvis.ui.MaVoixEcran(app, onFermer = { terrain = "" }, onDemander = demander)
             else if (terrain == "personnages") fr.dd.jarvis.ui.PersonnagesEcran(app, onFermer = { terrain = "" }, onDemander = demander)
             else if (terrain == "series") fr.dd.jarvis.ui.SerieEcran(app, onFermer = { terrain = "" }, onDemander = demander)
+            else if (terrain == "plans") fr.dd.jarvis.ui.StudioPlansEcran(app, onFermer = { terrain = "" })
             else if (terrain.startsWith("messages_vocaux")) fr.dd.jarvis.ui.MessagesVocauxEcran(app, terrain.substringAfter(':', ""), onFermer = { terrain = "" })
             else if (terrain.startsWith("declarer:")) fr.dd.jarvis.ui.DeclarationEnLigneEcran(app, terrain.removePrefix("declarer:"), onFermer = { terrain = "" })
             else when (tab) {

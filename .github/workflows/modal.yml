@@ -1,0 +1,52 @@
+name: Déployer Modal (vidéo JARVIS)
+
+# Déploie l'appli « jarvis-video » (modal_jarvis/jarvis_video.py) sur CHAQUE compte Modal listé dans le secret
+# MODAL_TOKENS (une ligne « ak-…:as-… » par compte : Modal › Settings › API Tokens), puis télécharge le modèle
+# dans le volume du compte. Dépôt public : aucun jeton, nom d'espace ni adresse n'est affiché dans le journal.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['modal_jarvis/**', '.github/workflows/modal.yml']
+
+jobs:
+  deployer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - run: pip install -q modal==1.7.0
+
+      - name: Déployer sur chaque compte Modal
+        env:
+          MODAL_TOKENS: ${{ secrets.MODAL_TOKENS }}
+        run: |
+          if [ -z "$MODAL_TOKENS" ]; then
+            echo "::warning::Ajoute le secret MODAL_TOKENS (Settings › Secrets and variables › Actions) : une ligne « ak-…:as-… » par compte Modal."
+            exit 0
+          fi
+          n=0; ok=0
+          while IFS= read -r ligne || [ -n "$ligne" ]; do
+            ligne=$(printf '%s' "$ligne" | tr -d '[:space:]')
+            [ -z "$ligne" ] && continue
+            n=$((n+1))
+            id="${ligne%%:*}"; secret="${ligne#*:}"
+            echo "::add-mask::$id"
+            echo "::add-mask::$secret"
+            if [ "$id" = "$ligne" ] || [ -z "$secret" ]; then echo "Compte $n : ligne illisible (attendu « ak-…:as-… »)"; continue; fi
+            if MODAL_TOKEN_ID="$id" MODAL_TOKEN_SECRET="$secret" modal deploy modal_jarvis/jarvis_video.py > /tmp/deploiement.log 2>&1 \
+               && MODAL_TOKEN_ID="$id" MODAL_TOKEN_SECRET="$secret" modal run modal_jarvis/jarvis_video.py::prechargement > /tmp/modele.log 2>&1; then
+              ok=$((ok+1)); echo "Compte $n : déployé ✅"
+            else
+              echo "Compte $n : échec ❌"
+              tail -n 25 /tmp/deploiement.log /tmp/modele.log 2>/dev/null | sed -E 's#https://[^ ]*modal\.run#https://***.modal.run#g; s#modal\.com/[^ ]*#modal.com/***#g; s#(ak|as|wk|ws)-[A-Za-z0-9]+#\1-***#g'
+            fi
+          done <<< "$MODAL_TOKENS"
+          echo "$ok/$n compte(s) Modal déployé(s)."
+          [ "$ok" -gt 0 ]

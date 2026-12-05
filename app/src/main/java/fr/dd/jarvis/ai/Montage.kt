@@ -116,7 +116,9 @@ object Montage {
         /** SÉRIE : identifiant de la série (voir [Serie]) — distribution, style, lieux et décors de sa bible. */
         val serie: String = "",
         /** Numéro de l'épisode de la série. */
-        val episode: Int = 0
+        val episode: Int = 0,
+        /** REMONTAGE d'un projet gardé (voir [ProjetsVideo]) : mêmes plans, voix et musique, avec les clips importés (Flow, Kling…). */
+        val projet: String = ""
     )
 
     /** Allongement (ms) pour que la voix off finisse 0,6 s avant la fin de la vidéo ; 0 si elle tient déjà, 12 s au plus. */
@@ -357,6 +359,7 @@ object Montage {
         val (largeur, hauteur) = if (d.tiktok) 1080 to 1920 else if (vertical) 720 to 1280 else 1280 to 720
         val travail = File(app.cacheDir, "montage_${System.currentTimeMillis()}").apply { mkdirs() }
         // Histoire : un court-métrage d'après TON récit, avec tes personnages (son propre découpage, mêmes finitions).
+        if (d.projet.isNotBlank()) return remonterHistoire(app, d, travail, largeur, hauteur, vertical, progres)
         if (d.histoire.isNotBlank()) return creerHistoire(app, d, travail, largeur, hauteur, vertical, progres)
 
         // 0. TikTok : niche, style, bandeau, concurrents et images modèles détectés depuis tes vidéos (chaque semaine).
@@ -608,7 +611,7 @@ object Montage {
         var animees = 0
         suspend fun animerImages() {
         if (aAnimer.isNotEmpty() && d.tiktok && modePlans != "stock") {
-            if (!MoteursVideo.disponible(app)) echecs += "animation IA des images : ajoute ton jeton Hugging Face gratuit (ou une clé NVIDIA) dans Réglages › IA › Images & vidéo pour de vraies images animées"
+            if (!MoteursVideo.disponible(app)) echecs += "animation IA des images : ajoute ton jeton Hugging Face gratuit (ou une clé NVIDIA, Modal, Kaggle) dans Réglages › IA › Images & vidéo pour de vraies images animées"
             else {
                 val limite = System.currentTimeMillis() + (if (avatar != null) 15 else 10) * 60_000L
                 for ((k, m) in aAnimer.withIndex()) {
@@ -621,7 +624,7 @@ object Montage {
                     else sansPersonnagesProteges(sb.plans.getOrNull((existants.size + m.i) % sb.plans.size)?.visuel.orEmpty()) +
                         ". Animate this exact image: flames flicker, feathers and smoke move, embers fly, slow epic camera push-in, keep the composition, no text."
                     val clip = withTimeoutOrNull(reste) {
-                        runCatching { withContext(Dispatchers.IO) { VideoGen.genereClip(app, prompt, 4, vertical, image = m.fichier) } }
+                        runCatching { withContext(Dispatchers.IO) { VideoGen.genereClip(app, prompt, 4, vertical, image = m.fichier, lents = false) } }
                             .onFailure { echecs += "animation IA de l'image ${k + 1} : ${it.message?.take(110)}" }.getOrNull()
                     }
                     if (clip == null || clip.size <= 10_000) break   // quota épuisé ou service indisponible : inutile d'insister
@@ -680,7 +683,7 @@ object Montage {
                             val bytes = if (ImageToVideoGen.disponible(app)) ImageToVideoGen.clipTexte(app, p.visuel, dureeClip, if (vertical) "9:16" else "16:9",
                                 suivi = { e -> verifierAnnulation(); etats[i] = if (e.startsWith("file")) "file" else "en cours"; resume() },
                                 limiteMs = 6 * 60_000L, limiteFileMs = 10 * 60_000L)
-                            else try { VideoGen.genereClip(app, p.visuel, dureeClip.toInt(), vertical) }
+                            else try { VideoGen.genereClip(app, p.visuel, dureeClip.toInt(), vertical, lents = false) }
                             catch (hf: Exception) { VideoProviderGen.genererClipSecours(app, p.visuel, dureeClip.toInt(), vertical) ?: throw hf }
                             File(travail, "plan_$i.mp4").apply { writeBytes(bytes) }
                         }
@@ -1071,6 +1074,41 @@ object Montage {
             return "❌ Aucune image de ton histoire n'a pu être dessinée :\n- " + regrouper(echecs).joinToString("\n- ")
         }
         val clips = animerPlans(app, sc, images, repliques, travail, vertical, echecs, progres)
+        return assemblerHistoire(app, d, sc, persos, voixDe, repliques, images, clips, null, echecs, travail, largeur, hauteur, vertical, progres)
+    }
+
+    /**
+     * REMONTAGE d'un projet gardé : ses plans, ses répliques et sa musique tels quels ; les clips importés (Flow, Kling…)
+     * remplacent l'animation de leur plan.
+     */
+    private suspend fun remonterHistoire(app: JarvisApp, d0: Demande, travail: File, largeur: Int, hauteur: Int, vertical: Boolean, progres: (String) -> Unit): String {
+        val pr = ProjetsVideo.charger(app, d0.projet) ?: run { travail.deleteRecursively(); return "❌ Projet de montage introuvable (supprimé ?)." }
+        val d = pr.demande.copy(style = "", signature = "", suitLaChaine = false, textes = false, projet = pr.id, brouillon = d0.brouillon)
+        val echecs = mutableListOf<String>()
+        val persos = personnagesDe(app, d)
+        val sc = pr.scenario
+        progres("🎬 Remontage de « ${sc.titre} » avec tes clips…")
+        val clips = HashMap<Int, ClipPlan>()
+        for ((i, c) in pr.clips) clips[i] = ClipPlan(c.fichier, c.dureeMs, c.derniere)
+        for ((n, e) in pr.imports.entries.withIndex()) {
+            val (i, f) = e
+            val p = sc.plans.getOrNull(i) ?: continue
+            progres("🎬 Clip importé ${n + 1}/${pr.imports.size} (plan ${i + 1})…")
+            val repliqueMs = pr.repliques[i]?.let { (pcm, fr) -> pcm.size * 1000L / fr }
+            val cible = repliqueMs?.let { Histoire.dureePlan(p, it) } ?: if (p.fixe) Histoire.dureePlan(p, null) else null
+            val g = runCatching { en30ips(app, f, travail, cible) }.getOrNull()
+            if (g == null) { echecs += "clip importé du plan ${i + 1} illisible : gardé tel quel" }
+            val v = g ?: f
+            clips[i] = ClipPlan(v, dureeMs(v) ?: 3_000L, derniereImage(v, File(travail, "fin_import_$i.png")))
+        }
+        return assemblerHistoire(app, d, sc, persos, Histoire.voix(sc, persos), pr.repliques, pr.images, clips, pr, echecs, travail, largeur, hauteur, vertical, progres)
+    }
+
+    /** Timeline, voix, bouches, sous-titres et musique d'une histoire, puis l'export ; le projet est gardé pour le studio des plans. */
+    private suspend fun assemblerHistoire(app: JarvisApp, d0: Demande, sc: Histoire.Scenario, persos: List<Personnages.Personnage>, voixDe: Map<String, String>,
+                                          repliques: Map<Int, Pair<ShortArray, Int>>, images: List<File?>, clips: Map<Int, ClipPlan>, projet: ProjetsVideo.Projet?,
+                                          echecs: MutableList<String>, travail: File, largeur: Int, hauteur: Int, vertical: Boolean, progres: (String) -> Unit): String {
+        var d = d0
         // Timeline : chaque plan dure sa réplique entière (ou son action). Plan animé par IA : le clip, puis, si la réplique
         // est plus longue, sa dernière image (bouche synchronisée) jusqu'à la fin de la réplique.
         val segments = mutableListOf<Segment>()
@@ -1109,7 +1147,7 @@ object Montage {
             SousTitres.reperes(listOf(sc.plans[i].replique), listOf(ms), motsMax = 3).map { it.copy(debutMs = it.debutMs + debut + DECALAGE_REPLIQUE, finMs = it.finMs + debut + DECALAGE_REPLIQUE) }
         }
         val sansMusique = d.musique.trim().lowercase() in setOf("aucune", "non", "false", "sans")
-        val musique = (if (d.musique.isNotBlank() && d.musique.trim().lowercase() !in setOf("auto", "aucune", "non", "false", "sans"))
+        val musique = projet?.musique ?: (if (d.musique.isNotBlank() && d.musique.trim().lowercase() !in setOf("auto", "aucune", "non", "false", "sans"))
             resoudreSources(app, d.musique, travail).firstOrNull()?.first else null)
             // Film sans aucune réplique (ton découpage n'en a pas) : une musique de fond composée pour lui, plutôt que le silence.
             ?: if (!sansMusique && repliques.isEmpty()) {
@@ -1122,9 +1160,16 @@ object Montage {
                 "\n\nVoix : " + voixDe.entries.joinToString(" · ") { "${it.key} = ${it.value}" } + "\n\nLieux :\n" + sc.lieux.entries.joinToString("\n") { "- ${it.key} : ${it.value}" },
             plans = sc.plans.map { Plan(it.visuel, if (it.replique.isNotBlank()) "${it.parle} : ${it.replique}" else "") },
             voixOff = sc.plans.filter { it.replique.isNotBlank() }.joinToString("\n") { "${it.parle} : ${it.replique}" }, musique = "", paroles = "", legende = sc.legende)
-        return finirMontage(app, Fin(d, sb, segments, listOfNotNull(piste), reperes, musique, false, enveloppe, niveaux, bouches, parties,
+        // Projet gardé (avant l'export, qui range le dossier de travail) : le studio des plans pourra le remonter.
+        val idProjet = projet?.id ?: ProjetsVideo.sauver(app, d.copy(textes = d0.textes, dureeS = d0.dureeS), sc, images,
+            clips.mapValues { (_, c) -> ProjetsVideo.Clip(c.fichier, c.duree, c.derniere) }, repliques, musique)
+        val fixes = images.indices.count { images[it] != null && it !in clips }
+        val resultat = finirMontage(app, Fin(d, sb, segments, listOfNotNull(piste), reperes, musique, false, enveloppe, niveaux, bouches, parties,
             avatar = false, nomAvatar = persos.joinToString(" et ") { it.nom }, credits = emptyList(), echecs = echecs, animees = clips.size,
             travail = travail, largeur = largeur, hauteur = hauteur, vertical = vertical), progres)
+        return if (idProjet != null && fixes > 0 && !resultat.startsWith("❌"))
+            resultat + "\n\n🎬 $fixes plan${if (fixes > 1) "s" else ""} en image fixe : [anime-les avec Google Flow ou Kling](jarvis://ecran/plans), puis « Remonter »."
+        else resultat
     }
 
     /** La réplique commence un peu après la coupe (le temps de voir qui parle). */
@@ -1287,41 +1332,58 @@ object Montage {
     private suspend fun animerPlans(app: JarvisApp, sc: Histoire.Scenario, images: List<File?>, repliques: Map<Int, Pair<ShortArray, Int>>, travail: File,
                                     vertical: Boolean, echecs: MutableList<String>, progres: (String) -> Unit): Map<Int, ClipPlan> {
         if (!MoteursVideo.disponible(app)) {
-            echecs += "animation IA des plans : ajoute ton jeton Hugging Face gratuit (ou une clé NVIDIA) dans Réglages › IA › Images & vidéo pour que les personnages bougent vraiment"
+            echecs += "animation IA des plans : ajoute ton jeton Hugging Face gratuit (ou une clé NVIDIA, Modal, Kaggle) dans Réglages › IA › Images & vidéo pour que les personnages bougent vraiment"
             return emptyMap()
         }
         val out = HashMap<Int, ClipPlan>()
         val candidats = sc.plans.indices.filter { images.getOrNull(it) != null }
+        fun repliqueMs(i: Int) = repliques[i]?.let { (pcm, f) -> pcm.size * 1000L / f }
+        fun secondes(i: Int): Int { val p = sc.plans[i]; val r = repliqueMs(i)
+            return if (r != null) ceil((r + 600) / 1000.0).toInt().coerceIn(2, 5)
+                else ceil(Histoire.dureePlan(p, null) / 1000.0).toInt().coerceIn(2, if (p.fixe) 5 else 3) }   // plan muet : court (et moins de quota)
         // Long découpage (15 plans et plus) : plus de temps, pour que les derniers plans bougent aussi.
         val limite = System.currentTimeMillis() + (candidats.size * 2).coerceIn(20, 35) * 60_000L
+        var raison = ""
         for ((n, i) in candidats.withIndex()) {
             verifierAnnulation()
             val reste = limite - System.currentTimeMillis()
-            if (reste < 60_000L) { echecs += "animation IA : ${out.size} plan${if (out.size > 1) "s" else ""} animé${if (out.size > 1) "s" else ""} sur ${candidats.size} (temps maximal écoulé)"; break }
+            if (reste < 60_000L) { raison = "temps maximal écoulé"; break }
             val p = sc.plans[i]
             progres("🎥 Animation IA du plan ${n + 1}/${candidats.size}…")
-            val repliqueMs = repliques[i]?.let { (pcm, f) -> pcm.size * 1000L / f }
-            val secondes = if (repliqueMs != null) ceil((repliqueMs + 600) / 1000.0).toInt().coerceIn(2, 5)
-                else ceil(Histoire.dureePlan(p, null) / 1000.0).toInt().coerceIn(2, if (p.fixe) 5 else 3)   // plan muet : court (et moins de quota)
-            var raison = ""
+            // Moteurs rapides seulement : Kaggle (lent) reprend ensuite TOUS les plans restants en un seul lot.
             val clip = withTimeoutOrNull(reste) {
-                runCatching { withContext(Dispatchers.IO) { VideoGen.genereClip(app, sansPersonnagesProteges(Histoire.promptAnimation(p)), secondes, vertical, image = images[i]) {
-                    moteur -> progres("🎥 Animation IA du plan ${n + 1}/${candidats.size} ($moteur)…") } } }
+                runCatching { withContext(Dispatchers.IO) { VideoGen.genereClip(app, sansPersonnagesProteges(Histoire.promptAnimation(p)), secondes(i), vertical, image = images[i], suivi = {
+                    moteur -> progres("🎥 Animation IA du plan ${n + 1}/${candidats.size} ($moteur)…") }, lents = false) } }
                     .onFailure { raison = it.message?.take(160).orEmpty() }.getOrNull()
             }
-            if (clip == null || clip.size <= 10_000) {
-                // Quota du jour épuisé (ou service indisponible) : les plans suivants restent des images animées au montage.
-                echecs += "animation IA : ${out.size} plan${if (out.size > 1) "s" else ""} sur ${candidats.size} animé${if (out.size > 1) "s" else ""} " +
-                    "(les autres en images animées : bouche synchronisée, ailes…)" + if (raison.isNotBlank()) " — $raison" else ""
-                break
-            }
-            val brut = File(travail, "plan_${i}_16.mp4").apply { writeBytes(clip) }
-            // Réplique plus longue que le clip : le clip s'étire sur toute la réplique (jamais d'image figée).
-            val cible = repliqueMs?.let { Histoire.dureePlan(p, it) } ?: if (p.fixe) Histoire.dureePlan(p, null) else null
-            val f = runCatching { en30ips(app, brut, travail, cible) }.getOrNull() ?: brut
-            out[i] = ClipPlan(f, dureeMs(f) ?: (secondes * 1000L), derniereImage(f, File(travail, "fin_plan_$i.png")))
+            // Quota du jour épuisé (ou service indisponible) : inutile d'insister sur les moteurs rapides.
+            if (clip == null || clip.size <= 10_000) break
+            out[i] = garderClip(app, sc.plans[i], i, clip, repliqueMs(i), secondes(i), travail)
         }
+        // Plans restants : un lot sur le GPU gratuit de Kaggle (plusieurs minutes, mais tous d'un coup).
+        val restants = candidats.filter { it !in out }
+        if (restants.isNotEmpty() && MoteursVideo.kaggleDisponible(app)) {
+            verifierAnnulation()
+            progres("🎥 Kaggle : ${restants.size} plan${if (restants.size > 1) "s" else ""} à animer sur le GPU gratuit (≈ ${5 + restants.size * 3} min)…")
+            runCatching {
+                Kaggle.animerLot(app, restants.map { i -> Kaggle.Plan(i, images[i]!!, sansPersonnagesProteges(Histoire.promptAnimation(sc.plans[i])), secondes(i)) }, vertical) { progres("🎥 $it") }
+            }.onSuccess { lot ->
+                for ((i, clip) in lot) runCatching { out[i] = garderClip(app, sc.plans[i], i, clip, repliqueMs(i), secondes(i), travail) }
+                if (lot.size < restants.size) raison = "Kaggle : ${lot.size} plan${if (lot.size > 1) "s" else ""} sur ${restants.size}"
+            }.onFailure { e -> MoteursVideo.noterEchecKaggle(e); raison = (if (raison.isBlank()) "" else "$raison ; ") + (e.message?.take(160) ?: "Kaggle indisponible") }
+        }
+        if (out.size < candidats.size)
+            echecs += "animation IA : ${out.size} plan${if (out.size > 1) "s" else ""} sur ${candidats.size} animé${if (out.size > 1) "s" else ""} " +
+                "(les autres en images animées : bouche synchronisée, ailes…)" + if (raison.isNotBlank()) " — $raison" else ""
         return out
+    }
+
+    /** Clip d'un plan, converti en 30 images/s et étiré sur toute sa réplique (jamais d'image figée). */
+    private suspend fun garderClip(app: JarvisApp, p: Histoire.Plan, i: Int, clip: ByteArray, repliqueMs: Long?, secondes: Int, travail: File): ClipPlan {
+        val brut = File(travail, "plan_${i}_16.mp4").apply { writeBytes(clip) }
+        val cible = repliqueMs?.let { Histoire.dureePlan(p, it) } ?: if (p.fixe) Histoire.dureePlan(p, null) else null
+        val f = runCatching { en30ips(app, brut, travail, cible) }.getOrNull() ?: brut
+        return ClipPlan(f, dureeMs(f) ?: (secondes * 1000L), derniereImage(f, File(travail, "fin_plan_$i.png")))
     }
 
     /** Dernière image d'une vidéo (PNG), pour enchaîner sur une image fixe sans saut. */

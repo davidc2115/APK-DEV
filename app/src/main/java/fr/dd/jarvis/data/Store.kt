@@ -563,13 +563,15 @@ class Store(context: Context) {
         hfTokensSupp.removeAt(i)
     }
     val falApiKey = SecretPref("falApiKey")
-    /** Moteurs vidéo gratuits en plus de Hugging Face (voir MoteursVideo) : NVIDIA (sinon la clé NVIDIA des fournisseurs IA). */
+    /** Moteurs vidéo gratuits en plus de Hugging Face (voir MoteursVideo) : NVIDIA (sinon la clé NVIDIA des fournisseurs IA), Modal, Kaggle. */
     val nvidiaVideoKey = SecretPref("nvidiaVideoKey")
-    /** Clés supplémentaires des moteurs vidéo gratuits (autres comptes, à tour de rôle) : « nvidia ». */
-    val clesVideoSupp: Map<String, SnapshotStateList<String>> = listOf("nvidia")
+    val modalVideoKey = SecretPref("modalVideoKey")
+    val kaggleVideoKey = SecretPref("kaggleVideoKey")
+    /** Clés supplémentaires des moteurs vidéo gratuits (autres comptes, à tour de rôle) : « nvidia », « modal », « kaggle ». */
+    val clesVideoSupp: Map<String, SnapshotStateList<String>> = listOf("nvidia", "modal", "kaggle")
         .associateWith { r -> mutableStateListOf<String>().also { it.addAll(readSecretList("video_${r}_supp")) } }
     fun clePrincipaleVideo(reserve: String): SecretPref? = when (reserve) {
-        "nvidia" -> nvidiaVideoKey; else -> null
+        "nvidia" -> nvidiaVideoKey; "modal" -> modalVideoKey; "kaggle" -> kaggleVideoKey; else -> null
     }
     /** Moteurs retirés (ModelScope, Zhipu) : leurs clés éventuellement enregistrées sont effacées du stockage chiffré. */
     private val clesRetirees = runCatching {
