@@ -359,19 +359,24 @@ object MoteursVideo {
     internal fun demandeEtat(texte: String): Boolean {
         val n = fr.dd.jarvis.societe.core.normaliser(texte)
         val sujet = Regex("\\b(kaggle|modal|moteurs? (video|gratuits?)|cles? (video|kaggle|modal|des moteurs)|cosmos)\\b").containsMatchIn(n) ||
-            Regex("\\betat des moteurs\\b").containsMatchIn(n)
+            Regex("\\betat des moteurs\\b").containsMatchIn(n) || remiseEnService(texte)
         val verbe = Regex("\\b(teste[rsz]?|test|verifie[rsz]?|etat|marche(nt)?|fonctionne(nt)?|quota|restant(es)?|reste|statut|dispo(nible)?s?|valide[s]?)\\b").containsMatchIn(n)
         return sujet && verbe
     }
 
+    /** « Remets en service les moteurs vidéo » : leurs pauses sont levées avant le rapport. */
+    internal fun remiseEnService(texte: String): Boolean =
+        Regex("\\bremet\\w* en service\\b.*\\bmoteurs?\\b").containsMatchIn(fr.dd.jarvis.societe.core.normaliser(texte))
+
     /** Rapport complet pour le chat : version installée, état de chaque moteur, puis vérification en direct de Modal et Kaggle. */
-    suspend fun rapport(app: JarvisApp): String {
+    suspend fun rapport(app: JarvisApp, remettre: Boolean = false): String {
+        if (remettre) reprendre()
         val version = runCatching { app.packageManager.getPackageInfo(app.packageName, 0).versionName }.getOrNull() ?: "?"
         val local = runCatching { etat(app) }.getOrElse { "❌ ${it.message ?: it.javaClass.simpleName}" }
         val direct = if (configure(app, MODAL) || configure(app, KAGGLE))
             withContext(Dispatchers.IO) { runCatching { verifier(app) }.getOrElse { "❌ ${it.message ?: it.javaClass.simpleName}" } }
             else "Aucun compte Modal ni Kaggle enregistré (Réglages › IA › Médias › Vidéo IA)."
-        return "🎥 Moteurs vidéo — JARVIS $version\n\n$local\n\n🔎 Vérification en direct :\n$direct"
+        return (if (remettre) "♻️ Moteurs vidéo remis en service.\n" else "") + "🎥 Moteurs vidéo — JARVIS $version\n\n$local\n\n🔎 Vérification en direct :\n$direct"
     }
 
     /** Remet tous les moteurs en service (après avoir ajouté une clé, par exemple). */

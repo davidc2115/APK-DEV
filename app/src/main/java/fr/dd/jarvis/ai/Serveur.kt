@@ -897,7 +897,8 @@ object Serveur {
      * (réflexe télé / lumière, puis réflexe appareil, puis outil ha_entites du cerveau) — chaque fois tout l'inventaire
      * de la maison par le réseau. Toute action (POST) l'oublie aussitôt : un état n'est jamais relu périmé après un ordre.
      */
-    private const val ETATS_DUREE_MS = 4_000L
+    /** Liste des appareils gardée 10 s (préchargée pendant que tu parles) : la commande ne la redemande pas. */
+    private const val ETATS_DUREE_MS = 10_000L
     private class EtatsHa(val cle: String, val corps: String, val le: Long)
     @Volatile private var etatsHa: EtatsHa? = null
     private val generationEtats = java.util.concurrent.atomic.AtomicInteger()
@@ -920,6 +921,8 @@ object Serveur {
             val req = Request.Builder().url(haBaseDirecte(app) + "/api/").header("Authorization", "Bearer ${app.store.haToken.value.trim()}").get().build()
             http.newBuilder().callTimeout(6, TimeUnit.SECONDS).build().newCall(req).execute().close()
         }
+        // La liste des appareils aussi : la commande dite trouve son poêle / sa télé sans attendre le serveur.
+        runCatching { ha(app, "GET", "/api/states", frais = true) }
     }
 
     /** [frais] : relit toujours Home Assistant (attente d'une entité qui vient d'être créée, par exemple). */
@@ -1267,8 +1270,10 @@ object Serveur {
     /** Délai de vérification immédiate selon le type d'appareil : une lampe répond vite, un poêle ou une télé non. */
     internal fun budgetMs(domaine: String): Long = when (domaine) {
         "light", "switch", "input_boolean", "input_number", "input_select", "input_text", "input_button", "button", "scene", "script",
-        "automation", "number", "select", "siren" -> 3_000L
-        else -> 8_000L
+        "automation", "number", "select", "siren" -> 2_500L
+        // Poêle, télé, volet… : réponse au bout de 3,5 s au plus ; s'ils sont plus lents (poêles en cloud), la vérification
+        // continue en arrière-plan (SuiviHa) et te prévient seulement si ça n'a pas pris.
+        else -> 3_500L
     }
 
     /** Appareils lents (poêle, chauffe-eau, volet, télé, serrure…) : vérifiés encore quelques minutes en arrière-plan. */
@@ -1298,8 +1303,8 @@ object Serveur {
         val limite = debut + budgetMs(domaine)
         var relu = false
         while (aVerifier.isNotEmpty() && System.currentTimeMillis() < limite) {
-            Thread.sleep(if (relu) 1_000 else 400)
-            if (!relu && System.currentTimeMillis() - debut >= 2_500) {
+            Thread.sleep(if (relu) 700 else 300)
+            if (!relu && System.currentTimeMillis() - debut >= 1_200) {
                 relu = true
                 // Pas encore confirmé : Home Assistant interroge l'appareil tout de suite (intégrations lentes, cloud…).
                 runCatching { ha(app, "POST", "/api/services/homeassistant/update_entity", JSONObject().put("entity_id", JSONArray(aVerifier.toList()))) }

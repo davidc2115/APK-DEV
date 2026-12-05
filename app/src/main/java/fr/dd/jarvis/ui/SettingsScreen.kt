@@ -2638,11 +2638,19 @@ private fun MoteursGratuits(store: fr.dd.jarvis.data.Store) {
     }
     if (etat.isNotBlank()) Text(etat, color = HudText, fontSize = 12.sp)
     if (verif.isNotBlank()) Text(verif, color = HudText, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp, bottom = 4.dp))
-    // Pleine largeur, hors d'une rangée qui défile : un appui un peu glissé n'est plus pris pour un défilement.
-    HudButton(if (verifEnCours) "Vérification…" else "État des moteurs", Modifier.fillMaxWidth(), enabled = !verifEnCours, filled = true) { montrer() }
+    // Même chemin que les liens de ce bloc (qui marchent) : JARVIS s'ouvre sur le chat avec la demande, et le rapport
+    // complet (version, état de chaque moteur, vérification en direct de Modal et Kaggle) arrive dans la conversation.
+    fun demander(phrase: String) {
+        runCatching { montrer() }
+        runCatching {
+            ctx.startActivity(android.content.Intent(ctx, fr.dd.jarvis.MainActivity::class.java).putExtra("demande", phrase)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP or android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+    HudButton("État des moteurs", Modifier.fillMaxWidth(), filled = true) { demander("teste mes clés Kaggle et Modal") }
     Spacer(Modifier.height(6.dp))
-    HudButton("Remettre en service", Modifier.fillMaxWidth(), enabled = !verifEnCours) { fr.dd.jarvis.ai.MoteursVideo.reprendre(); montrer() }
-    Text("Ou demande dans le chat : « teste mes clés Kaggle et Modal ».", color = HudDim, fontSize = 10.sp)
+    HudButton("Remettre en service", Modifier.fillMaxWidth()) { demander("remets en service les moteurs vidéo") }
+    Text("Le rapport s'affiche dans le chat (ou demande-le : « teste mes clés Kaggle et Modal »).", color = HudDim, fontSize = 10.sp)
 }
 
 /** Clés d'un moteur vidéo : principale, autres comptes (fin de la clé, retrait), ajout, et le lien pour en créer une. */

@@ -525,9 +525,10 @@ class Brain(
                 // Le média trouvé est passé par son identifiant : pas de seconde recherche.
                 // Un lancement n'est fait par le raccourci que si le titre est VRAIMENT dans la bibliothèque ; sinon la demande
                 // va à l'IA, qui comprend la phrase entière (avant : « Je ne trouve pas « pour le partage Freebox… » »).
-                val ok = outil != "plex_lancer" || runCatching {
+                // Commande de la télé ou de la maison (« mets TF1 », « monte le son ») : pas de recherche Plex (lente) avant.
+                val ok = outil != "plex_lancer" || (MaisonDirecte.analyser(texteUser) == null && runCatching {
                     Plex.trouver(app, args.optString("titre"), strict = true).meilleur?.optString("ratingKey")?.takeIf { it.isNotBlank() }?.also { args.put("titre", it) } != null
-                }.getOrDefault(false)
+                }.getOrDefault(false))
                 if (ok) {
                     onStatus("🎬 Plex…")
                     args.remove("verifier")
@@ -659,7 +660,7 @@ class Brain(
         // il refaisait une vidéo ordinaire (personnages humains au lieu de ceux de la série).
         if (reflexes && !multi) {
             // « Teste mes clés Kaggle / Modal », « état des moteurs vidéo » : vérification en direct, sans passer par l'IA.
-            if (MoteursVideo.demandeEtat(texteUser)) { onStatus("🔎 Vérification des moteurs vidéo…"); return reflexe(MoteursVideo.rapport(app)) }
+            if (MoteursVideo.demandeEtat(texteUser)) { onStatus("🔎 Vérification des moteurs vidéo…"); return reflexe(MoteursVideo.rapport(app, MoteursVideo.remiseEnService(texteUser))) }
             retoucheDirecte(texteUser)?.let { return reflexe(it) }
             serieDirecte(texteUser, onStatus)?.let { return reflexe(it) }
             chansonDirecte(texteUser, onStatus)?.let { return reflexe(it) }
