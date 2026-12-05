@@ -777,7 +777,7 @@ fun SettingsScreen(app: JarvisApp, onAsk: (String) -> Unit = {}) {
         VoletReglages("ia", "medias", "Images", "images cloudflare workers generation dessin") {
             CfPanel(store, app)
         },
-        VoletReglages("ia", "medias", "Vidéo IA", "video fal wan generation animation") {
+        VoletReglages("ia", "medias", "Vidéo IA", "video fal wan generation animation nvidia cosmos modelscope zhipu cogvideox ltx moteurs gratuits") {
             PollinationsPanel(store)
         },
         VoletReglages("ia", "medias", "Ma voix (chansons)", "ma voix chanson chanter enregistrer micro seed vc musique ace step") {
@@ -2571,8 +2571,42 @@ private fun PollinationsPanel(store: fr.dd.jarvis.data.Store) {
             }
         }
         if (hfTest.isNotBlank()) Text(hfTest, color = if (!hfTest.contains("❌")) HudText else HudDim, fontSize = 12.sp)
-        Text("Ordre vidéo : Hugging Face (quota gratuit limité), puis Gemini Omni si le projet dispose d’un quota vidéo, puis Dreamina. Dreamina peut facturer les générations. fal.ai reste disponible pour l’animation d’image.", color = HudDim, fontSize = 11.sp)
+        MoteursGratuits(store)
+        Text("Ordre vidéo : les moteurs gratuits ci-dessus (Hugging Face, NVIDIA, ModelScope, Zhipu), puis Gemini Omni si le projet dispose d’un quota vidéo, puis Dreamina. Dreamina peut facturer les générations. fal.ai reste disponible pour l’animation d’image.", color = HudDim, fontSize = 11.sp)
     }
+}
+
+/**
+ * Autres moteurs vidéo GRATUITS (chacun sa réserve de quota, en plus de Hugging Face) : NVIDIA Cosmos3, ModelScope
+ * Wan 2.2 5B, Zhipu CogVideoX-Flash — et l'état de chaque moteur (prêt, en pause, clé à ajouter).
+ */
+@Composable
+private fun MoteursGratuits(store: fr.dd.jarvis.data.Store) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val app = ctx.applicationContext as? fr.dd.jarvis.JarvisApp
+    var etat by remember { mutableStateOf("") }
+    fun ouvrir(url: String) = runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    Spacer(Modifier.height(12.dp))
+    Text("Autres moteurs vidéo gratuits (quota séparé de Hugging Face)", color = HudText, fontSize = 13.sp)
+    Text("Quand le quota Hugging Face du jour est épuisé, JARVIS passe automatiquement au moteur suivant. Chaque clé est gratuite, sans carte bancaire.", color = HudDim, fontSize = 11.sp)
+    HudTextField(store.nvidiaVideoKey.value, { v -> runCatching { store.nvidiaVideoKey.set(v.trim()) }; fr.dd.jarvis.ai.MoteursVideo.reprendre() }, Modifier.fillMaxWidth(),
+        label = "NVIDIA — clé nvapi- (Cosmos3, vidéo 720p)", password = true)
+    if (store.nvidiaVideoKey.value.isBlank() && store.externalProviderKey("nvidia").isNotBlank())
+        Text("✅ Ta clé NVIDIA des fournisseurs IA est déjà utilisée pour la vidéo.", color = HudText, fontSize = 11.sp)
+    HudTextField(store.modelscopeToken.value, { v -> runCatching { store.modelscopeToken.set(v.trim()) }; fr.dd.jarvis.ai.MoteursVideo.reprendre() }, Modifier.fillMaxWidth(),
+        label = "ModelScope — jeton ms- (Wan 2.2 5B, GPU gratuit d'Alibaba)", password = true)
+    HudTextField(store.zhipuVideoKey.value, { v -> runCatching { store.zhipuVideoKey.set(v.trim()) }; fr.dd.jarvis.ai.MoteursVideo.reprendre() }, Modifier.fillMaxWidth(),
+        label = "Zhipu — clé open.bigmodel.cn (CogVideoX-Flash)", password = true)
+    Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        HudButton("Clé NVIDIA") { ouvrir("https://build.nvidia.com/settings/api-keys") }
+        HudButton("Jeton ModelScope") { ouvrir("https://modelscope.cn/my/myaccesstoken") }
+        HudButton("Clé Zhipu") { ouvrir("https://open.bigmodel.cn/usercenter/apikeys") }
+    }
+    Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        HudButton("État des moteurs") { etat = app?.let { fr.dd.jarvis.ai.MoteursVideo.etat(it) } ?: "" }
+        HudButton("Remettre en service") { fr.dd.jarvis.ai.MoteursVideo.reprendre(); etat = app?.let { fr.dd.jarvis.ai.MoteursVideo.etat(it) } ?: "" }
+    }
+    if (etat.isNotBlank()) Text(etat, color = HudText, fontSize = 12.sp)
 }
 
 @Composable

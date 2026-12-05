@@ -26,7 +26,9 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /**
- * Génération de courtes vidéos IA (plans individuels) via Hugging Face — un Space officiel « ZeroGPU »
+ * Génération de courtes vidéos IA (plans individuels). Le choix du moteur gratuit (Hugging Face, NVIDIA, ModelScope,
+ * Zhipu) est fait par [MoteursVideo] ; ici, le Space Hugging Face historique (Wan 2.2 14B) et l'assemblage.
+ * Historique : via Hugging Face — un Space officiel « ZeroGPU »
  * (Space ZeroGPU Wan 2.2 image → vidéo), utilisable GRATUITEMENT avec un simple compte Hugging Face (sans carte bancaire), mais avec
  * un vrai quota journalier de calcul GPU limité (≈5 min/jour pour un compte gratuit) : peut être lent (file
  * d'attente partagée) ou refuser une fois le quota du jour épuisé — SANS garantie de service (c'est un service
@@ -85,21 +87,21 @@ object VideoGen {
 
     /** Génère un plan (clip) via le Space Hugging Face ; retourne les octets mp4. Erreur explicite si le token
      *  manque/est refusé, si le quota GPU gratuit du jour est épuisé, ou si le service est indisponible. */
-    internal suspend fun genereClip(app: JarvisApp, prompt: String, dureeDemandee: Int, vertical: Boolean, image: File? = null): ByteArray {
-        // Génération vidéo gratuite via Hugging Face ZeroGPU. Aucun appel fal.ai n'est effectué.
-        if (!HfJetons.configure(app)) throw ApiException(401,
-            "Token Hugging Face gratuit manquant : crée-en un sur huggingface.co/settings/tokens puis ajoute-le dans Réglages › IA › Images & vidéo. fal.ai n'est plus utilisé pour la génération vidéo.")
+    internal suspend fun genereClip(app: JarvisApp, prompt: String, dureeDemandee: Int, vertical: Boolean, image: File? = null, suivi: (String) -> Unit = {}): ByteArray {
+        // Génération vidéo GRATUITE : Hugging Face, NVIDIA, ModelScope, Zhipu (voir MoteursVideo). Aucun appel fal.ai n'est effectué.
+        if (!MoteursVideo.disponible(app)) throw ApiException(401,
+            "Aucun moteur vidéo gratuit : ajoute ton jeton Hugging Face (huggingface.co/settings/tokens) — ou une clé NVIDIA, ModelScope ou Zhipu — dans Réglages › IA › Images & vidéo.")
         // Le service anime une IMAGE : sans image fournie, JARVIS en crée une d'abord (Cloudflare ou Hugging Face, gratuits), au bon format.
         val depart = image ?: runCatching {
             ImageGen.generate(app, "$prompt, ${if (vertical) "vertical portrait 9:16" else "horizontal 16:9"} composition, cinematic, highly detailed, no text",
                 "flux-2-klein-4b", if (vertical) 768 else 1344, if (vertical) 1344 else 768).first
         }.getOrElse { throw ApiException(0, "pas d'image de départ à animer (génération d'image impossible : ${it.message?.take(160)})") }
-        // Plusieurs comptes Hugging Face : le suivant prend le relais quand le quota gratuit d'un compte est épuisé.
-        return HfJetons.avec(app) { token -> withContext(Dispatchers.IO) { animer(token, depart, prompt, dureeDemandee) } }
+        // Le premier moteur gratuit disponible (comptes Hugging Face à tour de rôle, puis NVIDIA, ModelScope, Zhipu).
+        return MoteursVideo.animer(app, depart, prompt, dureeDemandee, vertical, suivi)
     }
 
     /** Anime [image] sur le Space ZeroGPU (API Gradio : envoi de l'image, appel, suivi en flux) ; octets mp4. */
-    private fun animer(token: String, image: File, prompt: String, dureeDemandee: Int): ByteArray {
+    internal fun animer(token: String, image: File, prompt: String, dureeDemandee: Int): ByteArray {
         val duree = dureeDemandee.coerceIn(2, 5).toDouble()   // 0,5 à 5 s possibles (8 à 80 images à 16 i/s)
         val fichier = JSONObject().put("path", envoyerFichier(token, image)).put("orig_name", image.name)
             .put("meta", JSONObject().put("_type", "gradio.FileData"))
@@ -279,7 +281,8 @@ object VideoGen {
         val out = File(dossier(app), "montage_${System.currentTimeMillis()}.mp4")
         out.parentFile?.mkdirs()
         suspendCancellableCoroutine { cont ->
-            val items = clips.map { f -> EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(f))).build() }
+            // Son retiré : certains moteurs (LTX) rendent un son, d'autres non — un mélange ferait échouer l'assemblage.
+            val items = clips.map { f -> EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(f))).setRemoveAudio(true).build() }
             val sequence = EditedMediaItemSequence(items)
             val composition = Composition.Builder(sequence).build()
             val transformer = Transformer.Builder(app)

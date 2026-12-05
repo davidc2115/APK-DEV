@@ -240,7 +240,7 @@ object Montage {
 
     /** Lance le(s) montage(s) en arrière-plan ; le résultat arrive dans le chat. Renvoie le message immédiat. */
     fun lancer(app: JarvisApp, d: Demande): String {
-        val sansIa = !ImageToVideoGen.disponible(app) && !HfJetons.configure(app) && !VideoProviderGen.disponible(app)
+        val sansIa = !ImageToVideoGen.disponible(app) && !MoteursVideo.disponible(app) && !VideoProviderGen.disponible(app)
         if (sansIa && d.sources.isBlank() && !Stock.disponible(app))
             return "❌ Pour créer des plans vidéo, configure Hugging Face, Gemini (si quota vidéo disponible) ou Dreamina dans Réglages › IA › Images & vidéo — ou donne-moi des vidéos/images existantes à monter (paramètre sources)."
         val duree = d.dureeS.coerceIn(5, 180)
@@ -608,13 +608,13 @@ object Montage {
         var animees = 0
         suspend fun animerImages() {
         if (aAnimer.isNotEmpty() && d.tiktok && modePlans != "stock") {
-            if (!HfJetons.configure(app)) echecs += "animation IA des images : ajoute ton jeton Hugging Face gratuit (Réglages › IA › Images & vidéo) pour de vraies images animées"
+            if (!MoteursVideo.disponible(app)) echecs += "animation IA des images : ajoute ton jeton Hugging Face gratuit (ou une clé NVIDIA, ModelScope, Zhipu) dans Réglages › IA › Images & vidéo pour de vraies images animées"
             else {
                 val limite = System.currentTimeMillis() + (if (avatar != null) 15 else 10) * 60_000L
                 for ((k, m) in aAnimer.withIndex()) {
                     val reste = limite - System.currentTimeMillis()
                     if (reste < 60_000L) break
-                    progres("🎥 Animation IA de l'image ${k + 1}/${aAnimer.size} (Hugging Face, quota gratuit)…")
+                    progres("🎥 Animation IA de l'image ${k + 1}/${aAnimer.size} (moteurs gratuits)…")
                     val prompt = if (avatar != null) "Animate this exact image: ${avatar.nom} talks to the camera, its mouth (or beak) opens and closes in rhythm " +
                         "as if speaking, expressive face and eyes, small natural head movements and gestures, static camera, keep exactly the same character " +
                         "design, colours and background, no text."
@@ -639,7 +639,7 @@ object Montage {
         // (fal.ai) ou sans quota gratuit (Gemini). L'IA vidéo ne sert qu'en l'absence de tout plan.
         val clipsStock = medias
         val manque = if (modePlans == "stock" || modePlans == "images" || (modePlans == "auto" && medias.isNotEmpty())) 0L else manqueTotal
-        val iaPossible = ImageToVideoGen.disponible(app) || HfJetons.configure(app) || VideoProviderGen.disponible(app)
+        val iaPossible = ImageToVideoGen.disponible(app) || MoteursVideo.disponible(app) || VideoProviderGen.disponible(app)
         suspend fun plansIa(): List<Triple<Int, File, String>> = if (manque > 0 && iaPossible) {
             val nb = max(1, ceil(manque / 5000.0).toInt())
             val dureeClip = (manque / 1000.0 / nb).coerceIn(2.0, 5.0)
@@ -1282,8 +1282,8 @@ object Montage {
      */
     private suspend fun animerPlans(app: JarvisApp, sc: Histoire.Scenario, images: List<File?>, repliques: Map<Int, Pair<ShortArray, Int>>, travail: File,
                                     vertical: Boolean, echecs: MutableList<String>, progres: (String) -> Unit): Map<Int, ClipPlan> {
-        if (!HfJetons.configure(app)) {
-            echecs += "animation IA des plans : ajoute ton jeton Hugging Face gratuit (Réglages › IA › Images & vidéo) pour que les personnages bougent vraiment"
+        if (!MoteursVideo.disponible(app)) {
+            echecs += "animation IA des plans : ajoute ton jeton Hugging Face gratuit (ou une clé NVIDIA, ModelScope, Zhipu) dans Réglages › IA › Images & vidéo pour que les personnages bougent vraiment"
             return emptyMap()
         }
         val out = HashMap<Int, ClipPlan>()
@@ -1295,13 +1295,14 @@ object Montage {
             val reste = limite - System.currentTimeMillis()
             if (reste < 60_000L) { echecs += "animation IA : ${out.size} plan${if (out.size > 1) "s" else ""} animé${if (out.size > 1) "s" else ""} sur ${candidats.size} (temps maximal écoulé)"; break }
             val p = sc.plans[i]
-            progres("🎥 Animation IA du plan ${n + 1}/${candidats.size} (Hugging Face)…")
+            progres("🎥 Animation IA du plan ${n + 1}/${candidats.size}…")
             val repliqueMs = repliques[i]?.let { (pcm, f) -> pcm.size * 1000L / f }
             val secondes = if (repliqueMs != null) ceil((repliqueMs + 600) / 1000.0).toInt().coerceIn(2, 5)
                 else ceil(Histoire.dureePlan(p, null) / 1000.0).toInt().coerceIn(2, if (p.fixe) 5 else 3)   // plan muet : court (et moins de quota)
             var raison = ""
             val clip = withTimeoutOrNull(reste) {
-                runCatching { withContext(Dispatchers.IO) { VideoGen.genereClip(app, sansPersonnagesProteges(Histoire.promptAnimation(p)), secondes, vertical, image = images[i]) } }
+                runCatching { withContext(Dispatchers.IO) { VideoGen.genereClip(app, sansPersonnagesProteges(Histoire.promptAnimation(p)), secondes, vertical, image = images[i]) {
+                    moteur -> progres("🎥 Animation IA du plan ${n + 1}/${candidats.size} ($moteur)…") } } }
                     .onFailure { raison = it.message?.take(160).orEmpty() }.getOrNull()
             }
             if (clip == null || clip.size <= 10_000) {

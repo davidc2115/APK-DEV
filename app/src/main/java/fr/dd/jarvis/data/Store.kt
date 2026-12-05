@@ -563,6 +563,10 @@ class Store(context: Context) {
         hfTokensSupp.removeAt(i)
     }
     val falApiKey = SecretPref("falApiKey")
+    /** Moteurs vidéo gratuits en plus de Hugging Face (voir MoteursVideo) : NVIDIA (sinon la clé NVIDIA des fournisseurs IA), ModelScope, Zhipu. */
+    val nvidiaVideoKey = SecretPref("nvidiaVideoKey")
+    val modelscopeToken = SecretPref("modelscopeToken")
+    val zhipuVideoKey = SecretPref("zhipuVideoKey")
     val dreaminaApiKey = SecretPref("dreaminaApiKey")
     val dreaminaModel = SPref("dreaminaModel", "seedance-1-5-pro-251215")
     // ---- Worker Cloudflare personnel pour animer une image avec Wan 2.2 (sans token Hugging Face côté Android)
