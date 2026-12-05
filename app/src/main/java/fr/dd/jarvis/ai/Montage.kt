@@ -1367,6 +1367,12 @@ object Montage {
         }
         // Plans restants : un lot sur le GPU gratuit de Kaggle (plusieurs minutes, mais tous d'un coup).
         val restants = candidats.filter { it !in out }
+        // Kaggle configuré mais en pause après un échec récent : on le dit (avant, il était sauté sans un mot).
+        if (restants.isNotEmpty() && !MoteursVideo.kaggleDisponible(app) && MoteursVideo.configure(app, MoteursVideo.KAGGLE)) MoteursVideo.pauseKaggle()?.let { (fin, pourquoi) ->
+            raison = (if (raison.isBlank()) "" else "$raison ; ") + "Kaggle : en pause jusqu'à " +
+                java.text.SimpleDateFormat("HH:mm", java.util.Locale.FRENCH).format(java.util.Date(fin)) +
+                " après un échec (${pourquoi.ifBlank { "erreur" }}) — dis « remets en service les moteurs vidéo » pour réessayer tout de suite"
+        }
         if (restants.isNotEmpty() && MoteursVideo.kaggleDisponible(app)) {
             verifierAnnulation()
             progres("🎥 Kaggle : ${restants.size} plan${if (restants.size > 1) "s" else ""} à animer sur le GPU gratuit (≈ ${5 + restants.size * 3} min)…")

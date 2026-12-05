@@ -110,7 +110,7 @@ object MoteursVideo {
     internal fun noterEchecKaggle(e: Throwable) {
         val msg = e.message.orEmpty()
         derniersRefus["kaggle"] = msg.take(200)
-        if (nature((e as? ApiException)?.code ?: 0, msg) == "panne") pauses["kaggle"] = System.currentTimeMillis() + 30 * 60_000L
+        if (nature((e as? ApiException)?.code ?: 0, msg) == "panne") pauses["kaggle"] = System.currentTimeMillis() + 10 * 60_000L
     }
 
     /** Réserves qui ont encore une clé (ou un compte Hugging Face) disponible maintenant. */
@@ -219,7 +219,7 @@ object MoteursVideo {
                 }
             }
         }
-        if (raisons.isEmpty()) throw ApiException(429, "moteurs vidéo gratuits tous à court de quota pour l'instant (ils se rechargent au fil des heures)" + etatCourt(app))
+        if (raisons.isEmpty()) throw ApiException(429, "aucun moteur vidéo gratuit disponible pour l'instant" + etatCourt(app, lents))
         throw ApiException(if (quotaPartout) 429 else 503, "aucun moteur vidéo gratuit n'a pu animer ce plan — " + raisons.joinToString(" · "))
     }
 
@@ -331,10 +331,33 @@ object MoteursVideo {
         return ByteArrayOutputStream().also { r.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
     }
 
-    private fun etatCourt(app: JarvisApp): String {
-        val enPause = TOUS.map { it.reserve }.distinct().filter { configure(app, it) && it !in utilisables(app, System.currentTimeMillis()) }
-        return if (enPause.isEmpty()) "" else " (à court de quota : ${enPause.joinToString { nomReserve(it) }})"
+    private fun etatCourt(app: JarvisApp, lents: Boolean = true): String {
+        val l = indisponibles(app, lents)
+        return if (l.isEmpty()) "" else " (${l.joinToString(" ; ")})"
     }
+
+    /**
+     * Pourquoi chaque moteur configuré n'est pas essayé en ce moment : quota épuisé (par réserve) ou mis en pause après
+     * un échec (jusqu'à quelle heure, et pourquoi) — sinon le compte rendu ne parlait que du quota de Hugging Face.
+     */
+    internal fun indisponibles(app: JarvisApp, lents: Boolean = true): List<String> {
+        val n = System.currentTimeMillis()
+        val heure = java.text.SimpleDateFormat("HH:mm", java.util.Locale.FRENCH)
+        val dispo = utilisables(app, n)
+        val vus = mutableSetOf<String>()
+        return TOUS.filter { configure(app, it.reserve) && (lents || !it.lent) }.mapNotNull { m ->
+            when {
+                m.reserve !in dispo -> if (vus.add("q:" + m.reserve)) "${nomReserve(m.reserve)} : quota épuisé" +
+                    (if (m.reserve == HF) " (${HfJetons.tous(app).size} comptes)" else "") else null
+                (pauses[m.id] ?: 0L) > n -> "${m.nom} : en pause jusqu'à ${heure.format(java.util.Date(pauses[m.id]!!))}" +
+                    (derniersRefus[m.id]?.let { " (${court(it)})" } ?: "")
+                else -> null
+            }
+        }
+    }
+
+    /** Kaggle mis en pause après un échec : (jusqu'à quand, pourquoi), ou null. */
+    fun pauseKaggle(): Pair<Long, String>? = (pauses["kaggle"] ?: 0L).takeIf { it > System.currentTimeMillis() }?.let { it to court(derniersRefus["kaggle"].orEmpty()) }
 
     /** État de chaque moteur, pour les réglages : prêt, en pause (jusqu'à quelle heure), clé à ajouter. */
     fun etat(app: JarvisApp): String {
