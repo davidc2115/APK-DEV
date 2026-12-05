@@ -176,7 +176,15 @@ try:
     nb = torch.cuda.device_count()
     log("GPU :", nb, torch.cuda.get_device_name(0) if nb else "aucun")
     if nb == 0:
-        raise RuntimeError("aucun GPU : active le GPU du compte Kaggle (vérification du numéro de téléphone)")
+        try:
+            smi = subprocess.run(["nvidia-smi", "-L"], capture_output=True, text=True, timeout=20)
+            vu = (smi.stdout or smi.stderr or "").strip().splitlines()[0][:120] if (smi.stdout or smi.stderr) else "rien"
+        except Exception as e:
+            vu = "nvidia-smi absent"
+        raise RuntimeError("la session Kaggle n'a pas de GPU (nvidia-smi : %s ; torch %s, CUDA %s ; CUDA_VISIBLE_DEVICES=%s). "
+                           "Ouvre le notebook « jarvis-video » sur kaggle.com (Your Work › Code), panneau Session options › Accelerator : "
+                           "choisis « GPU T4 x2 » et enregistre (Save Version)"
+                           % (vu, torch.__version__, torch.version.cuda, os.environ.get("CUDA_VISIBLE_DEVICES", "-")))
     pipe = None
     if nb >= 2:
         try:
@@ -278,8 +286,8 @@ except Exception as e:
             val etiquette = if (plans.size > PAR_LOT) " (lot ${k + 1}/${(plans.size + PAR_LOT - 1) / PAR_LOT})" else ""
             suivi("Kaggle : envoi de ${lot.size} plan${if (lot.size > 1) "s" else ""}$etiquette…")
             val rep = appel(id, "SaveKernel", JSONObject().put("slug", "${id.utilisateur}/$SLUG").put("newTitle", SLUG).put("text", texte)
-                .put("language", "python").put("kernelType", "script").put("isPrivate", true).put("enableGpu", true).put("enableInternet", true)
-                .put("machineShape", "NvidiaTeslaT4").put("datasetDataSources", JSONArray()).put("kernelDataSources", JSONArray())
+                .put("language", "python").put("kernelType", "script").put("isPrivate", true).put("enableGpu", true).put("enableTpu", false)
+                .put("enableInternet", true).put("machineShape", "NvidiaTeslaT4").put("dockerImagePinningType", "latest").put("datasetDataSources", JSONArray()).put("kernelDataSources", JSONArray())
                 .put("competitionDataSources", JSONArray()).put("modelDataSources", JSONArray()).put("categoryIds", JSONArray()))
             rep.optString("error").takeIf { it.isNotBlank() && it != "null" }?.let { err ->
                 val c = when {
