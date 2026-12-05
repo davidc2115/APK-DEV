@@ -960,8 +960,20 @@ object Montage {
                 echecs += "montage $libelle : ${raison.take(160)}"; continue
             }
             progres("🔎 Vérification de la vidéo…")
+            // Fichier réellement écrit et non vide (sinon on a déjà eu des faux « succès »).
+            if (!sortie.isFile || sortie.length() < 8_000L) {
+                echecs += "montage $libelle : fichier de sortie absent ou trop petit (${sortie.length()} octets)"
+                if (raisonAbandon.isBlank()) raisonAbandon = "fichier de sortie invalide"
+                continue
+            }
             val (abimees, cote) = withContext(Dispatchers.IO) { analyser(sortie) }
-            val pleineTaille = cote == 0 || cote >= min(largeur, hauteur) * 9 / 10
+            // cote == 0 = analyse illisible → NE PAS traiter comme succès (bug historique).
+            if (cote <= 0) {
+                echecs += "montage $libelle : vidéo illisible après export"
+                if (raisonAbandon.isBlank()) raisonAbandon = "vidéo illisible après export"
+                continue
+            }
+            val pleineTaille = cote >= min(largeur, hauteur) * 9 / 10
             if (abimees == 0 && pleineTaille && complet) { ok = true; meilleur = null; sansAnimation = !essai.animer; break }
             val defaut = if (abimees > 0) "$abimees images abîmées par l'encodeur du téléphone" else "résolution réduite à ${cote}p par l'encodeur"
             if (raisonAbandon.isBlank()) raisonAbandon = defaut
@@ -976,15 +988,20 @@ object Montage {
         }
         essayerExports()
         val meilleurFichier = meilleur
-        if (!ok && meilleurFichier != null) {
+        if (!ok && meilleurFichier != null && meilleurFichier.isFile && meilleurFichier.length() >= 8_000L) {
             meilleurFichier.copyTo(sortie, overwrite = true)
-            ok = true
+            ok = sortie.isFile && sortie.length() >= 8_000L
             sansAnimation = meilleurSansAnimation
             if (meilleurLibelle !in complets && !meilleurLibelle.startsWith("en ")) abandons = meilleurLibelle
             echecs += when {
                 meilleurAbimees > 0 -> "vidéo gardée avec $meilleurAbimees image${if (meilleurAbimees > 1) "s" else ""} abîmée${if (meilleurAbimees > 1) "s" else ""} par l'encodeur vidéo du téléphone (bref défaut possible à l'image) : aucun export parfait n'était possible"
                 else -> "vidéo en ${meilleurCote}p : seul l'encodeur logiciel du téléphone donne une image sans défaut, et il ne sait pas faire plus grand"
             }
+        }
+        // Ne jamais annoncer un succès si le fichier final est absent ou trop petit.
+        if (ok && (!sortie.isFile || sortie.length() < 8_000L)) {
+            ok = false
+            echecs += "fichier final absent ou trop petit après export (${if (sortie.exists()) sortie.length() else 0} octets)"
         }
         travail.deleteRecursively()
         if (!ok) return "❌ Le montage a échoué sur ce téléphone :\n- " + regrouper(echecs).joinToString("\n- ")
@@ -1111,12 +1128,13 @@ object Montage {
     /** Scénario de l'histoire (deux essais : une réponse illisible arrive parfois). */
     private suspend fun ecrireHistoire(app: JarvisApp, d: Demande, persos: List<Personnages.Personnage>): Histoire.Scenario? {
         val user = buildString {
-            append("HISTOIRE DE L'UTILISATEUR (à adapter fidèlement) :\n${d.histoire.take(6000)}\n\n")
-            if (d.demande.isNotBlank()) append("SA DEMANDE EXACTE : ${d.demande.take(800)}\n")
-            append("Durée visée : environ ${d.dureeS.coerceIn(20, 120)} s.")
+            append("HISTOIRE DE L'UTILISATEUR (à suivre fidèlement, sans réinventer l'intrigue) :\n${d.histoire.take(8000)}\n\n")
+            if (d.demande.isNotBlank()) append("SA DEMANDE EXACTE (prioritaire) : ${d.demande.take(4000)}\n")
+            append("Durée visée : environ ${d.dureeS.coerceIn(20, 120)} s.\n")
+            append("Si le texte contient déjà des scènes, plans, timings ou actions, reproduis-les dans le même ordre. N'ajoute pas de personnages non demandés.")
         }
         repeat(2) {
-            val r = runCatching { app.llm.agent(Histoire.consigne(persos, d.dureeS.coerceIn(20, 120)), user, temperature = 0.9, maxTokens = 8192) }.getOrDefault("")
+            val r = runCatching { app.llm.agent(Histoire.consigne(persos, d.dureeS.coerceIn(20, 120)), user, temperature = 0.55, maxTokens = 8192) }.getOrDefault("")
             Histoire.lire(sansPersonnagesProteges(r), persos)?.let { return it }
         }
         return null
