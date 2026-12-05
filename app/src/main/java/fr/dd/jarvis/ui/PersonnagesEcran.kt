@@ -220,7 +220,7 @@ fun PersonnagesEcran(app: JarvisApp, onFermer: () -> Unit, onDemander: (String) 
 
 /** Image d'un personnage, décodée hors du fil principal (réduite) ; toucher : l'ouvrir. */
 @Composable
-private fun Vignette(f: File, modifier: Modifier, onClick: () -> Unit) {
+internal fun Vignette(f: File, modifier: Modifier, onClick: () -> Unit) {
     val accent = LocalAccent.current
     val image = produceState<ImageBitmap?>(null, f.path) {
         value = withContext(Dispatchers.IO) {

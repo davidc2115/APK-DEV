@@ -160,7 +160,7 @@ Si la demande déshabille quelqu'un, le rend sexuel, le fait ressembler à une p
             etape = ""
             if (n == fr.dd.jarvis.work.MontageService.NOTIF) {
                 fr.dd.jarvis.work.MontageService.titre = "🎬 Montage vidéo en cours"
-                if (!Montage.occupe() && !Chanson.enCours()) fr.dd.jarvis.work.MontageService.arreter(app)
+                if (!Montage.occupe() && !Chanson.enCours() && !Serie.enCours()) fr.dd.jarvis.work.MontageService.arreter(app)
             }
             fr.dd.jarvis.work.SuiviTaches.termine(app, NOTIF, "🎨 Retouche de ta vidéo", msg.lineSequence().first().take(120))
         }

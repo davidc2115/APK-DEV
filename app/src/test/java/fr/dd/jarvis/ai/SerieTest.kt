@@ -1,0 +1,102 @@
+package fr.dd.jarvis.ai
+
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SerieTest {
+    private val meta = "female anthropomorphic strawberry, glossy red skin with tiny golden seeds, leafy green crown as hair, big brown eyes with long lashes, " +
+        "slim human body, pink satin slip dress, gold hoop earrings"
+
+    private fun bibleJson(voix2: String = "Kore") = JSONObject().put("titre", "Pépins de cœur").put("pitch", "Une fraise découvre une trahison. Rien ne sera plus comme avant.")
+        .put("style", "short").put("lieux", JSONObject().put("Villa Salon", "bright modern villa living room, white sofas, pool view, golden hour light"))
+        .put("personnages", org.json.JSONArray()
+            .put(JSONObject().put("nom", "Fraisette").put("fruit", "fraise").put("role", "l'épouse trompée").put("caractere", "Douce mais fière.").put("voix", "Kore").put("meta", meta))
+            .put(JSONObject().put("nom", "Pêchou").put("fruit", "pêche").put("role", "la meilleure amie").put("caractere", "Charmeuse.").put("voix", voix2)
+                .put("meta", "female anthropomorphic peach, soft fuzzy orange-pink skin, small green leaf on top, hazel eyes, curvy body, yellow sundress, white sneakers"))
+            .put(JSONObject().put("nom", "Pikachu").put("fruit", "citron").put("role", "x").put("caractere", "x").put("voix", "Puck").put("meta", meta))
+            .put(JSONObject().put("nom", "Bananou").put("fruit", "banane").put("role", "le mari infidèle").put("caractere", "Menteur.").put("voix", "Inconnue")
+                .put("meta", "male anthropomorphic banana, smooth yellow peel with brown freckles, tall slim body, cheeky grin, open blue linen shirt, white shorts, sunglasses on head")))
+        .put("arc", org.json.JSONArray(listOf("Mise en place.", "Doutes.", "Révélation.", "Confrontation.", "Dénouement."))).toString()
+
+    @Test fun intentions() {
+        assertEquals("creer", Serie.intention("Crée une fruit story sur une fraise trompée par son mari banane", false))
+        assertEquals("creer", Serie.intention("Lance une nouvelle série TikTok avec des fruits en 5 épisodes", false))
+        assertNull(Serie.intention("Fais une série de 3 vidéos sur les pompiers", false))
+        assertNull(Serie.intention("crée une vidéo histoire avec Bluet : épisode 1, il trouve un trésor", false))
+        assertEquals("episode", Serie.intention("Épisode suivant", true))
+        assertNull(Serie.intention("Épisode suivant", false))
+        assertEquals("episode", Serie.intention("la suite", true))
+        assertEquals("episode", Serie.intention("continue la série : Fraisette se venge", true))
+        assertNull(Serie.intention("envoie la suite du mail à Paul", true))
+        assertEquals("finale", Serie.intention("Dernier épisode de la série", true))
+        assertEquals("finale", Serie.intention("termine l'histoire", true))
+        assertEquals("refaire", Serie.intention("refais l'épisode 2", true))
+        assertEquals("etat", Serie.intention("où en est ma série ?", false))
+        assertEquals("abandonner", Serie.intention("abandonne la série", true))
+        assertEquals("ecran", Serie.intention("ouvre mes séries", false))
+        // « épisode 2 avec Bluet » (personnage hors série) : une histoire classique.
+        assertNull(Serie.intention("épisode 2 avec Bluet", true, autresPersonnages = true))
+    }
+
+    @Test fun parametresDeLIdee() {
+        assertEquals(6 to 60, Serie.parametres("une fruit story en 6 épisodes de 1 minute"))
+        assertEquals(8 to 40, Serie.parametres("8 épisodes de 40 s"))
+        assertEquals(null to null, Serie.parametres("une fraise et une banane"))
+        assertEquals(12 to 90, Serie.parametres("30 épisodes de 3 minutes"))
+    }
+
+    @Test fun bibleLueEtVerrouillee() {
+        val b = Serie.lireBible(bibleJson(voix2 = "Kore"), "s1", "idée", 5, 50, false)
+        assertNotNull(b); b!!
+        assertEquals(listOf("Fraisette", "Pêchou", "Bananou"), b.membres.map { it.nom })   // personnage protégé écarté
+        assertEquals(3, b.membres.map { it.voix }.distinct().size)                       // jamais deux fois la même voix
+        assertTrue(b.membres.all { it.voix in fr.dd.jarvis.voice.VoixNaturelle.CATALOGUE })
+        assertEquals("femme", fr.dd.jarvis.voice.VoixNaturelle.CATALOGUE[b.membres[1].voix]?.first)   // Pêchou garde une voix de femme
+        assertEquals(Serie.STYLE_FRUIT, b.style)                                          // style trop court : celui par défaut
+        assertEquals(setOf("villa-salon"), b.lieux.keys)
+        assertEquals(5, b.total); assertEquals(1, b.prochain); assertEquals(Serie.CASTING, b.statut); assertFalse(b.verrouillee)
+        val mp = Serie.metaPrompt(b)
+        assertTrue(mp.contains("never change") && mp.contains("- Fraisette (fraise): $meta"))
+        assertTrue(mp.contains("villa-salon") && mp.contains(Serie.STYLE_FRUIT))
+        // Aller-retour JSON : rien ne se perd.
+        assertEquals(b, Serie.Bible.de(b.json()))
+        val enCours = b.copy(statut = Serie.EN_COURS, episodes = listOf(Serie.Episode(1, "Le message", "Elle trouve un message.", "Qui est P. ?", "x".repeat(200), false, creeLe = 1)))
+        assertTrue(enCours.verrouillee); assertEquals(2, enCours.prochain); assertTrue(enCours.active)
+        assertFalse(enCours.copy(statut = Serie.TERMINEE).active)
+    }
+
+    @Test fun personnageReprisGardeSaBible() {
+        val ancienne = Serie.Membre("Fraisette", "fraise", "héroïne", "fière", "OLD META " + meta, "Leda", "/x/image.jpg", "/x/reference.jpg")
+        val b = Serie.lireBible(bibleJson(), "s2", "idée", 5, 50, false, reprises = listOf(ancienne))!!
+        val f = b.membres.first { it.nom == "Fraisette" }
+        assertEquals("OLD META $meta", f.meta); assertEquals("Leda", f.voix); assertEquals("/x/reference.jpg", f.reference)
+        assertEquals(1, b.membres.count { it.nom == "Fraisette" })
+    }
+
+    @Test fun episodes() {
+        val b = Serie.lireBible(bibleJson(), "s1", "idée", 5, 50, false)!!.copy(statut = Serie.EN_COURS,
+            episodes = listOf(Serie.Episode(1, "Le message", "Fraisette trouve un message de Pêchou.", "Bananou entre : « Tu fouilles mon téléphone ? »", "x".repeat(200), false, creeLe = 1)))
+        val d = Serie.demandeEpisode(b, 2, false, "Épisode suivant de la série : Fraisette fait semblant de rien")
+        assertTrue(d.contains("Fraisette trouve un message") && d.contains("CLIFFHANGER") && d.contains("Doutes."))
+        assertTrue(d.contains("CONSIGNE DE L'UTILISATEUR (prioritaire sur le synopsis) : Fraisette fait semblant de rien"))
+        assertFalse(Serie.demandeEpisode(b, 2, false, "épisode suivant").contains("CONSIGNE"))
+        assertEquals("", Serie.consigneUtile("Épisode final de la série"))
+        assertEquals("elle se venge", Serie.consigneUtile("la suite : elle se venge"))
+        assertTrue(Serie.consigneEpisode(b, 5, true).contains("FINAL"))
+        val script = "[villa-salon] Fraisette pose le téléphone.\nFraisette (froide) : « Tu m'expliques ? »\nBananou (gêné) : « C'est pas ce que tu crois… »\nPêchou (entrant) : « Je dérange ? »"
+        val e = Serie.lireEpisode(JSONObject().put("titre", "Face à face").put("resume", "Fraisette confronte Bananou.").put("cliffhanger", "Pêchou arrive.").put("texte", script).toString(), 2, false)
+        assertNotNull(e); assertEquals("Pêchou arrive.", e!!.cliffhanger)
+        assertEquals("", Serie.lireEpisode(JSONObject().put("titre", "Fin").put("resume", "r").put("cliffhanger", "x").put("texte", script).toString(), 5, true)!!.cliffhanger)
+        assertNull(Serie.lireEpisode("{\"titre\":\"x\",\"texte\":\"trop court\"}", 2, false))
+        val m = Serie.demandeMontage(b, e)
+        assertEquals("s1", m.serie); assertEquals(2, m.episode); assertEquals(script, m.histoire); assertTrue(m.tiktok)
+        assertEquals(listOf("Fraisette", "Pêchou", "Bananou"), m.personnages)
+        assertEquals("retouche_1.mp4", Serie.videoDe("🎬 « x »\n\n[▶ Lire la vidéo](jarvis-video-ia:retouche_1.mp4)\n📁 coffre"))
+        assertNull(Serie.videoDe("❌ montage impossible"))
+    }
+}

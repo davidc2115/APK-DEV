@@ -419,6 +419,7 @@ private fun Root(app: JarvisApp, vm: ChatViewModel, terrainDemande: androidx.com
             else if (terrain == "musique") fr.dd.jarvis.ui.MusiqueEcran(app, onFermer = { terrain = "" })
             else if (terrain == "ma_voix") fr.dd.jarvis.ui.MaVoixEcran(app, onFermer = { terrain = "" }, onDemander = demander)
             else if (terrain == "personnages") fr.dd.jarvis.ui.PersonnagesEcran(app, onFermer = { terrain = "" }, onDemander = demander)
+            else if (terrain == "series") fr.dd.jarvis.ui.SerieEcran(app, onFermer = { terrain = "" }, onDemander = demander)
             else if (terrain.startsWith("messages_vocaux")) fr.dd.jarvis.ui.MessagesVocauxEcran(app, terrain.substringAfter(':', ""), onFermer = { terrain = "" })
             else if (terrain.startsWith("declarer:")) fr.dd.jarvis.ui.DeclarationEnLigneEcran(app, terrain.removePrefix("declarer:"), onFermer = { terrain = "" })
             else when (tab) {

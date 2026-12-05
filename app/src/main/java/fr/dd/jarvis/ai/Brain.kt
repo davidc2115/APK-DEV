@@ -634,6 +634,8 @@ class Brain(
                 // Chanson avec ta voix AVANT la vidéo : « enregistre ma vidéo pour créer une chanson avec ma voix » n'est pas un montage.
                 // Retouche d'une vidéo existante AVANT la création : « recrée cette vidéo sans la barbe » n'est pas un nouveau montage.
                 if (!multi) retoucheDirecte(texteUser)?.let { return reflexe(it) }
+                // Série (fruit story) AVANT la vidéo : « épisode suivant » continue la série en cours, avec sa distribution verrouillée.
+                if (!multi) serieDirecte(texteUser, onStatus)?.let { return reflexe(it) }
                 if (!multi) chansonDirecte(texteUser, onStatus)?.let { return reflexe(it) }
                 if (!multi) videoDirecte(history, onStatus)?.let { return reflexe(it) }
                 if (!multi && !suite) installationDirecte(texteUser, onStatus)?.let { return reflexe(it) }
@@ -1075,6 +1077,36 @@ class Brain(
         }
         if (!Retouche.demandee(texte)) return null
         return tools.execute("video_retoucher", JSONObject().put("modification", texte).put("source", "")).text
+    }
+
+    /** Série façon fruit story : créée, épisode suivant, final, état, abandon, changement de personnage (avant l'épisode 1) — sans passer par le modèle. */
+    private suspend fun serieDirecte(texte: String, onStatus: (String) -> Unit): String? {
+        val active = Serie.active(app)
+        val autres = active != null && Personnages.cites(app, texte).any { p -> active.membres.none { Personnages.slug(it.nom) == Personnages.slug(p.nom) } }
+        // « change Fraisette : une robe rouge » pendant le casting.
+        if (active != null && (!active.verrouillee || active.membres.any { !java.io.File(it.reference).isFile })) {
+            val n = fr.dd.jarvis.societe.core.normaliser(texte)
+            val cible = active.membres.firstOrNull { m -> Regex("\\b${Regex.escape(Personnages.slug(m.nom).replace('-', ' '))}\\b").containsMatchIn(n) }
+            if (cible != null && !Regex("\\bepisode").containsMatchIn(n) &&
+                Regex("\\b(change[rsz]?|modifie[rsz]?|redessine[rsz]?|refai[st]|mets?|donne[rsz]?|enleve[rsz]?|retire[rsz]?|ajoute[rsz]?)\\b").containsMatchIn(n))
+                return tools.execute("serie_personnage", JSONObject().put("nom", cible.nom).put("changement", texte)).text
+        }
+        return when (Serie.intention(texte, active != null, autres)) {
+            "creer" -> { onStatus("🍓 Préparation de ta série…"); tools.execute("serie_creer", JSONObject().put("idee", texte).put("reprendre", reprisesDans(texte))).text }
+            "episode" -> tools.execute("serie_episode", JSONObject().put("consigne", texte)).text
+            "finale" -> tools.execute("serie_episode", JSONObject().put("consigne", texte).put("finale", "oui")).text
+            "refaire" -> tools.execute("serie_suivi", JSONObject().put("action", "refaire").put("numero", Regex("\\d+").find(texte)?.value.orEmpty())).text
+            "etat" -> tools.execute("serie_suivi", JSONObject().put("action", "etat")).text
+            "abandonner" -> tools.execute("serie_suivi", JSONObject().put("action", "abandonner")).text
+            "ecran" -> "[🍓 Ouvrir mes séries](jarvis://ecran/series)"
+            else -> null
+        }
+    }
+
+    /** Personnages d'anciennes séries que la phrase nomme (« avec Fraisette ») : repris tels quels dans la nouvelle série. */
+    private fun reprisesDans(texte: String): String {
+        val anciens = Serie.toutes(app).filter { !it.active }.flatMap { it.membres }.map { it.personnage() } + Personnages.tous(app)
+        return Personnages.cites(anciens.distinctBy { Personnages.slug(it.nom) }, texte).joinToString(", ") { it.nom }
     }
 
     /** Chanson avec ta voix : créée, suivie, annulée, reprise, ou ta voix importée — sans passer par le modèle (qui écrivait des paroles à la place). */

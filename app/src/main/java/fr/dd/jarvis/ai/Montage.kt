@@ -112,7 +112,11 @@ object Montage {
         /** Avatar : décor (vide = fond simple assorti au personnage). */
         val decor: String = "",
         /** HISTOIRE : le récit à adapter en court-métrage d'animation avec tes personnages (voir [Histoire]). */
-        val histoire: String = ""
+        val histoire: String = "",
+        /** SÉRIE : identifiant de la série (voir [Serie]) — distribution, style, lieux et décors de sa bible. */
+        val serie: String = "",
+        /** Numéro de l'épisode de la série. */
+        val episode: Int = 0
     )
 
     /** Allongement (ms) pour que la voix off finisse 0,6 s avant la fin de la vidéo ; 0 si elle tient déjà, 12 s au plus. */
@@ -155,7 +159,7 @@ object Montage {
     }
 
     /** Personnages enregistrés à utiliser pour ce montage (voir [Demande.personnages]). */
-    private fun personnagesDe(app: JarvisApp, d: Demande): List<Personnages.Personnage> = d.personnages?.let { noms ->
+    private fun personnagesDe(app: JarvisApp, d: Demande): List<Personnages.Personnage> = if (d.serie.isNotBlank()) Serie.distribution(app, d.serie) else d.personnages?.let { noms ->
         Personnages.tous(app).filter { p -> noms.any { Personnages.slug(it) == Personnages.slug(p.nom) } }
     } ?: Personnages.cites(app, d.sujet + " " + d.script + " " + d.histoire)
 
@@ -227,7 +231,7 @@ object Montage {
         travaux.forEach { it.cancel() }
         travaux.clear(); enAttente.set(0)
         etape = ""
-        if (!Chanson.enCours() && !Retouche.enCours()) fr.dd.jarvis.work.MontageService.arreter(app)
+        if (!Chanson.enCours() && !Retouche.enCours() && !Serie.enCours()) fr.dd.jarvis.work.MontageService.arreter(app)
         notifier(app, "⏹️ Montage annulé.", enCours = false)
         return "⏹️ Montage vidéo annulé" + (if (n > 1) " ($n montages)" else "") + "."
     }
@@ -267,14 +271,16 @@ object Montage {
                 } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) {
                     "❌ ${prefixe}montage impossible : ${e.message ?: e.javaClass.simpleName}"
                 }
-                withContext(Dispatchers.Main) { app.chatAjouter(ChatMsg(false, msg)) }
+                // Épisode d'une série : sa vidéo est rangée dans la série, et la suite est proposée.
+                val complet = if (d.serie.isBlank()) msg else msg + runCatching { Serie.episodeMonte(app, d.serie, d.episode, msg) }.getOrDefault("")
+                withContext(Dispatchers.Main) { app.chatAjouter(ChatMsg(false, complet)) }
                 notifier(app, prefixe + msg.lineSequence().first().take(120), enCours = false)
             }
            } finally {
                montageEnCours.set(false)
                etape = ""
                // Une chanson en préparation garde le service au premier plan.
-               if (enAttente.get() == 0 && !Chanson.enCours() && !Retouche.enCours()) fr.dd.jarvis.work.MontageService.arreter(app)
+               if (enAttente.get() == 0 && !Chanson.enCours() && !Retouche.enCours() && !Serie.enCours()) fr.dd.jarvis.work.MontageService.arreter(app)
            }
           }
         }
@@ -1056,7 +1062,10 @@ object Montage {
         }
         val voixDe = Histoire.voix(sc, persos)
         val repliques = synthetiserRepliques(app, sc, persos, voixDe, travail, echecs, progres)
-        val images = dessinerPlans(app, sc, persos, travail, vertical, echecs, progres)
+        // Série : les décors de ses lieux récurrents, dessinés au premier épisode, sont repris tels quels ensuite.
+        val bible = d.serie.takeIf { it.isNotBlank() }?.let { Serie.charger(app, it) }
+        val images = dessinerPlans(app, sc, persos, travail, vertical, echecs, progres,
+            decorsFixes = bible?.let { Serie.dossierDecors(app, it.id) }, lieuxFixes = bible?.lieux?.keys.orEmpty())
         if (images.all { it == null }) {
             travail.deleteRecursively()
             return "❌ Aucune image de ton histoire n'a pu être dessinée :\n- " + regrouper(echecs).joinToString("\n- ")
@@ -1133,14 +1142,19 @@ object Montage {
             }
             return null
         }
+        // Série : son méta-prompt (style unique, lieux récurrents) s'impose à chaque épisode.
+        val bible = d.serie.takeIf { it.isNotBlank() }?.let { Serie.charger(app, it) }
         val user = buildString {
             append("HISTOIRE DE L'UTILISATEUR (à adapter fidèlement) :\n${d.histoire.take(6000)}\n\n")
             if (d.demande.isNotBlank()) append("SA DEMANDE EXACTE : ${d.demande.take(800)}\n")
             append("Durée visée : environ ${d.dureeS.coerceIn(20, 120)} s.")
+            if (bible != null) append("\n\nSÉRIE « ${bible.titre} » — « style » imposé, recopie-le tel quel : ${bible.style}\n" +
+                "LIEUX RÉCURRENTS DE LA SÉRIE : écris ces identifiants dans « lieu » (le texte entre crochets les donne) et ne les redécris pas :\n" +
+                bible.lieux.entries.joinToString("\n") { "- ${it.key} : ${it.value}" })
         }
         repeat(2) {
             val r = runCatching { app.llm.agent(Histoire.consigne(persos, d.dureeS.coerceIn(20, 120)), user, temperature = 0.9, maxTokens = 8192) }.getOrDefault("")
-            Histoire.lire(sansPersonnagesProteges(r), persos)?.let { return it }
+            Histoire.lire(sansPersonnagesProteges(r), persos)?.let { sc -> return if (bible == null) sc else sc.copy(style = bible.style, lieux = sc.lieux + bible.lieux) }
         }
         return null
     }
@@ -1182,7 +1196,9 @@ object Montage {
      * précédente du même lieu (ou sa fiche).
      */
     private suspend fun dessinerPlans(app: JarvisApp, sc: Histoire.Scenario, persos: List<Personnages.Personnage>, travail: File, vertical: Boolean,
-                                      echecs: MutableList<String>, progres: (String) -> Unit): List<File?> {
+                                      echecs: MutableList<String>, progres: (String) -> Unit,
+                                      /** Série : dossier des décors gardés d'un épisode à l'autre, pour ses [lieuxFixes]. */
+                                      decorsFixes: File? = null, lieuxFixes: Set<String> = emptySet()): List<File?> {
         val (w, h) = if (vertical) 768 to 1344 else 1344 to 768
         val parLieu = HashMap<String, File>()
         val decors = HashMap<String, File?>()
@@ -1208,11 +1224,12 @@ object Montage {
             val figurantsIci = Histoire.figurantsDe(sc, p).keys.filter { it in fiches }
             val refs = (presents.mapNotNull { pr -> File(pr.reference).takeIf { it.isFile } } + figurantsIci.mapNotNull { fiches[it] }).take(3).toMutableList()
             // Décor vide du lieu (une seule fois par lieu) ; à défaut, le plan précédent du même lieu.
-            if (!horsService && refs.isNotEmpty() && p.lieu !in decors) decors[p.lieu] = runCatching {
+            val garde = decorsFixes?.takeIf { p.lieu in lieuxFixes }?.let { File(it, "${Personnages.slug(p.lieu)}.jpg") }
+            if (!horsService && refs.isNotEmpty() && p.lieu !in decors) decors[p.lieu] = garde?.takeIf { it.isFile && it.length() > 1_000 } ?: runCatching {
                 val brut = ImageGen.generate(app, sansPersonnagesProteges(Histoire.promptDecor(sc, p.lieu, vertical)), "flux-2-klein-4b", w, h,
                     huggingFace = false, coffre = false).first   // quota Hugging Face gardé pour l'animation
                 ImageGen.reference(brut, File(travail, "decor_${Personnages.slug(p.lieu)}.jpg"))
-            }.getOrNull()
+            }.getOrNull()?.also { f -> if (garde != null) runCatching { f.copyTo(garde, overwrite = true) } }
             val vide = decors[p.lieu]
             val precedent = if (vide == null) parLieu[p.lieu]?.let { ImageGen.reference(it, File(travail, "decor_$i.jpg")) } else null
             val decor = when { refs.size >= 4 -> Histoire.Decor.AUCUN; vide != null -> Histoire.Decor.VIDE; precedent != null -> Histoire.Decor.PLAN_PRECEDENT; else -> Histoire.Decor.AUCUN }

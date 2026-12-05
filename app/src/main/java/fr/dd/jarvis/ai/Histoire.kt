@@ -115,7 +115,7 @@ Tu es scénariste et réalisateur de courts-métrages d'animation pour TikTok : 
 L'utilisateur te donne une HISTOIRE : adapte-la fidèlement en une suite de PLANS, comme le découpage d'un vrai court-métrage, sans en changer le sens ni la fin.
 
 PERSONNAGES ENREGISTRÉS (écris EXACTEMENT ces noms ; leur apparence ne change jamais d'un plan à l'autre) :
-${personnages.joinToString("\n") { "- ${it.nom} : ${it.description.take(260)}" }.ifBlank { "(aucun : invente les personnages dont l'histoire a besoin, dans « figurants »)" }}
+${personnages.joinToString("\n") { "- ${it.nom} : ${it.description.take(420)}" }.ifBlank { "(aucun : invente les personnages dont l'histoire a besoin, dans « figurants »)" }}
 Personnages secondaires (serveur, passant, voisin…) : invente-les si l'histoire en a besoin, décris leur apparence en anglais dans « figurants » (même style que le film) ; ils peuvent parler.
 
 RÈGLES
@@ -191,7 +191,7 @@ Réponds UNIQUEMENT par ce JSON :
 Tu es réalisateur de films d'animation. L'utilisateur a écrit lui-même le DÉCOUPAGE EXACT de sa vidéo : $n plans numérotés, avec leur décor, leurs gestes, leurs expressions et leurs mouvements de caméra. Ta seule mission : le TRADUIRE fidèlement, plan par plan, pour le générateur d'images et l'animateur IA.
 
 PERSONNAGES ENREGISTRÉS (écris EXACTEMENT ces noms ; leur apparence ne change jamais) :
-${personnages.joinToString("\n") { "- ${it.nom} : ${it.description.take(260)}" }.ifBlank { "(aucun)" }}
+${personnages.joinToString("\n") { "- ${it.nom} : ${it.description.take(420)}" }.ifBlank { "(aucun)" }}
 
 RÈGLES ABSOLUES
 - EXACTEMENT $n plans, dans le même ordre, avec SON numéro (« n ») : n'en ajoute, n'en retire, n'en fusionne aucun. Le dernier plan est aussi important que le premier.

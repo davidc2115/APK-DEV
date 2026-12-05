@@ -182,6 +182,7 @@ fun PanneauPlus(app: JarvisApp, ongletCourant: Int, onOnglet: (Int) -> Unit, onT
         TuilePlus("👁️", "Regarder", terrain = "regarder"),
         TuilePlus("🎵", "Musique", terrain = "musique"),
         TuilePlus("🧑‍🎨", "Personnages", terrain = "personnages"),
+        TuilePlus("🍓", "Séries", terrain = "series"),
         TuilePlus("⏰", "Rappels", terrain = "rappels"),
         TuilePlus("🩺", "Santé", terrain = "sante"),
         TuilePlus("🎙️", "Messages vocaux", terrain = "messages_vocaux"),

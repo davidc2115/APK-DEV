@@ -186,9 +186,9 @@ object Personnages {
         val r = Regex("(?i)\\b${Regex.escape(p.nom)}\\b")
         val e = espece(p)?.let { Regex("(?i)(?<![\\p{L}])(the |a |an |le |la |un |une )?${Regex.escape(it)}(?![\\p{L}])") }
         when {
-            r.containsMatchIn(v) -> r.replaceFirst(v, "${p.nom} (${p.description.take(220)})")
-            e != null && e.containsMatchIn(v) -> e.replaceFirst(v, "${p.nom} (${p.description.take(220)})")
-            else -> "$v, with ${p.nom} (${p.description.take(220)})"
+            r.containsMatchIn(v) -> r.replaceFirst(v, "${p.nom} (${p.description.take(420)})")
+            e != null && e.containsMatchIn(v) -> e.replaceFirst(v, "${p.nom} (${p.description.take(420)})")
+            else -> "$v, with ${p.nom} (${p.description.take(420)})"
         }
     }
 

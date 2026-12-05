@@ -1,0 +1,557 @@
+package fr.dd.jarvis.ai
+
+import fr.dd.jarvis.JarvisApp
+import fr.dd.jarvis.voice.VoixNaturelle
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/**
+ * SÉRIES en épisodes, façon « fruit story » : un espace à part, avec sa BIBLE.
+ *
+ * La bible fixe une fois pour toutes, comme un MÉTA-PROMPT recopié dans chaque plan : le style visuel de la série, ses
+ * lieux récurrents et chaque personnage (méta-prompt d'apparence en anglais + fiche image + voix). Tant que la série
+ * n'est pas terminée, la distribution est VERROUILLÉE : mêmes visages, mêmes tenues, mêmes voix, mêmes décors à chaque
+ * épisode. Chaque épisode suit l'arc prévu, reprend le cliffhanger du précédent et finit sur un nouveau ; le dernier
+ * dénoue tout. Une fois la série terminée (ou abandonnée), une nouvelle série peut être créée avec de nouveaux
+ * personnages — et reprendre ceux d'une ancienne série si tu le demandes.
+ *
+ * Les personnages d'une série ne vont pas dans « Personnages » : ils ne servent que dans leur série.
+ */
+object Serie {
+    const val EN_PREPARATION = "preparation"
+    /** Bible prête, aucun épisode lancé : un personnage peut encore être redessiné. */
+    const val CASTING = "casting"
+    /** Au moins un épisode lancé : distribution verrouillée jusqu'au final. */
+    const val EN_COURS = "en_cours"
+    const val TERMINEE = "terminee"
+    const val ABANDONNEE = "abandonnee"
+    private const val NOTIF = 7340
+
+    data class Membre(val nom: String, val fruit: String, val role: String, val caractere: String, val meta: String, val voix: String,
+                      val image: String = "", val reference: String = "") {
+        fun json() = JSONObject().put("nom", nom).put("fruit", fruit).put("role", role).put("caractere", caractere).put("meta", meta)
+            .put("voix", voix).put("image", image).put("reference", reference)
+        /** Le personnage tel que le montage le connaît : son méta-prompt sert de description, sa fiche d'image de référence. */
+        fun personnage() = Personnages.Personnage(nom, meta, "série", "", image, reference, resume = listOf(role, caractere).filter { it.isNotBlank() }.joinToString(". "), voix = voix)
+        companion object {
+            fun de(o: JSONObject) = Membre(o.optString("nom").trim(), o.optString("fruit").trim(), o.optString("role").trim(), o.optString("caractere").trim(),
+                o.optString("meta").trim(), o.optString("voix").trim(), o.optString("image"), o.optString("reference"))
+        }
+    }
+
+    data class Episode(val numero: Int, val titre: String, val resume: String, val cliffhanger: String, val texte: String, val finale: Boolean,
+                       val video: String = "", /** montage | pret | echec */ val etat: String = "montage", val creeLe: Long = System.currentTimeMillis()) {
+        fun json() = JSONObject().put("numero", numero).put("titre", titre).put("resume", resume).put("cliffhanger", cliffhanger).put("texte", texte)
+            .put("finale", finale).put("video", video).put("etat", etat).put("creeLe", creeLe)
+        companion object {
+            fun de(o: JSONObject) = Episode(o.optInt("numero"), o.optString("titre"), o.optString("resume"), o.optString("cliffhanger"), o.optString("texte"),
+                o.optBoolean("finale"), o.optString("video"), o.optString("etat", "montage"), o.optLong("creeLe"))
+        }
+    }
+
+    data class Bible(val id: String, val titre: String, val pitch: String, val style: String, val lieux: Map<String, String>, val arc: List<String>,
+                     val membres: List<Membre>, val episodes: List<Episode> = emptyList(), val statut: String = CASTING, val dureeS: Int = 50,
+                     val sousTitres: Boolean = false, val idee: String = "", val creeLe: Long = System.currentTimeMillis()) {
+        val prochain: Int get() = (episodes.maxOfOrNull { it.numero } ?: 0) + 1
+        val total: Int get() = maxOf(arc.size, episodes.size)
+        val active: Boolean get() = statut == CASTING || statut == EN_COURS
+        val verrouillee: Boolean get() = statut != CASTING
+        fun json() = JSONObject().put("id", id).put("titre", titre).put("pitch", pitch).put("style", style)
+            .put("lieux", JSONObject().apply { lieux.forEach { (k, v) -> put(k, v) } }).put("arc", JSONArray(arc))
+            .put("membres", JSONArray().apply { membres.forEach { put(it.json()) } }).put("episodes", JSONArray().apply { episodes.forEach { put(it.json()) } })
+            .put("statut", statut).put("dureeS", dureeS).put("sousTitres", sousTitres).put("idee", idee).put("creeLe", creeLe)
+        companion object {
+            fun de(o: JSONObject): Bible {
+                fun liste(k: String) = o.optJSONArray(k)?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.orEmpty()
+                return Bible(o.optString("id"), o.optString("titre"), o.optString("pitch"), o.optString("style"),
+                    o.optJSONObject("lieux")?.let { j -> j.keys().asSequence().associateWith { j.optString(it) } }.orEmpty(),
+                    o.optJSONArray("arc")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty(),
+                    liste("membres").map { Membre.de(it) }, liste("episodes").map { Episode.de(it) }, o.optString("statut", CASTING),
+                    o.optInt("dureeS", 50), o.optBoolean("sousTitres"), o.optString("idee"), o.optLong("creeLe"))
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ intention (sans IA)
+
+    /**
+     * Que demande la phrase ? creer | episode | finale | refaire | etat | abandonner | ecran — null : pas une affaire de
+     * série. [active] : une série est en cours ; [autresPersonnages] : la phrase nomme des personnages de « Personnages »
+     * hors série (« épisode 2 avec Bluet » est alors une histoire classique).
+     */
+    internal fun intention(texte: String, active: Boolean, autresPersonnages: Boolean = false): String? {
+        val n = fr.dd.jarvis.societe.core.normaliser(texte)
+        val fruit = Regex("\\bfruits? ?stor(y|ies|ys)\\b|\\bfruit ?drama\\b|\\b(histoire|serie|saga|feuilleton)s? (de|avec des|sur des) fruits\\b").containsMatchIn(n)
+        val serie = Regex("\\b(series?|saga|feuilleton)\\b").containsMatchIn(n)
+        val ecran = Regex("\\b(ouvre|affiche|montre)\\b.{0,20}\\b(mes|les|l ecran des?) series\\b").containsMatchIn(n)
+        if (ecran) return "ecran"
+        if ((serie || fruit) && Regex("\\b(abandonne[rsz]?|abandon|laisse[rsz]? tomber|ferme[rsz]?)\\b").containsMatchIn(n)) return "abandonner"
+        val creer = Regex("\\b(cree[rsz]?|creation|nouvelle|nouveau|lance[rsz]?|commence[rsz]?|demarre[rsz]?|fais|faire|invente[rsz]?|imagine[rsz]?|prepare[rsz]?)\\b").containsMatchIn(n)
+        val finale = Regex("\\b(dernier episode|episode final|grand final|finale|termine[rsz]? (l histoire|la serie|ma serie)|fin de (l histoire|la serie|ma serie)|conclus?|conclure)\\b").containsMatchIn(n)
+        val refaire = Regex("\\b(refai[st]|refaire|relance[rsz]?|recommence[rsz]?)\\b.{0,25}\\bepisode\\b").containsMatchIn(n)
+        val suite = Regex("\\b(episode suivant|prochain episode|episode d apres|nouvel episode|episode \\d+)\\b").containsMatchIn(n) ||
+            Regex("\\b(suite|continue[rsz]?|continuer|poursui[st]|poursuivre)\\b").containsMatchIn(n) && Regex("\\b(serie|histoire|episodes?|saga)\\b").containsMatchIn(n) ||
+            Regex("^(et )?(la )?suite( (s il te plait|stp|please))?$").matches(n.trim())
+        if ((serie || fruit) && !creer && Regex("\\b(ou en est|ou en sont|etat|bible|recap|recapitulatif|resume|episodes? (deja )?(faits|sortis))\\b").containsMatchIn(n)) return "etat"
+        if (active && !autresPersonnages) {
+            if (refaire) return "refaire"
+            if (finale && (serie || fruit || Regex("\\b(episode|histoire)\\b").containsMatchIn(n))) return "finale"
+            if (suite) return "episode"
+        }
+        // « une série de 3 vidéos sur les pompiers » : plusieurs vidéos, pas une série en épisodes.
+        val plusieursVideos = Regex("\\bseries? (de|d) (\\d+ |plusieurs |quelques |trois |deux |cinq )?(videos?|tiktoks?|clips?|shorts?|reels?|images?|photos?|montages?)\\b").containsMatchIn(n)
+        if (creer && (fruit || serie && !plusieursVideos && Regex("\\b(episodes?|histoire|personnages?|videos?|tiktok|fruits?|legumes?)\\b").containsMatchIn(n))) return "creer"
+        return null
+    }
+
+    /** Nombre d'épisodes (« en 6 épisodes ») et durée d'un épisode (« de 1 minute », « 40 s ») demandés ; null : non précisé. */
+    internal fun parametres(idee: String): Pair<Int?, Int?> {
+        val n = fr.dd.jarvis.societe.core.normaliser(idee)
+        val episodes = Regex("\\b(\\d{1,2}) episodes?\\b").find(n)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(2, 12)
+        val duree = Regex("\\b(\\d{1,3}) ?(s|sec|secondes?|min|minutes?)\\b").find(n)?.let { m ->
+            val v = m.groupValues[1].toInt(); if (m.groupValues[2].startsWith("m")) v * 60 else v
+        } ?: if (Regex("\\b(une|1) minute( et demie)?\\b").containsMatchIn(n)) (if (n.contains("et demie")) 90 else 60) else null
+        return episodes to duree?.coerceIn(20, 90)
+    }
+
+    // ------------------------------------------------------------------ méta-prompts et consignes
+
+    /** Style visuel par défaut d'une fruit story (méta-prompt du rendu). */
+    const val STYLE_FRUIT = "ultra-detailed 3D animated film render, anthropomorphic fruit characters with photoreal glossy fruit skin textures, " +
+        "expressive faces with big eyes, stylized human bodies, cinematic soft lighting, shallow depth of field, vibrant saturated colours, dramatic soap-opera mood"
+
+    /**
+     * Le MÉTA-PROMPT complet de la série (anglais) : style, personnages et lieux, tels qu'ils restent jusqu'au dernier
+     * épisode — à copier aussi dans un autre générateur (Grok, Sora…) pour garder les mêmes personnages.
+     */
+    fun metaPrompt(b: Bible): String = buildString {
+        append("SERIES META PROMPT — \"${b.titre}\" (repeat in every shot, never change until the end of the series)\n")
+        append("STYLE: ${b.style}\n")
+        append("CHARACTERS (fixed appearance and outfit, each shown once per shot):\n")
+        b.membres.forEach { append("- ${it.nom}${if (it.fruit.isNotBlank()) " (${it.fruit})" else ""}: ${it.meta}\n") }
+        if (b.lieux.isNotEmpty()) {
+            append("PLACES:\n")
+            b.lieux.forEach { (k, v) -> append("- $k: $v\n") }
+        }
+        append("RULES: same faces, colours, outfits and proportions in every shot; vertical 9:16; no text, no letters, no logo.")
+    }
+
+    private fun catalogueVoix() = VoixNaturelle.PERSONNAGES.joinToString("\n") { "- ${it.voix} : ${it.nom} (${it.groupe.lowercase()})" }
+
+    /** Consigne de la BIBLE (showrunner). [reprises] : personnages d'une ancienne série repris tels quels. */
+    internal fun consigneBible(episodes: Int, reprises: List<Membre>): String = """
+Tu es showrunner de séries TikTok en épisodes, au format « fruit story » : des FRUITS (ou légumes) anthropomorphes — tête et peau du fruit avec sa vraie texture brillante (pépins, reflets, feuilles ou tige en guise de cheveux), grands yeux très expressifs, corps humain stylisé avec bras et jambes, tenues modernes — dans des drames du quotidien : amour, jalousie, trahison, secrets de famille, rivalité, vengeance, réconciliation. Rendu de film d'animation 3D, répliques courtes et percutantes, un rebondissement et un cliffhanger par épisode.
+Si la demande impose un autre univers (animaux, objets, humains…), suis la demande : le format fruit story n'est que le défaut.
+
+Crée la BIBLE de la série d'après la DEMANDE. Elle sert de MÉTA-PROMPT : elle sera recopiée telle quelle dans chaque plan de chaque épisode, jusqu'au dernier, sans jamais changer.
+- « titre » : court et accrocheur ; « pitch » : 2 phrases en français.
+- « style » EN ANGLAIS (35 à 50 mots) : le rendu visuel unique de toute la série (matières, lumière, palette, ambiance). Par défaut : « $STYLE_FRUIT ».
+- « lieux » : 2 à 4 lieux récurrents ; clé = identifiant court sans espace (ex. "villa-salon"), valeur = décor en anglais (meubles, matières, couleurs, lumière).
+- « personnages » : ${if (reprises.isEmpty()) "2 à 5 (ce que la demande impose, sinon 3 ou 4)" else "les personnages REPRIS ci-dessous, plus ceux que la demande ajoute (5 au total au plus)"}. Pour chacun :
+  « nom » original et facile à dire (un jeu de mots sur son fruit est bienvenu), « fruit », « role » (en français : qui il est dans l'histoire), « caractere » (en français, 1 phrase), « voix » (une de la liste ci-dessous, assortie à son âge, son genre et son caractère ; deux personnages n'ont jamais la même voix),
+  « meta » EN ANGLAIS, 35 à 60 mots : son APPARENCE FIXE pour toute la série — fruit et texture de la peau, couleurs exactes, visage (yeux, sourcils, cils, bouche), haut de la tête (feuilles, tige), silhouette et taille, UNE tenue précise qu'il garde dans tous les épisodes, accessoires distinctifs. Aucune action, aucun décor, aucun nom d'œuvre.
+- « arc » : EXACTEMENT $episodes synopsis en français (2 à 3 phrases chacun), un par épisode, dans l'ordre : mise en place, tensions qui montent, révélations, et le DERNIER dénoue toute l'histoire (fin claire).
+- Tout public : pas de nudité, pas de contenu sexuel, pas de violence graphique.
+- Originalité absolue : aucun personnage, aucune série ni marque existants (ni nom, ni combinaison de traits reconnaissable), aucune personne réelle.
+${if (reprises.isNotEmpty()) "\nPERSONNAGES REPRIS (garde EXACTEMENT leur nom, leur fruit, leur voix et leur « meta », mot pour mot) :\n" + reprises.joinToString("\n") { "- ${it.nom} (${it.fruit}) — ${it.role} — voix ${it.voix} — meta : ${it.meta}" } + "\n" else ""}
+Voix disponibles :
+${catalogueVoix()}
+
+Réponds UNIQUEMENT par ce JSON :
+{"titre": "...", "pitch": "...", "style": "...", "lieux": {"villa-salon": "..."}, "personnages": [{"nom": "...", "fruit": "...", "role": "...", "caractere": "...", "voix": "Kore", "meta": "..."}], "arc": ["...", "..."]}
+""".trim()
+
+    /** Bible lue dans la réponse du showrunner ; null si inexploitable (moins de 2 personnages complets, rien de protégé). */
+    internal fun lireBible(brut: String, id: String, idee: String, episodes: Int, dureeS: Int, sousTitres: Boolean, reprises: List<Membre> = emptyList()): Bible? = runCatching {
+        val o = JSONObject(brut.substring(brut.indexOf('{'), brut.lastIndexOf('}') + 1))
+        val a = o.optJSONArray("personnages") ?: return null
+        val lus = (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { Membre.de(it) }
+            .filter { it.nom.isNotBlank() && it.meta.length >= 60 && Personnages.proteges("${it.nom} ${it.meta} ${it.role}").isEmpty() }
+        // Un personnage repris garde sa bible d'origine (méta-prompt, fiche, voix), quoi qu'ait écrit le showrunner.
+        val membres = (reprises + lus.filter { m -> reprises.none { Personnages.slug(it.nom) == Personnages.slug(m.nom) } })
+            .distinctBy { Personnages.slug(it.nom) }.take(6)
+        if (membres.size < 2) return null
+        val lieux = o.optJSONObject("lieux")?.let { j -> j.keys().asSequence().associate { Personnages.slug(it) to j.optString(it).trim() } }.orEmpty()
+            .filter { (k, v) -> k.isNotBlank() && v.length >= 15 }.entries.take(5).associate { it.key to it.value }
+        val arc = o.optJSONArray("arc")?.let { l -> (0 until l.length()).map { l.optString(it).trim() } }.orEmpty().filter { it.isNotBlank() }.take(12)
+        val titre = o.optString("titre").trim().ifBlank { "Ma série" }
+        if (Personnages.proteges("$titre ${o.optString("pitch")}").isNotEmpty()) return null
+        Bible(id, titre.take(60), o.optString("pitch").trim(), o.optString("style").trim().takeIf { it.length >= 30 } ?: STYLE_FRUIT, lieux,
+            arc.ifEmpty { List(episodes) { i -> if (i == episodes - 1) "Dénouement : toutes les intrigues se résolvent." else "L'intrigue avance, nouveau rebondissement." } },
+            voixDistinctes(membres), statut = CASTING, dureeS = dureeS, sousTitres = sousTitres, idee = idee)
+    }.getOrNull()
+
+    /** Une voix valide et différente pour chaque personnage (même genre que celle proposée quand il faut en changer). */
+    internal fun voixDistinctes(membres: List<Membre>): List<Membre> {
+        val prises = mutableSetOf<String>()
+        return membres.map { m ->
+            val proposee = m.voix.takeIf { it in VoixNaturelle.CATALOGUE }
+            val genre = proposee?.let { VoixNaturelle.CATALOGUE[it]?.first }
+                ?: if (Regex("(?i)\\b(elle|femme|fille|mère|mere|sœur|soeur|reine|copine|épouse|epouse|she|her|woman|girl|lady)\\b").containsMatchIn("${m.role} ${m.meta}")) "femme" else "homme"
+            val v = proposee?.takeIf { it !in prises }
+                ?: VoixNaturelle.CATALOGUE.entries.firstOrNull { it.key !in prises && it.value.first == genre }?.key
+                ?: VoixNaturelle.CATALOGUE.keys.first { it !in prises }
+            prises += v
+            m.copy(voix = v)
+        }
+    }
+
+    /** Consigne d'un ÉPISODE : le scénariste de la série, la bible sous les yeux. */
+    internal fun consigneEpisode(b: Bible, numero: Int, finale: Boolean): String = """
+Tu es le scénariste de la série TikTok « ${b.titre} » (format fruit story : drame, émotion, répliques courtes et percutantes). Écris l'ÉPISODE $numero${if (b.total > 0) " sur ${b.total}" else ""}${if (finale) " — c'est l'ÉPISODE FINAL" else ""}.
+
+BIBLE (ne change jamais) :
+Pitch : ${b.pitch}
+Personnages — les SEULS personnages nommés de la série ; écris EXACTEMENT ces noms :
+${b.membres.joinToString("\n") { "- ${it.nom} (${it.fruit}) : ${it.role}. ${it.caractere}" }}
+Lieux récurrents : ${b.lieux.keys.joinToString(", ").ifBlank { "libres" }}
+
+RÈGLES
+- Environ ${b.dureeS} s à l'écran : 8 à ${(b.dureeS / 4).coerceIn(10, 20)} répliques de 3 à 12 mots, en français oral, vivant, plein d'émotion.
+- ${if (numero == 1) "Ouverture : une accroche forte dès la première réplique, qui pose les personnages et l'enjeu." else "Commence en reprenant EXACTEMENT là où le cliffhanger précédent s'est arrêté."}
+- ${if (finale) "FINAL : résous TOUTES les intrigues ouvertes, une révélation ou un retournement puis une vraie fin, claire et satisfaisante (pas de cliffhanger)." else "Un rebondissement au milieu, et termine sur un CLIFFHANGER (révélation, menace, question brûlante) qui donne envie de voir la suite."}
+- Uniquement les personnages de la bible ; un figurant sans nom (serveur, passant) seulement s'il est indispensable, et il parle peu.
+- Format du « texte » : une ligne par réplique « Nom (ton) : « réplique » », et les actions entre crochets sur leur propre ligne avec le lieu : « [villa-salon] Nom entre en claquant la porte. »
+- Tout public : pas de nudité, pas de contenu sexuel, pas de violence graphique.
+
+Réponds UNIQUEMENT par ce JSON :
+{"titre": "titre de l'épisode", "resume": "2 phrases en français : ce qui s'est passé (servira pour la suite)", "cliffhanger": "${if (finale) "" else "la situation exacte à la fin de l'épisode"}", "texte": "le script complet"}
+""".trim()
+
+    /** Ce que le scénariste sait de la série au moment d'écrire l'épisode [numero]. */
+    internal fun demandeEpisode(b: Bible, numero: Int, finale: Boolean, consigne: String): String = buildString {
+        val deja = b.episodes.filter { it.numero < numero }.sortedBy { it.numero }
+        if (deja.isNotEmpty()) {
+            append("DÉJÀ DIFFUSÉ :\n")
+            deja.forEach { append("Épisode ${it.numero} « ${it.titre} » : ${it.resume}\n") }
+            deja.last().cliffhanger.takeIf { it.isNotBlank() }?.let { append("CLIFFHANGER DU DERNIER ÉPISODE : $it\n") }
+            append("\n")
+        }
+        val prevu = b.arc.getOrNull(numero - 1)
+        append(when {
+            finale && prevu != null && numero >= b.arc.size -> "SYNOPSIS PRÉVU DU FINAL : $prevu\n"
+            finale -> "C'est le FINAL : dénoue l'histoire maintenant (arc prévu : ${b.arc.joinToString(" / ").take(900)}).\n"
+            prevu != null -> "SYNOPSIS PRÉVU DE CET ÉPISODE : $prevu\n"
+            else -> "Arc prévu (déjà dépassé) : ${b.arc.joinToString(" / ").take(900)} — fais avancer l'intrigue vers la fin.\n"
+        })
+        b.arc.getOrNull(numero)?.takeIf { !finale }?.let { append("(Épisode suivant prévu, à préparer sans le dévoiler : $it)\n") }
+        val c = consigneUtile(consigne)
+        if (c.isNotBlank()) append("\nCONSIGNE DE L'UTILISATEUR (prioritaire sur le synopsis) : ${c.take(800)}\n")
+    }
+
+    /** Ce que la phrase ajoute à « épisode suivant » / « épisode final » (vide si rien). */
+    internal fun consigneUtile(phrase: String): String =
+        phrase.trim().replace(Regex("(?iu)^(jarvis\\W+)?(et )?(lance |fais |écris |ecris )?(l[ae'] ?|le )?(la suite|[ée]pisode suivant|prochain [ée]pisode|nouvel [ée]pisode|[ée]pisode final|dernier [ée]pisode|grand final|finale?)" +
+            "( de (la|ma) (s[ée]rie|histoire))?( [«\"].{1,60}[»\"])?\\s*[:,.!—-]*\\s*"), "").trim()
+
+    /** Épisode lu dans la réponse du scénariste ; null si le script est vide ou trop court. */
+    internal fun lireEpisode(brut: String, numero: Int, finale: Boolean): Episode? = runCatching {
+        val o = JSONObject(brut.substring(brut.indexOf('{'), brut.lastIndexOf('}') + 1))
+        val texte = o.optString("texte").trim()
+        if (texte.length < 120 || Personnages.proteges(texte).isNotEmpty()) return null
+        Episode(numero, o.optString("titre").trim().ifBlank { "Épisode $numero" }.take(70), o.optString("resume").trim().take(500),
+            if (finale) "" else o.optString("cliffhanger").trim().take(300), texte.take(6000), finale)
+    }.getOrNull()
+
+    /** Fiche de référence d'un personnage : seul, en pied, de face, dans le style de la série. */
+    internal fun promptFiche(b: Bible, m: Membre): String =
+        "Character reference sheet for an animated TikTok series. ${b.style}. ${m.nom}${if (m.fruit.isNotBlank()) ", an anthropomorphic ${m.fruit}" else ""}: ${m.meta}. " +
+            "Full body, standing, front view, friendly neutral expression, mouth closed, plain light studio background, alone, nobody else. " +
+            "Vertical 9:16. Original design. No text, no letters, no logo."
+
+    /** Nom de la vidéo dans le message de fin de montage (« [▶ Lire la vidéo](jarvis-video-ia:x.mp4) »). */
+    internal fun videoDe(message: String): String? = Regex("jarvis-video-ia:([^)\\s]+)").find(message)?.groupValues?.get(1)
+
+    // ------------------------------------------------------------------ stockage
+
+    private fun racine(app: JarvisApp) = File(app.filesDir, "series").apply { mkdirs() }
+    fun dossier(app: JarvisApp, id: String) = File(racine(app), id).apply { mkdirs() }
+    /** Décors des lieux récurrents, dessinés une fois puis gardés d'un épisode à l'autre. */
+    fun dossierDecors(app: JarvisApp, id: String) = File(dossier(app, id), "decors").apply { mkdirs() }
+
+    @Synchronized
+    fun sauver(app: JarvisApp, b: Bible) { File(dossier(app, b.id), "serie.json").writeText(b.json().toString()) }
+
+    fun charger(app: JarvisApp, id: String): Bible? = runCatching { Bible.de(JSONObject(File(dossier(app, id), "serie.json").readText())) }.getOrNull()
+
+    fun toutes(app: JarvisApp): List<Bible> = racine(app).listFiles()?.filter { it.isDirectory }?.mapNotNull { d ->
+        runCatching { Bible.de(JSONObject(File(d, "serie.json").readText())) }.getOrNull()
+    }.orEmpty().sortedByDescending { it.creeLe }
+
+    /** La série en cours (casting ou épisodes lancés) ; une seule à la fois. */
+    fun active(app: JarvisApp): Bible? = toutes(app).firstOrNull { it.active }
+
+    /** Distribution d'une série, prête pour le montage (personnages dont la fiche existe). */
+    fun distribution(app: JarvisApp, id: String): List<Personnages.Personnage> =
+        charger(app, id)?.membres?.filter { File(it.reference).isFile }?.map { it.personnage() }.orEmpty()
+
+    /** Nom de l'aperçu d'un personnage dans les images de JARVIS (affichable dans le chat). */
+    fun apercu(b: Bible, m: Membre) = "serie_${b.id}_${Personnages.slug(m.nom)}.jpg"
+
+    // ------------------------------------------------------------------ travail en arrière-plan
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    @Volatile private var job: Job? = null
+    @Volatile private var etape = ""
+    @Volatile private var debut = 0L
+    @Volatile private var notif = NOTIF
+
+    fun enCours() = job?.isActive == true
+
+    private fun progres(app: JarvisApp, texte: String) {
+        etape = texte
+        if (notif == fr.dd.jarvis.work.MontageService.NOTIF) fr.dd.jarvis.work.MontageService.texte = texte
+        fr.dd.jarvis.work.SuiviTaches.enCours(app, notif, "🍓 Série", texte, Montage.avancement(texte), debut)
+    }
+
+    /** Lance [travail] en arrière-plan ; son message final arrive dans le chat. */
+    private fun lancerTravail(app: JarvisApp, premier: String, travail: suspend () -> String) {
+        debut = System.currentTimeMillis()
+        val service = !fr.dd.jarvis.work.MontageService.actif
+        if (service) {
+            fr.dd.jarvis.work.MontageService.titre = "🍓 Série"
+            fr.dd.jarvis.work.MontageService.texte = premier
+            fr.dd.jarvis.work.MontageService.debut = debut
+        }
+        notif = if (service && fr.dd.jarvis.work.MontageService.demarrer(app)) fr.dd.jarvis.work.MontageService.NOTIF else NOTIF
+        progres(app, premier)
+        job = scope.launch {
+            val msg = try { travail() }
+            catch (e: kotlinx.coroutines.CancellationException) { "⏹️ Arrêté." }
+            catch (e: Throwable) { "❌ Série : ${e.message ?: e.javaClass.simpleName}" }
+            withContext(Dispatchers.Main) { app.chatAjouter(ChatMsg(false, msg)) }
+            val n = notif
+            etape = ""
+            if (n == fr.dd.jarvis.work.MontageService.NOTIF) {
+                fr.dd.jarvis.work.MontageService.titre = "🎬 Montage vidéo en cours"
+                if (!Montage.occupe() && !Chanson.enCours() && !Retouche.enCours()) fr.dd.jarvis.work.MontageService.arreter(app)
+            }
+            fr.dd.jarvis.work.SuiviTaches.termine(app, NOTIF, "🍓 Série", msg.lineSequence().first().take(120))
+        }
+    }
+
+    private fun occupe(): String? = if (enCours()) "⏳ Je travaille déjà sur ta série (${etape.ifBlank { "…" }}). Attends la fin, puis redis-le-moi." else null
+
+    // ------------------------------------------------------------------ création de la bible
+
+    /**
+     * Crée une nouvelle série d'après [idee] : bible écrite par l'IA, fiche dessinée pour chaque personnage. Refusé tant
+     * qu'une série est en cours (ses personnages sont verrouillés jusqu'au final). [reprendre] : noms de personnages d'une
+     * série terminée à faire revenir tels quels.
+     */
+    fun lancerCreation(app: JarvisApp, idee: String, reprendre: List<String> = emptyList()): String {
+        occupe()?.let { return it }
+        active(app)?.let { b ->
+            return "🔒 La série « ${b.titre} » est en cours (${b.episodes.size} épisode${if (b.episodes.size > 1) "s" else ""} sur ${b.total}) : ses personnages restent " +
+                "verrouillés jusqu'à la fin de l'histoire. Dis « épisode final » pour la conclure (ou « abandonne la série »), puis tu pourras créer une nouvelle série " +
+                "avec de nouveaux personnages.\n[🍓 Ouvrir mes séries](jarvis://ecran/series)"
+        }
+        if (idee.isBlank()) return "Dis-moi l'idée de la série (ex. « une fruit story : une fraise découvre que son mari banane la trompe avec sa meilleure amie la pêche »)."
+        if (!ImageGen.disponible(app)) return "❌ Pour dessiner les personnages, ajoute un compte Cloudflare (ou ton jeton Hugging Face gratuit) dans Réglages › IA › Images & vidéo."
+        val anciennes = toutes(app).filter { !it.active }
+        // Personnages repris : ceux d'une série terminée, sinon tes personnages enregistrés (Plus › Personnages).
+        val reprises = reprendre.mapNotNull { nom ->
+            anciennes.flatMap { it.membres }.firstOrNull { Personnages.slug(it.nom) == Personnages.slug(nom) }
+                ?: Personnages.trouver(app, nom)?.let { p -> Membre(p.nom, "", p.resume.take(160), "", p.description, p.voix, p.image, p.reference) }
+        }.distinctBy { Personnages.slug(it.nom) }
+        val manquants = reprendre.filter { nom -> reprises.none { Personnages.slug(it.nom) == Personnages.slug(nom) } }
+        lancerTravail(app, "✍️ Écriture de la bible de la série…") { creerBible(app, idee, reprises) }
+        return "🍓 C'est parti : j'écris la BIBLE de ta série — le méta-prompt qui fixe le style, les lieux et chaque personnage jusqu'au dernier épisode — " +
+            "puis je dessine la fiche de chaque personnage. Une à deux minutes : je t'envoie tout ici." +
+            (if (reprises.isNotEmpty()) "\n♻️ Repris tels quels : ${reprises.joinToString { it.nom }}." else "") +
+            (if (manquants.isNotEmpty()) "\n⚠️ Introuvable(s) dans tes séries terminées : ${manquants.joinToString()} (je crée de nouveaux personnages à la place)." else "")
+    }
+
+    private suspend fun creerBible(app: JarvisApp, idee: String, reprises: List<Membre>): String {
+        val (nbEpisodes, duree) = parametres(idee)
+        val episodes = nbEpisodes ?: 5
+        val sousTitres = Regex("(?i)sous[- ]?titr").containsMatchIn(idee) && !Regex("(?i)sans sous[- ]?titr").containsMatchIn(idee)
+        val id = "s" + System.currentTimeMillis().toString(36)
+        val consigne = consigneBible(episodes, reprises)
+        val demande = "DEMANDE : ${Personnages.remplacerProteges(idee).take(1500)}\nNombre d'épisodes : $episodes"
+        var bible: Bible? = null
+        for (essai in 1..2) {
+            val brut = runCatching { app.llm.agent(consigne, demande, temperature = 0.9, maxTokens = 4000) }.getOrDefault("")
+            bible = lireBible(brut, id, idee, episodes, duree ?: 50, sousTitres, reprises)
+            if (bible != null) break
+        }
+        val b0 = bible ?: throw IllegalStateException("la bible de la série n'a pas pu être écrite (agent IA indisponible ou réponse illisible) : réessaie dans un instant")
+        val dossier = dossier(app, id)
+        val echecs = mutableListOf<String>()
+        val membres = b0.membres.mapIndexed { i, m ->
+            if (File(m.reference).isFile) return@mapIndexed m   // personnage repris : sa fiche d'origine
+            progres(app, "🎨 Fiche de ${m.nom} (${i + 1}/${b0.membres.size})…")
+            runCatching { dessinerFiche(app, b0, m, dossier) }.getOrElse { echecs += "${m.nom} : ${it.message?.take(140)}"; m }
+        }
+        val b = b0.copy(membres = membres)
+        sauver(app, b)
+        noteCoffre(app, b)
+        return presentation(app, b, echecs)
+    }
+
+    /** Dessine la fiche de référence de [m] (Cloudflare d'abord : le quota Hugging Face est gardé pour l'animation). */
+    private suspend fun dessinerFiche(app: JarvisApp, b: Bible, m: Membre, dossier: File): Membre {
+        val d = File(dossier, "persos/${Personnages.slug(m.nom)}").apply { mkdirs() }
+        val prompt = Personnages.remplacerProteges(promptFiche(b, m))
+        val brut = runCatching { ImageGen.generate(app, prompt, "flux-2-klein-4b", 768, 1344, huggingFace = false, coffre = false).first }
+            .recoverCatching { ImageGen.generate(app, prompt, "flux-2-klein-4b", 768, 1344, huggingFace = true, coffre = false).first }.getOrThrow()
+        val image = File(d, "image.jpg").also { brut.copyTo(it, overwrite = true) }
+        val ref = ImageGen.reference(image, File(d, "reference.jpg")) ?: throw IllegalStateException("fiche illisible")
+        runCatching { image.copyTo(File(File(app.filesDir, "images").apply { mkdirs() }, apercu(b, m)), overwrite = true) }
+        return m.copy(image = image.absolutePath, reference = ref.absolutePath)
+    }
+
+    /** La bible présentée dans le chat : personnages (fiche, fruit, rôle, voix), épisodes prévus, et la suite. */
+    private fun presentation(app: JarvisApp, b: Bible, echecs: List<String>): String = buildString {
+        append("🍓 **Bible de « ${b.titre} »** — ${b.arc.size} épisodes prévus, ~${b.dureeS} s chacun\n\n${b.pitch}\n\n")
+        append("**Personnages** (méta-prompt fixe : mêmes visages, tenues et voix jusqu'au dernier épisode)\n")
+        b.membres.forEach { m ->
+            if (File(m.image).isFile && File(File(app.filesDir, "images"), apercu(b, m)).isFile) append("![${m.nom}](jarvis-img:${apercu(b, m)})\n")
+            append("**${m.nom}**${if (m.fruit.isNotBlank()) " (${m.fruit})" else ""} — ${m.role} · voix ${m.voix}\n")
+        }
+        append("\n**Épisodes prévus**\n")
+        b.arc.forEachIndexed { i, s -> append("${i + 1}. ${s.take(220)}\n") }
+        if (echecs.isNotEmpty()) append("\n⚠️ Fiches pas dessinées : ${echecs.joinToString(" ; ")} — dis « redessine <nom> » avant le premier épisode.\n")
+        append("\nUn personnage ne te plaît pas ? AVANT le premier épisode, dis « change ${b.membres.first().nom} : … ». Sinon dis « épisode suivant » pour lancer l'épisode 1.\n")
+        append("[🍓 Ouvrir mes séries](jarvis://ecran/series)")
+    }
+
+    /** La bible dans le coffre (JARVIS/Séries), avec le méta-prompt complet. */
+    private fun noteCoffre(app: JarvisApp, b: Bible) = runCatching {
+        app.obsidian.saveIn("JARVIS/Séries", b.titre, "---\njarvis: serie\nstatut: ${b.statut}\n---\n# ${b.titre}\n\n${b.pitch}\n\n## Personnages\n" +
+            b.membres.joinToString("\n") { "- **${it.nom}** (${it.fruit}) — ${it.role}. ${it.caractere} _Voix : ${it.voix}_" } +
+            "\n\n## Épisodes prévus\n" + b.arc.mapIndexed { i, s -> "${i + 1}. $s" }.joinToString("\n") +
+            "\n\n## Épisodes\n" + b.episodes.joinToString("\n") { "${it.numero}. **${it.titre}** — ${it.resume}" }.ifBlank { "(aucun pour l'instant)" } +
+            "\n\n## Méta-prompt\n```\n${metaPrompt(b)}\n```\n")
+    }
+
+    // ------------------------------------------------------------------ casting : redessiner un personnage
+
+    /** Avant le premier épisode seulement : applique [changement] au méta-prompt de [nom] et redessine sa fiche. */
+    fun lancerChangement(app: JarvisApp, nom: String, changement: String): String {
+        occupe()?.let { return it }
+        val b = active(app) ?: return "Aucune série en cours : dis « crée une fruit story … » pour en lancer une."
+        val m = b.membres.firstOrNull { Personnages.slug(it.nom) == Personnages.slug(nom) }
+            ?: Personnages.cites(b.membres.map { it.personnage() }, nom).firstOrNull()?.let { p -> b.membres.first { it.nom == p.nom } }
+            ?: return "Pas de personnage « $nom » dans « ${b.titre} » (${b.membres.joinToString { it.nom }})."
+        // Verrouillé après l'épisode 1 — sauf une fiche qui n'a jamais pu être dessinée (même méta-prompt, redessinée).
+        val sansFiche = !File(m.reference).isFile
+        if (b.verrouillee && !sansFiche) return "🔒 « ${b.titre} » a déjà commencé : ses personnages restent identiques jusqu'à la fin de l'histoire. " +
+            "Tu pourras en créer de nouveaux pour la prochaine série, une fois celle-ci terminée."
+        lancerTravail(app, "🎨 Nouveau design de ${m.nom}…") {
+            val meta = if (changement.isBlank() || b.verrouillee) m.meta else runCatching {
+                app.llm.agent("Tu réécris le méta-prompt d'apparence d'un personnage de série (anglais, 35 à 60 mots, apparence fixe : fruit, texture, couleurs, visage, " +
+                    "tête, silhouette, tenue, accessoires ; aucune action ni décor). Applique EXACTEMENT le changement demandé, garde tout le reste. Réponds uniquement par le méta-prompt.",
+                    "MÉTA-PROMPT ACTUEL : ${m.meta}\nCHANGEMENT DEMANDÉ : ${changement.take(600)}", temperature = 0.3, maxTokens = 400)
+            }.getOrDefault("").trim().trim('"').takeIf { it.length >= 60 && Personnages.proteges(it).isEmpty() } ?: throw IllegalStateException("le nouveau méta-prompt n'a pas pu être écrit")
+            val nouveau = dessinerFiche(app, b, m.copy(meta = meta), dossier(app, b.id))
+            val b2 = (charger(app, b.id) ?: b).let { x -> x.copy(membres = x.membres.map { if (it.nom == m.nom) nouveau else it }) }
+            sauver(app, b2)
+            noteCoffre(app, b2)
+            "🎨 Nouveau design de **${m.nom}** :\n" + (if (File(File(app.filesDir, "images"), apercu(b2, nouveau)).isFile) "![${m.nom}](jarvis-img:${apercu(b2, nouveau)})\n" else "") +
+                "_${meta}_\n\nÇa te va ? Dis « épisode suivant » pour lancer l'épisode 1 (les personnages seront alors verrouillés jusqu'au final)."
+        }
+        return "🎨 Je redessine ${m.nom} avec ce changement : le nouveau design arrive ici."
+    }
+
+    // ------------------------------------------------------------------ épisodes
+
+    /**
+     * Écrit puis monte l'épisode suivant de la série en cours ([finale] : le dernier, qui conclut l'histoire). Le
+     * premier épisode verrouille la distribution ; le final termine la série (de nouveaux personnages deviennent possibles).
+     */
+    fun lancerEpisode(app: JarvisApp, consigne: String = "", finale: Boolean = false): String {
+        occupe()?.let { return it }
+        val b = active(app) ?: return toutes(app).firstOrNull()?.let { "La série « ${it.titre} » est terminée. Dis « crée une nouvelle fruit story … » pour en commencer une autre (nouveaux personnages, ou reprends-en : « avec ${it.membres.first().nom} »)." }
+            ?: "Aucune série en cours : dis « crée une fruit story … » pour en lancer une."
+        if (b.membres.none { File(it.reference).isFile }) return "❌ Aucun personnage de « ${b.titre} » n'a de fiche dessinée : dis « redessine ${b.membres.first().nom} » d'abord."
+        val numero = b.prochain
+        val fin = finale || (b.arc.isNotEmpty() && numero >= b.arc.size)
+        lancerTravail(app, "✍️ Écriture de l'épisode $numero de « ${b.titre} »…") { ecrireEtMonter(app, b, numero, fin, consigne) }
+        return "✍️ J'écris l'épisode $numero${if (fin) " — le FINAL" else ""} de « ${b.titre} » (même distribution, mêmes décors, même style), puis je lance son montage."
+    }
+
+    private suspend fun ecrireEtMonter(app: JarvisApp, b: Bible, numero: Int, finale: Boolean, consigne: String): String {
+        var e: Episode? = null
+        for (essai in 1..2) {
+            val brut = runCatching { app.llm.agent(consigneEpisode(b, numero, finale), demandeEpisode(b, numero, finale, consigne), temperature = 0.85, maxTokens = 3000) }.getOrDefault("")
+            e = lireEpisode(brut, numero, finale)
+            if (e != null) break
+        }
+        val ep = e ?: throw IllegalStateException("l'épisode $numero n'a pas pu être écrit (agent IA indisponible) : redis « épisode suivant » dans un instant")
+        val maj = (charger(app, b.id) ?: b).let { x ->
+            x.copy(episodes = x.episodes.filter { it.numero != numero } + ep, statut = if (finale) TERMINEE else EN_COURS)
+        }
+        sauver(app, maj)
+        noteCoffre(app, maj)
+        val lance = Montage.lancer(app, demandeMontage(maj, ep))
+        return "📺 **« ${maj.titre} » — épisode $numero${if (finale) " (FINAL)" else "/${maj.total}"} : ${ep.titre}**\n${ep.resume}\n\n$lance" +
+            (if (numero == 1 && !finale) "\n🔒 Distribution verrouillée jusqu'à la fin de l'histoire." else "") +
+            (if (finale) "\n🏁 Série terminée après cet épisode : tu peux en créer une nouvelle, avec de nouveaux personnages." else "")
+    }
+
+    /** Montage d'un épisode : script de l'épisode, distribution et méta-prompt de la série, vertical TikTok. */
+    internal fun demandeMontage(b: Bible, e: Episode) = Montage.Demande(
+        sujet = "${b.titre} — épisode ${e.numero} : ${e.titre}", dureeS = b.dureeS, format = "vertical", tiktok = true, histoire = e.texte,
+        demande = "Épisode ${e.numero}${if (e.finale) " (final)" else ""} de la série « ${b.titre} »", personnages = b.membres.map { it.nom },
+        sousTitres = b.sousTitres, serie = b.id, episode = e.numero)
+
+    /** Remonte un épisode déjà écrit (le dernier par défaut), sans le réécrire : vidéo ratée, quota revenu… */
+    fun refaireEpisode(app: JarvisApp, numero: Int? = null): String {
+        val b = active(app) ?: toutes(app).firstOrNull() ?: return "Aucune série."
+        val e = (numero?.let { n -> b.episodes.firstOrNull { it.numero == n } } ?: b.episodes.maxByOrNull { it.numero })
+            ?: return "Aucun épisode de « ${b.titre} » à refaire : dis « épisode suivant »."
+        sauver(app, b.copy(episodes = b.episodes.map { if (it.numero == e.numero) it.copy(etat = "montage", video = "") else it }))
+        return "🔁 Je remonte l'épisode ${e.numero} « ${e.titre} » (même script).\n" + Montage.lancer(app, demandeMontage(b, e))
+    }
+
+    /** Fin du montage d'un épisode : sa vidéo est rangée dans la série ; renvoie la ligne à ajouter au message. */
+    fun episodeMonte(app: JarvisApp, id: String, numero: Int, message: String): String {
+        val b = charger(app, id) ?: return ""
+        val video = videoDe(message)
+        sauver(app, b.copy(episodes = b.episodes.map { if (it.numero == numero) it.copy(video = video.orEmpty(), etat = if (video != null) "pret" else "echec") else it }))
+        val e = b.episodes.firstOrNull { it.numero == numero }
+        return when {
+            video == null -> "\n\n🍓 Épisode $numero de « ${b.titre} » raté : dis « refais l'épisode $numero » (même script)."
+            e?.finale == true || b.statut == TERMINEE && numero >= (b.episodes.maxOfOrNull { it.numero } ?: 0) ->
+                "\n\n🏁 Fin de « ${b.titre} ». Envie d'une nouvelle série ? Dis « crée une fruit story … » (nouveaux personnages, ou reprends-en : « avec ${b.membres.first().nom} »)."
+            else -> "\n\n🍓 Épisode $numero/${b.total} de « ${b.titre} ». Dis « épisode suivant » pour la suite" +
+                (if (numero + 1 >= b.total) " (ce sera le final)" else "") + ".\n[🍓 Ouvrir mes séries](jarvis://ecran/series)"
+        }
+    }
+
+    // ------------------------------------------------------------------ état, abandon
+
+    fun etat(app: JarvisApp): String {
+        val b = active(app) ?: toutes(app).firstOrNull() ?: return "Aucune série pour l'instant. Dis « crée une fruit story : … » pour en lancer une."
+        return buildString {
+            append("🍓 **« ${b.titre} »** — ${when (b.statut) { CASTING -> "casting (personnages encore modifiables)"; EN_COURS -> "en cours, distribution verrouillée"; TERMINEE -> "terminée"; else -> "abandonnée" }}\n")
+            append("${b.pitch}\n\nPersonnages : ${b.membres.joinToString { "${it.nom} (${it.fruit})" }}\n")
+            if (b.episodes.isNotEmpty()) {
+                append("\n**Épisodes**\n")
+                b.episodes.sortedBy { it.numero }.forEach { e ->
+                    append("${e.numero}. ${e.titre}${if (e.finale) " (final)" else ""} — " +
+                        (if (e.video.isNotBlank()) "[▶ Voir](jarvis-video-ia:${e.video})" else if (e.etat == "echec") "❌ raté (« refais l'épisode ${e.numero} »)" else "⏳ en montage") + "\n")
+                }
+            }
+            if (b.active) append("\nProchain : épisode ${b.prochain}/${b.total}${if (b.prochain >= b.total) " (final)" else ""} — dis « épisode suivant ».\n")
+            if (enCours()) append("⏳ ${etape}\n")
+            append("[🍓 Ouvrir mes séries](jarvis://ecran/series)")
+        }
+    }
+
+    /** Met fin à la série en cours sans final (ses personnages ne sont plus verrouillés). */
+    fun abandonner(app: JarvisApp): String {
+        val b = active(app) ?: return "Aucune série en cours."
+        sauver(app, b.copy(statut = ABANDONNEE))
+        return "⏹️ Série « ${b.titre} » mise de côté (${b.episodes.size} épisode${if (b.episodes.size > 1) "s" else ""}). Tu peux créer une nouvelle série, " +
+            "avec de nouveaux personnages ou en reprenant ceux-ci (« crée une fruit story avec ${b.membres.first().nom} … »)."
+    }
+}
