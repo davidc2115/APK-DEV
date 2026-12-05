@@ -138,4 +138,63 @@ class HistoireTest {
         assertNull(Montage.avancement("✍️ Découpage de ton histoire en plans…"))
         assertNull(Montage.avancement("ratio 16/9"))
     }
+
+    private val decoupageCouple: String by lazy { javaClass.classLoader!!.getResource("decoupage_couple.txt")!!.readText() }
+
+    @Test fun decoupageSuiviALaLettre() {
+        // Le découpage de Dd (8 scènes, 17 plans, 40 s) : chaque plan, avec SA durée, sa scène et son décor.
+        val ecrits = Histoire.decoupage(decoupageCouple)!!
+        assertEquals((1..17).toList(), ecrits.map { it.numero })
+        assertEquals(0.0, ecrits.first().debutS, 0.0); assertEquals(2.0, ecrits.first().finS, 0.0)
+        assertEquals(40.0, ecrits.last().finS, 0.0)
+        assertEquals(3.0, ecrits[1].dureeS, 0.0)                              // Plan 2 : 2 à 5 s
+        assertTrue(ecrits.all { it.dureeS in 1.9..3.1 })
+        assertTrue(ecrits[0].scene.contains("LA CUISINE") && ecrits[0].decor.contains("meubles verts"))
+        assertTrue(ecrits[4].decor.contains("chien noir et blanc"))           // ligne de décor après un saut de ligne
+        assertTrue(ecrits[1].texte.contains("lève immédiatement ses deux mains") && ecrits[1].texte.contains("Animation indispensable"))
+        assertTrue(ecrits[12].texte.contains("veste marron") && ecrits[12].texte.contains("porte bleue"))   // plan 13 (lignes collées)
+        assertTrue(ecrits[16].texte.contains("Fondu progressif vers le noir"))
+        assertTrue(ecrits.none { it.aDesRepliques })                         // aucune réplique écrite : rien à faire dire
+        assertTrue(ecrits[14].texte.contains("« chut »"))                       // un geste entre guillemets n'est pas une réplique
+        // Un découpage = toujours un film fidèle, même sans personnage enregistré cité.
+        assertTrue(Histoire.demandee(decoupageCouple, 0))
+        // Autre forme : minutage en tête de ligne, avec réplique entre guillemets.
+        val court = Histoire.decoupage("Épisode 1\n0-3s (Accroche) : Gros plan sur les mains. « Tu sais ce que tu tiens là ? »\n3-6s : Bluet répond : « De la boue ? »\n6-9 s : Ils rient.")!!
+        assertEquals(3, court.size); assertEquals(6.0, court[2].debutS, 0.0); assertTrue(court[0].aDesRepliques && court[0].texte.startsWith("Accroche"))
+        assertNull(Histoire.decoupage("Fais une vidéo sur la cuisine avec un plan large puis un gros plan."))
+    }
+
+    @Test fun scenarioFideleSansRienInventer() {
+        val ecrits = Histoire.decoupage(decoupageCouple)!!
+        val plans = (1..17).joinToString(",") { n ->
+            """{"n": $n, "lieu": "${if (n <= 2) "cuisine" else "salon"}", "visuel": "Emma and David, shot $n", "animation": "she turns around quickly and frowns",
+               "personnages": ["David"], "parle": "Emma", "replique": "Réplique inventée $n", "ton": "", "action": false}"""
+        }
+        val json = """{"titre": "Couple", "legende": "#couple", "style": "3D", "musique": "playful romantic comedy score, pizzicato strings",
+            "lieux": {"cuisine": "green kitchen"}, "figurants": {"Emma": "young woman, long wavy blond hair, blue eyes"}, "voix": {}, "plans": [$plans]}"""
+        val persos = listOf(Personnages.Personnage(nom = "David", description = "man with glasses", origine = "", image = "", reference = ""))
+        val sc = Histoire.lireFidele(json, persos, ecrits)!!
+        assertEquals(17, sc.plans.size)
+        assertTrue(sc.plans.all { it.replique.isBlank() && it.parle.isBlank() })   // réplique inventée par l'IA : retirée
+        assertTrue(sc.plans.all { it.fixe })
+        assertEquals(3_000L, Histoire.dureePlan(sc.plans[1], null))                  // durée exacte du plan 2
+        assertEquals(2_000L, Histoire.dureePlan(sc.plans[0], null))
+        assertEquals("playful romantic comedy score, pizzicato strings", sc.musique)
+        assertTrue(Histoire.promptAnimation(sc.plans[0]).startsWith("Animate this exact image: she turns around quickly and frowns."))
+        assertEquals(listOf("Emma"), Histoire.figurantsRecurrents(sc))             // la femme : fiche dessinée une fois
+        assertTrue(Histoire.promptFiche(sc, "Emma", true).contains("long wavy blond hair"))
+        assertTrue(Histoire.prompt(sc, sc.plans[0], persos, true, Histoire.Decor.AUCUN, figurantsAvecReference = setOf("Emma")).contains("must look EXACTLY the same"))
+        // Moins de 80 % des plans traduits : nouvel essai.
+        val troncature = json.replace(Regex(""",\s*\{"n": 1[0-7][^}]*\}"""), "")
+        assertNull(Histoire.lireFidele(troncature, persos, ecrits))
+        // Plans numérotés dans le désordre : chacun retrouve son numéro.
+        val consigne = Histoire.consigneFidele(persos, 17, avecRepliques = false)
+        assertTrue(consigne.contains("EXACTEMENT 17 plans") && consigne.contains("restent VIDES partout"))
+    }
+
+    @Test fun clipDePlanFixeEtire() {
+        val p = Histoire.Plan("cuisine", "x", emptyList(), "", "", "", true, 3.0, fixe = true)
+        assertEquals(3_000L, Histoire.dureePlan(p, null))
+        assertEquals(4_300L, Histoire.dureePlan(p, 4_000L))                          // réplique écrite plus longue : allongé
+    }
 }

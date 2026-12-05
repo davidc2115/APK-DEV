@@ -466,11 +466,24 @@ RÈGLES
 
     private const val SONG_MAKER = "https://yuknassty-ace-step-1-5-song-maker.hf.space"
 
+    /**
+     * Musique de fond INSTRUMENTALE (sans voix) dans le style donné, pour un film sans dialogue : Song Maker, ~15 s + 0,2 s
+     * par seconde de musique de GPU. null si impossible (pas de jeton, quota épuisé…).
+     */
+    suspend fun instrumental(app: JarvisApp, style: String, dureeS: Int, dossier: File): File? {
+        if (!HfJetons.configure(app)) return null
+        return runCatching {
+            withContext(Dispatchers.IO) {
+                HfJetons.avec(app) { tok -> composerSongMaker(tok, Texte("Musique", "$style, instrumental, no vocals", "[Instrumental]"), dureeS.coerceIn(10, 180), dossier, chante = false) }
+            }
+        }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrNull()
+    }
+
     /** ACE-Step 1.5 turbo par « Song Maker » (style, paroles, durée, tempo, tonalité, langue, plan de la chanson). */
-    private fun composerSongMaker(token: String, t: Texte, dureeS: Int, dossier: File): File {
+    private fun composerSongMaker(token: String, t: Texte, dureeS: Int, dossier: File, chante: Boolean = true): File {
         val info = Gradio.info(SONG_MAKER, token)
         val ps = Gradio.parametres(info, "generate") ?: throw ApiException(0, "Song Maker a changé d'interface")
-        val valeurs = linkedMapOf<String, Any?>("tags" to styleFrancais(t.style), "lyrics" to t.paroles, "duration" to dureeS, "randomize_seed" to true,
+        val valeurs = linkedMapOf<String, Any?>("tags" to if (chante) styleFrancais(t.style) else t.style, "lyrics" to t.paroles, "duration" to dureeS, "randomize_seed" to true,
             "language" to "fr", "plan_song" to true)
         t.bpm?.let { valeurs["bpm"] = it }
         if (t.tonalite in TONALITES) valeurs["keyscale"] = t.tonalite

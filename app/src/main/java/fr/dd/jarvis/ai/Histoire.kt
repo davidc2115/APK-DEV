@@ -13,9 +13,79 @@ object Histoire {
     data class Plan(val lieu: String, val visuel: String, val personnages: List<String>, val parle: String, val replique: String,
                     val ton: String, val action: Boolean, val dureeS: Double,
                     /** Texte à afficher à l'écran dans ce plan : seulement quand ton histoire le demande (« Texte à l'écran : … »). */
-                    val ecran: String = "")
+                    val ecran: String = "",
+                    /** Ce qui bouge pendant le plan (anglais), pour l'animation IA ; vide = déduit du visuel. */
+                    val animation: String = "",
+                    /** Durée imposée par TON découpage (« Plan 3 – 5 à 7 secondes ») : gardée telle quelle. */
+                    val fixe: Boolean = false)
     data class Scenario(val titre: String, val legende: String, val style: String, val lieux: Map<String, String>,
-                        val figurants: Map<String, String>, val voix: Map<String, String>, val plans: List<Plan>)
+                        val figurants: Map<String, String>, val voix: Map<String, String>, val plans: List<Plan>,
+                        /** Musique de fond instrumentale (anglais) quand le film n'a pas de dialogue. */
+                        val musique: String = "")
+
+    /** Plan tel que TU l'as écrit dans ton découpage : numéro, scène, décor, minutage, description. */
+    data class PlanEcrit(val numero: Int, val scene: String, val decor: String, val debutS: Double, val finS: Double, val texte: String) {
+        val dureeS: Double get() = (finS - debutS).takeIf { it > 0 } ?: 3.0
+        /**
+         * Une réplique entre guillemets dans ce plan : la seule chose qui peut être dite. Au moins deux mots, ou annoncée
+         * par « : » — un mot seul entre guillemets décrit un geste (« un geste de « chut » »), pas une réplique.
+         */
+        val aDesRepliques: Boolean get() = REPLIQUE.containsMatchIn(texte)
+    }
+
+    private val REPLIQUE = Regex("«\\s*[^»\\s]+(?:\\s+[^»\\s]+)+\\s*»|\"\\s*[^\"\\s]+(?:\\s+[^\"\\s]+)+\\s*\"|“\\s*[^”\\s]+(?:\\s+[^”\\s]+)+\\s*”|:\\s*[«\"“][^»\"”]{2,}[»\"”]")
+    private val SCENE = Regex("(?iu)^\\s*sc[èeé]ne\\s*\\d+\\s*[–—:\\-.]?\\s*(.*)$")
+    private val PLAN = Regex("(?iu)^\\s*plan\\s*(\\d+)\\b\\s*[–—:\\-(.]*\\s*(?:de\\s*)?(?:(\\d+(?:[.,]\\d+)?)\\s*(?:s|sec(?:ondes?)?)?\\s*(?:à|a|-|–|—)\\s*(\\d+(?:[.,]\\d+)?)\\s*(?:s|sec(?:ondes?)?)\\b)?[)\\s:.–—-]*(.*)$")
+    private val MINUTAGE = Regex("(?iu)^\\s*(\\d+(?:[.,]\\d+)?)\\s*(?:s|sec(?:ondes?)?)?\\s*(?:à|a|-|–|—)\\s*(\\d+(?:[.,]\\d+)?)\\s*(?:s|sec(?:ondes?)?)\\b\\s*(?:\\(([^)]*)\\))?\\s*[:–—-]?\\s*(.*)$")
+
+    /**
+     * Ton DÉCOUPAGE plan par plan (« SCÈNE 1 – … », « Décor : … », « Plan 3 – 5 à 7 secondes » ou « 0-3s : … ») ; null s'il
+     * n'y en a pas (moins de 3 plans). Avec un découpage, la vidéo le suit À LA LETTRE : chaque plan, dans l'ordre, avec
+     * sa durée — rien d'ajouté (ni réplique, ni narration), rien de retiré.
+     */
+    fun decoupage(texte: String): List<PlanEcrit>? {
+        val plans = mutableListOf<PlanEcrit>()
+        var scene = ""; var decor = ""
+        var enDecor = false
+        var courant: Triple<Int, Pair<Double?, Double?>, StringBuilder>? = null
+        fun nombre(s: String?) = s?.replace(',', '.')?.toDoubleOrNull()
+        fun clore() {
+            val c = courant ?: return
+            plans += PlanEcrit(c.first, scene, decor.trim(), c.second.first ?: -1.0, c.second.second ?: -1.0, c.third.toString().trim())
+            courant = null
+        }
+        for (brute in texte.replace("\r", "").lines()) {
+            val l = brute.trim()
+            if (l.isEmpty()) { enDecor = false; continue }
+            if (Regex("^-{3,}$|^_{3,}$|^\\*{3,}$").matches(l)) { clore(); enDecor = false; continue }
+            val titre = SCENE.find(l)
+            if (titre != null) { clore(); scene = titre.groupValues[1].trim(); decor = ""; enDecor = false; continue }
+            if (Regex("(?i)^d[ée]cor\\s*:").containsMatchIn(l)) { clore(); decor = l.substringAfter(':').trim(); enDecor = true; continue }
+            if (Regex("(?i)^dur[ée]e\\s*:").containsMatchIn(l)) { enDecor = false; continue }
+            val plan = PLAN.find(l)
+            val minutage = if (plan == null) MINUTAGE.find(l) else null
+            when {
+                plan != null -> { clore(); enDecor = false
+                    courant = Triple(plan.groupValues[1].toInt(), nombre(plan.groupValues[2]) to nombre(plan.groupValues[3]), StringBuilder(plan.groupValues[4].trim())) }
+                minutage != null -> { clore(); enDecor = false
+                    courant = Triple(plans.size + 1, nombre(minutage.groupValues[1]) to nombre(minutage.groupValues[2]),
+                        StringBuilder(listOf(minutage.groupValues[3], minutage.groupValues[4]).filter { it.isNotBlank() }.joinToString(" : "))) }
+                courant != null -> courant!!.third.append(if (courant!!.third.isEmpty()) "" else "\n").append(l)
+                enDecor || decor.isNotEmpty() -> decor += (if (decor.isEmpty()) "" else " ") + l   // suite du décor (« le chien est visible… »)
+            }
+        }
+        clore()
+        val utiles = plans.filter { it.texte.isNotBlank() }
+        if (utiles.size < 3) return null
+        // Minutage manquant : à la suite du précédent (3 s par défaut).
+        var t = 0.0
+        return utiles.map { p ->
+            val debut = if (p.debutS >= 0) p.debutS else t
+            val fin = if (p.finS > debut) p.finS else debut + 3.0
+            t = fin
+            p.copy(debutS = debut, finS = fin)
+        }.take(40)
+    }
 
     const val NARRATEUR = "narrateur"
     private const val STYLE_DEFAUT = "3D animated feature film style, expressive characters, soft cinematic lighting, rich colours, highly detailed"
@@ -26,6 +96,7 @@ object Histoire {
      * entre guillemets avec un personnage. « Une vidéo sur l'histoire de France » (sans personnage) : non.
      */
     fun demandee(phrase: String, personnagesCites: Int): Boolean {
+        if (decoupage(phrase) != null) return true   // découpage plan par plan : toujours un film fidèle
         val p = phrase.lowercase()
         val motCle = Regex("\\b(histoires?|[ée]pisodes?|courts?[- ]?m[ée]trages?|dessins? anim[ée]s?|dialogues?|r[ée]pliques?|sc[èe]nes?|saga|conte)\\b").containsMatchIn(p)
         val repliques = Regex("«[^»]{3,}»|\"[^\"]{3,}\"|“[^”]{3,}”").findAll(phrase).count()
@@ -89,23 +160,95 @@ Réponds UNIQUEMENT par ce JSON :
         val figurants = dico("figurants").filterKeys { it.isNotBlank() }
         val lieux = dico("lieux")
         val a = o.optJSONArray("plans") ?: return null
-        val plans = (0 until a.length()).mapNotNull { i ->
-            val p = a.optJSONObject(i) ?: return@mapNotNull null
-            val visuel = p.optString("visuel").trim()
-            if (visuel.isBlank()) return@mapNotNull null
-            var parle = canonique(p.optString("parle"), personnages, figurants.keys)
-            var replique = p.optString("replique").trim().trim('"', '«', '»', '“', '”').trim()
-            if (parle.isBlank() || replique.isBlank()) { parle = ""; replique = "" }
-            val noms = p.optJSONArray("personnages")?.let { l -> (0 until l.length()).map { l.optString(it) } }.orEmpty()
-            val presents = (noms + parle).map { canonique(it, personnages, figurants.keys) }.filter { n -> personnages.any { it.nom == n } }.distinct()
-            Plan(p.optString("lieu").trim().ifBlank { "lieu" }, visuel, presents, parle, replique, p.optString("ton").trim(),
-                p.optBoolean("action", false) && replique.isBlank(), p.optDouble("duree", 3.0).let { if (it.isNaN()) 3.0 else it }.coerceIn(1.5, 6.0),
-                p.optString("ecran").trim().trim('"', '«', '»').trim().take(80))
-        }.take(24)
+        val plans = (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let { planDe(it, personnages, figurants) } }.take(40)
         if (plans.isEmpty()) return null
         val voix = dico("voix").mapKeys { (k, _) -> canonique(k, personnages, figurants.keys) }.filterKeys { it.isNotBlank() }
         Scenario(o.optString("titre").trim().ifBlank { "Histoire" }, o.optString("legende").trim(), o.optString("style").trim().ifBlank { STYLE_DEFAUT },
             lieux, figurants, voix, plans)
+    }.getOrNull()
+
+    /** Un plan du JSON du scénariste ; null sans visuel. */
+    private fun planDe(p: JSONObject, personnages: List<Personnages.Personnage>, figurants: Map<String, String>): Plan? {
+        val visuel = p.optString("visuel").trim()
+        if (visuel.isBlank()) return null
+        var parle = canonique(p.optString("parle"), personnages, figurants.keys)
+        var replique = p.optString("replique").trim().trim('"', '«', '»', '“', '”').trim()
+        if (parle.isBlank() || replique.isBlank()) { parle = ""; replique = "" }
+        val noms = p.optJSONArray("personnages")?.let { l -> (0 until l.length()).map { l.optString(it) } }.orEmpty()
+        val presents = (noms + parle).map { canonique(it, personnages, figurants.keys) }.filter { n -> personnages.any { it.nom == n } }.distinct()
+        return Plan(p.optString("lieu").trim().ifBlank { "lieu" }, visuel, presents, parle, replique, p.optString("ton").trim(),
+            p.optBoolean("action", false) && replique.isBlank(), p.optDouble("duree", 3.0).let { if (it.isNaN()) 3.0 else it }.coerceIn(1.5, 6.0),
+            p.optString("ecran").trim().trim('"', '«', '»').trim().take(80), p.optString("animation").trim().take(700))
+    }
+
+    // ------------------------------------------------------------------ découpage fidèle
+
+    /**
+     * Consigne quand TU as écrit le découpage plan par plan : le scénariste ne réécrit rien, il TRADUIT chaque plan pour
+     * le dessin et l'animation (anglais), un pour un, et fixe l'apparence des personnages non enregistrés.
+     */
+    fun consigneFidele(personnages: List<Personnages.Personnage>, n: Int, avecRepliques: Boolean): String = """
+Tu es réalisateur de films d'animation. L'utilisateur a écrit lui-même le DÉCOUPAGE EXACT de sa vidéo : $n plans numérotés, avec leur décor, leurs gestes, leurs expressions et leurs mouvements de caméra. Ta seule mission : le TRADUIRE fidèlement, plan par plan, pour le générateur d'images et l'animateur IA.
+
+PERSONNAGES ENREGISTRÉS (écris EXACTEMENT ces noms ; leur apparence ne change jamais) :
+${personnages.joinToString("\n") { "- ${it.nom} : ${it.description.take(260)}" }.ifBlank { "(aucun)" }}
+
+RÈGLES ABSOLUES
+- EXACTEMENT $n plans, dans le même ordre, avec SON numéro (« n ») : n'en ajoute, n'en retire, n'en fusionne aucun. Le dernier plan est aussi important que le premier.
+- Rien d'inventé : aucune réplique, aucune narration, aucun personnage, objet, lieu ou péripétie qu'il n'a pas écrits. ${if (avecRepliques) "« parle » / « replique » : seulement les répliques qu'il a écrites entre guillemets, MOT POUR MOT, dans le plan où il les a mises ; sinon vides." else "« parle » et « replique » restent VIDES partout (il n'a écrit aucune réplique)."}
+- « visuel » EN ANGLAIS : l'image de DÉBUT du plan avec TOUT ce qu'il décrit : décor, qui est où, posture, gestes, expression du visage, objets, cadrage (close-up, medium shot, wide shot) et angle de caméra. Nomme chaque personnage à chaque fois (son nom enregistré, ou toujours le même nom court de figurant).
+- « animation » EN ANGLAIS : ce qui bouge PENDANT le plan, dans l'ordre et concrètement (« she turns around quickly, frowns and points the wooden spoon at him; he steps back and raises both hands »), y compris le mouvement de caméra. C'est ce que l'animateur IA va jouer : rien d'abstrait.
+- « personnages » : les personnages ENREGISTRÉS visibles dans le plan. Ses personnages enregistrés jouent les rôles qu'il leur donne dans sa demande (ex. « l'homme, c'est David ; le chien, c'est Athos ») ; un rôle sans personnage enregistré devient un figurant.
+- « figurants » : chaque personnage NON enregistré (la femme, l'homme, un animal…) avec UNE apparence fixe en anglais d'après son texte (âge, cheveux, yeux, morphologie, race de l'animal, couleurs) et une tenue précise que tu choisis si elle n'est pas décrite — identique dans TOUS les plans. Exemple : {"Emma": "young woman, long wavy blond hair, blue eyes, slim, light green cardigan over a white t-shirt, jeans"}.
+- « lieu » : un identifiant par décor (le même pour tous les plans de ce décor) ; « lieux » : chaque décor décrit en anglais d'après son texte (couleurs, meubles, matières, lumière).
+- « musique » EN ANGLAIS : musique de fond instrumentale (sans voix) qui suit l'ambiance de l'histoire : genre, instruments, tempo (ex. « playful romantic comedy score, pizzicato strings, warm piano, 100 bpm »).
+- « ecran » : texte à afficher seulement s'il le demande (« Texte à l'écran : … ») ; sinon "".
+- « style » EN ANGLAIS : un seul rendu pour tout le film (ex. « $STYLE_DEFAUT »).
+- Aucun personnage, marque ou œuvre existants protégés.
+
+Réponds UNIQUEMENT par ce JSON :
+{"titre": "...", "legende": "légende TikTok + 3 à 5 hashtags", "style": "...", "musique": "...", "lieux": {"cuisine": "..."}, "figurants": {"Emma": "..."}, "voix": {},
+ "plans": [{"n": 1, "lieu": "cuisine", "visuel": "...", "animation": "...", "personnages": [], "parle": "", "replique": "", "ton": "", "action": true, "ecran": ""}]}
+""".trim()
+
+    /** Ton découpage, plan par plan, tel que le scénariste doit le traduire. */
+    fun demandeFidele(ecrits: List<PlanEcrit>, demande: String): String = buildString {
+        if (demande.isNotBlank()) append("SA DEMANDE : ${demande.take(600)}\n\n")
+        append("SON DÉCOUPAGE (${ecrits.size} plans, ${"%.0f".format(ecrits.last().finS)} s) :\n")
+        var scene = ""
+        for (e in ecrits) {
+            if (e.scene != scene) { scene = e.scene; append("\n=== SCÈNE : ${e.scene}${if (e.decor.isNotBlank()) " — Décor : ${e.decor}" else ""}\n") }
+            append("PLAN ${e.numero} (${"%.1f".format(e.debutS)} → ${"%.1f".format(e.finS)} s) :\n${e.texte.take(1200)}\n")
+        }
+    }
+
+    /**
+     * Scénario d'un découpage : chaque plan écrit → un plan traduit (par son numéro, sinon dans l'ordre), avec SA durée ;
+     * aucune réplique hors guillemets. null si moins de 80 % des plans sont traduits (nouvel essai).
+     */
+    fun lireFidele(reponse: String, personnages: List<Personnages.Personnage>, ecrits: List<PlanEcrit>): Scenario? = runCatching {
+        val base = lire(reponse, personnages) ?: return null
+        val o = JSONObject(reponse.substring(reponse.indexOf('{'), reponse.lastIndexOf('}') + 1))
+        val a = o.optJSONArray("plans") ?: return null
+        val parNumero = HashMap<Int, Plan>()
+        val dansLOrdre = mutableListOf<Plan>()
+        for (i in 0 until a.length()) {
+            val j = a.optJSONObject(i) ?: continue
+            val p = planDe(j, personnages, base.figurants) ?: continue
+            dansLOrdre += p
+            j.optInt("n", 0).takeIf { it > 0 }?.let { parNumero[it] = p }
+        }
+        val traduits = ecrits.mapIndexed { i, e ->
+            (parNumero[e.numero] ?: dansLOrdre.getOrNull(i)?.takeIf { dansLOrdre.size == ecrits.size })?.let { p ->
+                p.copy(dureeS = e.dureeS.coerceIn(1.0, 8.0), fixe = true, action = true,
+                    parle = if (e.aDesRepliques) p.parle else "", replique = if (e.aDesRepliques) p.replique else "")
+            }
+        }
+        if (traduits.count { it != null } < ecrits.size * 0.8) return null
+        val lieuParDefaut = dansLOrdre.firstOrNull()?.lieu ?: "lieu"
+        base.copy(plans = traduits.mapIndexed { i, p ->
+            p ?: Plan(lieuParDefaut, ecrits[i].texte.replace("\n", " ").take(600), emptyList(), "", "", "", true, ecrits[i].dureeS.coerceIn(1.0, 8.0), fixe = true)
+        }, musique = o.optString("musique").trim().take(300))
     }.getOrNull()
 
     /**
@@ -145,6 +288,8 @@ Réponds UNIQUEMENT par ce JSON :
      * plan muet donnait l'impression que les paroles avaient disparu.
      */
     fun dureePlan(p: Plan, repliqueMs: Long?): Long {
+        // Durée de TON découpage : exacte (allongée seulement si une réplique écrite est plus longue).
+        if (p.fixe) return maxOf((p.dureeS * 1000).toLong().coerceIn(800L, 8_000L), (repliqueMs ?: 0L) + 300L)
         val prevue = (p.dureeS * 1000).toLong().coerceIn(1_800L, 6_000L)
         return if (repliqueMs != null && repliqueMs > 0) maxOf(repliqueMs + 450L, if (p.action) prevue else 1_600L) else prevue.coerceAtMost(MUET_MAX_MS)
     }
@@ -163,6 +308,10 @@ Réponds UNIQUEMENT par ce JSON :
                 "expressive face${if (p.ton.isNotBlank()) " (${p.ton})" else ""}, natural hand gestures and head movements" +
                 (if (autres.isNotEmpty()) ", ${autres.joinToString(" and ")} listening and reacting" else "") + ". "
         else "Lively natural motion of the characters. "
+        // Mouvements écrits plan par plan (ton découpage) : c'est eux que l'animation doit jouer.
+        if (p.animation.isNotBlank()) return "Animate this exact image: ${p.animation.trimEnd('.')}. ${if (jeu.startsWith("Lively")) "" else jeu}" +
+            "Scene: ${p.visuel.trimEnd('.')}. Smooth, natural, clearly visible body and face movements; keep exactly the same characters, faces, " +
+            "clothes, colours, style and decor; no text."
         return "Animate this exact image: $jeu${p.visuel}. Keep exactly the same characters, faces, colours, style and decor; subtle camera movement; no text."
     }
 
@@ -173,7 +322,8 @@ Réponds UNIQUEMENT par ce JSON :
      * Prompt de l'image d'un plan : style du film, lieu, action, et apparence exacte des personnages présents — chacun
      * UNE seule fois (un plan précédent donné en référence de décor faisait apparaître des clones : deux Bluet…).
      */
-    fun prompt(sc: Scenario, p: Plan, personnages: List<Personnages.Personnage>, vertical: Boolean, decor: Decor, strict: Boolean = false): String {
+    fun prompt(sc: Scenario, p: Plan, personnages: List<Personnages.Personnage>, vertical: Boolean, decor: Decor, strict: Boolean = false,
+               figurantsAvecReference: Set<String> = emptySet()): String {
         val presents = personnages.filter { it.nom in p.personnages }
         val figurants = sc.figurants.filterKeys { Regex("(?i)\\b${Regex.escape(it)}\\b").containsMatchIn(p.visuel) || it == p.parle }
         val noms = (presents.map { it.nom } + figurants.keys).distinct()
@@ -182,7 +332,8 @@ Réponds UNIQUEMENT par ce JSON :
             append("Frame of an animated short film. ${sc.style}. ")
             sc.lieux[p.lieu]?.takeIf { it.isNotBlank() }?.let { append("Place: $it. ") }
             append(Personnages.decrire(p.visuel, presents)).append(". ")
-            if (presents.isNotEmpty()) append("The characters from the reference images must look EXACTLY the same (species, body shape, face, colours, clothes, accessories). ")
+            if (presents.isNotEmpty() || figurants.keys.any { it in figurantsAvecReference })
+                append("The characters from the reference images must look EXACTLY the same (species, body shape, face, hair, colours, clothes, accessories). ")
             when (decor) {
                 Decor.VIDE -> append("The last reference image is the EMPTY decor of this place: set the scene in exactly this decor (same layout, colours and lighting), with a camera angle that fits the action. ")
                 Decor.PLAN_PRECEDENT -> append("The last reference image is a previous shot of the same place: reuse ONLY its decor, colours and lighting with a NEW camera angle; " +
@@ -201,6 +352,20 @@ Réponds UNIQUEMENT par ce JSON :
     internal fun effectif(noms: List<String>): String =
         if (noms.size == 1) "Exactly ONE character in the picture: ${noms[0]}, shown once; nobody else. "
         else "Exactly ${noms.size} characters in the picture: ${noms.joinToString(", ")} — each one shown ONCE; no duplicates, no extra characters. "
+
+    /** Figurants présents dans un plan (nommés dans son visuel ou qui parlent). */
+    fun figurantsDe(sc: Scenario, p: Plan): Map<String, String> =
+        sc.figurants.filterKeys { Regex("(?i)\\b${Regex.escape(it)}\\b").containsMatchIn(p.visuel) || it == p.parle }
+
+    /** Figurants qui reviennent dans plusieurs plans : dessinés une fois (fiche de référence) pour rester identiques. */
+    fun figurantsRecurrents(sc: Scenario): List<String> =
+        sc.figurants.keys.filter { n -> sc.plans.count { p -> n in figurantsDe(sc, p) } >= 2 }
+            .sortedByDescending { n -> sc.plans.count { p -> n in figurantsDe(sc, p) } }
+
+    /** Fiche de référence d'un figurant : en pied, de face, fond neutre, seul. */
+    fun promptFiche(sc: Scenario, nom: String, vertical: Boolean): String =
+        "Character reference sheet for an animated film. ${sc.style}. $nom: ${sc.figurants[nom].orEmpty()}. Full body, standing, front view, " +
+            "relaxed neutral expression, plain light grey studio background, alone, nobody else. " + (if (vertical) "Vertical 9:16. " else "") + "No text, no letters."
 
     /** Décor vide d'un lieu (sans personnage) : référence commune à tous les plans de ce lieu. */
     fun promptDecor(sc: Scenario, lieu: String, vertical: Boolean): String =

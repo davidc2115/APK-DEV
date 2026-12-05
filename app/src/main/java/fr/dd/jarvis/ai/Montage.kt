@@ -282,6 +282,12 @@ object Montage {
         travaux += job
         val plans = ceil(duree / 5.0).toInt()
         val agent = if (app.store.geminiKeys.isNotEmpty()) "l'agent Gemini" else "l'agent IA"
+        if (d.histoire.isNotBlank() && position == 1) Histoire.decoupage(d.histoire)?.let { ecrits ->
+            return "🎬 Film lancé : je suis TON découpage à la lettre — ${ecrits.size} plans, ${ecrits.last().finS.toInt()} s, chacun avec sa durée, son décor et ses gestes, " +
+                "sans rien ajouter (${if (ecrits.any { it.aDesRepliques }) "seulement tes répliques entre guillemets" else "aucune réplique ni narration inventée, une musique de fond à la place"}). " +
+                "Les personnages qui reviennent sont dessinés une fois puis gardés identiques ; j'anime par IA autant de plans que le quota gratuit Hugging Face le permet. " +
+                "Ça prend un moment (jusqu'à ~40 min pour un long découpage) : résultat ici, suivi dans la notification."
+        }
         if (d.histoire.isNotBlank() && position == 1) return "📖 Histoire lancée : je découpe ton récit en plans (environ ${Histoire.nbPlans(duree)}), " +
             "puis je dessine chaque plan avec tes personnages identiques et je donne à chacun SA voix ; j'anime par IA autant de plans que le quota gratuit " +
             "Hugging Face le permet (celui qui parle parle vraiment, gestes, visage), les autres en images animées (bouche synchronisée sur sa voix, ailes…)" + (if (d.sousTitres) ", avec les sous-titres" else " (sans texte à l'écran — dis « avec sous-titres » si tu en veux)") +
@@ -1093,8 +1099,16 @@ object Montage {
             val ms = r.first.size * 1000L / r.second
             SousTitres.reperes(listOf(sc.plans[i].replique), listOf(ms), motsMax = 3).map { it.copy(debutMs = it.debutMs + debut + DECALAGE_REPLIQUE, finMs = it.finMs + debut + DECALAGE_REPLIQUE) }
         }
-        val musique = if (d.musique.isNotBlank() && d.musique.trim().lowercase() !in setOf("auto", "aucune", "non", "false", "sans"))
-            resoudreSources(app, d.musique, travail).firstOrNull()?.first else null
+        val sansMusique = d.musique.trim().lowercase() in setOf("aucune", "non", "false", "sans")
+        val musique = (if (d.musique.isNotBlank() && d.musique.trim().lowercase() !in setOf("auto", "aucune", "non", "false", "sans"))
+            resoudreSources(app, d.musique, travail).firstOrNull()?.first else null)
+            // Film sans aucune réplique (ton découpage n'en a pas) : une musique de fond composée pour lui, plutôt que le silence.
+            ?: if (!sansMusique && repliques.isEmpty()) {
+                progres("🎼 Musique de fond du film (ACE-Step)…")
+                Chanson.instrumental(app, sc.musique.ifBlank { "warm cinematic animated film underscore, gentle piano and strings" }, ((t + 2_500) / 1000).toInt(),
+                    File(travail, "musique").apply { mkdirs() })
+                    .also { if (it == null) echecs += "musique de fond : pas pu être composée (quota Hugging Face ?) — ajoute un son sur TikTok" }
+            } else null
         val sb = Storyboard(titre = sc.titre, analyse = "Histoire en ${segments.size} plans" + (if (persos.isNotEmpty()) " avec " + persos.joinToString(" et ") { it.nom } else "") +
                 "\n\nVoix : " + voixDe.entries.joinToString(" · ") { "${it.key} = ${it.value}" } + "\n\nLieux :\n" + sc.lieux.entries.joinToString("\n") { "- ${it.key} : ${it.value}" },
             plans = sc.plans.map { Plan(it.visuel, if (it.replique.isNotBlank()) "${it.parle} : ${it.replique}" else "") },
@@ -1109,6 +1123,16 @@ object Montage {
 
     /** Scénario de l'histoire (deux essais : une réponse illisible arrive parfois). */
     private suspend fun ecrireHistoire(app: JarvisApp, d: Demande, persos: List<Personnages.Personnage>): Histoire.Scenario? {
+        // TON découpage plan par plan : traduit un pour un, sans rien inventer ni retirer.
+        Histoire.decoupage(d.histoire)?.let { ecrits ->
+            val consigne = Histoire.consigneFidele(persos, ecrits.size, ecrits.any { it.aDesRepliques })
+            val user = Histoire.demandeFidele(ecrits, d.demande)
+            repeat(2) {
+                val r = runCatching { app.llm.agent(consigne, user, temperature = 0.4, maxTokens = 12_000) }.getOrDefault("")
+                Histoire.lireFidele(sansPersonnagesProteges(r), persos, ecrits)?.let { return it }
+            }
+            return null
+        }
         val user = buildString {
             append("HISTOIRE DE L'UTILISATEUR (à adapter fidèlement) :\n${d.histoire.take(6000)}\n\n")
             if (d.demande.isNotBlank()) append("SA DEMANDE EXACTE : ${d.demande.take(800)}\n")
@@ -1166,11 +1190,23 @@ object Montage {
         var horsService = !ImageGen.disponible(app)
         var ratees = 0
         var clones = 0
+        // Personnages NON enregistrés qui reviennent (la femme, le chien…) : une fiche dessinée une fois, puis donnée en
+        // référence à chaque plan — sinon leur visage, leurs cheveux, leurs vêtements changent d'un plan à l'autre.
+        val fiches = LinkedHashMap<String, File>()
+        if (!horsService) for (nom in Histoire.figurantsRecurrents(sc).take(3)) {
+            verifierAnnulation()
+            progres("🧍 Fiche du personnage « $nom »…")
+            runCatching {
+                val brut = ImageGen.generate(app, sansPersonnagesProteges(Histoire.promptFiche(sc, nom, vertical)), "flux-2-klein-4b", w, h, huggingFace = false, coffre = false).first
+                ImageGen.reference(brut, File(travail, "fiche_${Personnages.slug(nom)}.jpg"))?.let { fiches[nom] = it }
+            }
+        }
         for ((i, p) in sc.plans.withIndex()) {
             verifierAnnulation()
             progres("🎨 Plan ${i + 1}/${sc.plans.size} de ton histoire…")
             val presents = persos.filter { it.nom in p.personnages }
-            val refs = presents.mapNotNull { pr -> File(pr.reference).takeIf { it.isFile } }.take(3).toMutableList()
+            val figurantsIci = Histoire.figurantsDe(sc, p).keys.filter { it in fiches }
+            val refs = (presents.mapNotNull { pr -> File(pr.reference).takeIf { it.isFile } } + figurantsIci.mapNotNull { fiches[it] }).take(3).toMutableList()
             // Décor vide du lieu (une seule fois par lieu) ; à défaut, le plan précédent du même lieu.
             if (!horsService && refs.isNotEmpty() && p.lieu !in decors) decors[p.lieu] = runCatching {
                 val brut = ImageGen.generate(app, sansPersonnagesProteges(Histoire.promptDecor(sc, p.lieu, vertical)), "flux-2-klein-4b", w, h,
@@ -1181,7 +1217,7 @@ object Montage {
             val precedent = if (vide == null) parLieu[p.lieu]?.let { ImageGen.reference(it, File(travail, "decor_$i.jpg")) } else null
             val decor = when { refs.size >= 4 -> Histoire.Decor.AUCUN; vide != null -> Histoire.Decor.VIDE; precedent != null -> Histoire.Decor.PLAN_PRECEDENT; else -> Histoire.Decor.AUCUN }
             when (decor) { Histoire.Decor.VIDE -> refs += vide!!; Histoire.Decor.PLAN_PRECEDENT -> refs += precedent!!; Histoire.Decor.AUCUN -> {} }
-            val prompt = sansPersonnagesProteges(Histoire.prompt(sc, p, persos, vertical, decor))
+            val prompt = sansPersonnagesProteges(Histoire.prompt(sc, p, persos, vertical, decor, figurantsAvecReference = fiches.keys))
             suspend fun dessiner(pr: String): File = ImageGen.generate(app, pr, "flux-2-klein-4b", w, h, huggingFace = refs.isEmpty(), references = refs,
                 coffre = false, referencesObligatoires = refs.isNotEmpty()).first
             var f: File? = null
@@ -1196,11 +1232,12 @@ object Montage {
                     else echecs += "image ${i + 1} : ${e.message?.take(160)}"
                 }.getOrNull()
                 // Un personnage en double (clone au second plan) ou collé sans s'intégrer au décor : un second essai, plus strict.
-                if (f != null && Personnages.planRate(app, f, p.personnages) == true) {
-                    val strict = sansPersonnagesProteges(Histoire.prompt(sc, p, persos, vertical, decor, strict = true))
+                val noms = p.personnages + Histoire.figurantsDe(sc, p).keys
+                if (f != null && Personnages.planRate(app, f, noms) == true) {
+                    val strict = sansPersonnagesProteges(Histoire.prompt(sc, p, persos, vertical, decor, strict = true, figurantsAvecReference = fiches.keys))
                     val autre = runCatching { dessiner(strict) }.getOrNull()
                     if (autre != null) f = autre
-                    if (autre == null || Personnages.planRate(app, autre, p.personnages) == true) clones++
+                    if (autre == null || Personnages.planRate(app, autre, noms) == true) clones++
                 }
                 // Un seul personnage enregistré dans le plan : vérifie qu'il est reconnaissable, sinon un second essai.
                 val seul = presents.singleOrNull()
@@ -1234,16 +1271,17 @@ object Montage {
         }
         val out = HashMap<Int, ClipPlan>()
         val candidats = sc.plans.indices.filter { images.getOrNull(it) != null }
-        val limite = System.currentTimeMillis() + 20 * 60_000L
+        // Long découpage (15 plans et plus) : plus de temps, pour que les derniers plans bougent aussi.
+        val limite = System.currentTimeMillis() + (candidats.size * 2).coerceIn(20, 35) * 60_000L
         for ((n, i) in candidats.withIndex()) {
             verifierAnnulation()
             val reste = limite - System.currentTimeMillis()
-            if (reste < 60_000L) { echecs += "animation IA : ${out.size} plan${if (out.size > 1) "s" else ""} animé${if (out.size > 1) "s" else ""} sur ${candidats.size} (20 min écoulées)"; break }
+            if (reste < 60_000L) { echecs += "animation IA : ${out.size} plan${if (out.size > 1) "s" else ""} animé${if (out.size > 1) "s" else ""} sur ${candidats.size} (temps maximal écoulé)"; break }
             val p = sc.plans[i]
             progres("🎥 Animation IA du plan ${n + 1}/${candidats.size} (Hugging Face)…")
             val repliqueMs = repliques[i]?.let { (pcm, f) -> pcm.size * 1000L / f }
             val secondes = if (repliqueMs != null) ceil((repliqueMs + 600) / 1000.0).toInt().coerceIn(2, 5)
-                else ceil(Histoire.dureePlan(p, null) / 1000.0).toInt().coerceIn(2, 3)   // plan muet : court (et moins de quota)
+                else ceil(Histoire.dureePlan(p, null) / 1000.0).toInt().coerceIn(2, if (p.fixe) 5 else 3)   // plan muet : court (et moins de quota)
             var raison = ""
             val clip = withTimeoutOrNull(reste) {
                 runCatching { withContext(Dispatchers.IO) { VideoGen.genereClip(app, sansPersonnagesProteges(Histoire.promptAnimation(p)), secondes, vertical, image = images[i]) } }
@@ -1257,7 +1295,8 @@ object Montage {
             }
             val brut = File(travail, "plan_${i}_16.mp4").apply { writeBytes(clip) }
             // Réplique plus longue que le clip : le clip s'étire sur toute la réplique (jamais d'image figée).
-            val f = runCatching { en30ips(app, brut, travail, repliqueMs?.let { Histoire.dureePlan(p, it) }) }.getOrNull() ?: brut
+            val cible = repliqueMs?.let { Histoire.dureePlan(p, it) } ?: if (p.fixe) Histoire.dureePlan(p, null) else null
+            val f = runCatching { en30ips(app, brut, travail, cible) }.getOrNull() ?: brut
             out[i] = ClipPlan(f, dureeMs(f) ?: (secondes * 1000L), derniereImage(f, File(travail, "fin_plan_$i.png")))
         }
         return out
