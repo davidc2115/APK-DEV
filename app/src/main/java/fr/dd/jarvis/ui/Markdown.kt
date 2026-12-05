@@ -315,19 +315,14 @@ private fun FichierChip(label: String, name: String, accent: Color) {
 private fun ChatVideo(name: String, accent: Color) {
     val ctx = LocalContext.current
     val file = java.io.File(java.io.File(ctx.filesDir, "videos_ia"), name.substringAfterLast('/'))
-    val existe = file.isFile && file.length() > 8_000L
     androidx.compose.material3.Text(
-        if (existe) "▶ Lire la vidéo · " + file.name
-        else "⚠️ Vidéo introuvable · " + file.name + " (fichier absent ou trop petit)",
-        color = if (existe) accent else Color(0xFFFF8A80),
+        "▶ Lire la vidéo · " + file.name,
+        color = accent,
         fontSize = 14.sp,
         fontWeight = FontWeight.SemiBold,
         modifier = Modifier.padding(vertical = 6.dp).clip(RoundedCornerShape(10.dp))
-            .background((if (existe) accent else Color(0xFFFF8A80)).copy(alpha = 0.14f)).clickable {
-                if (!existe) {
-                    android.widget.Toast.makeText(ctx, "Fichier vidéo introuvable sur le téléphone", android.widget.Toast.LENGTH_SHORT).show()
-                    return@clickable
-                }
+            .background(accent.copy(alpha = 0.14f)).clickable {
+                if (!file.exists()) return@clickable
                 runCatching {
                     val uri = androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", file)
                     ctx.startActivity(Intent.createChooser(
@@ -335,8 +330,6 @@ private fun ChatVideo(name: String, accent: Color) {
                             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
                         "Lire la vidéo"
                     ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                }.onFailure {
-                    android.widget.Toast.makeText(ctx, "Impossible d'ouvrir la vidéo : ${it.message?.take(80)}", android.widget.Toast.LENGTH_SHORT).show()
                 }
             }.padding(horizontal = 12.dp, vertical = 9.dp)
     )

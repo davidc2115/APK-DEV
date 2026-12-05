@@ -14,24 +14,6 @@ import java.io.File
  *    INTERDIT, et un scénario qui les reprend est réécrit.
  */
 object MontageCreatif {
-    /**
-     * Détecte si l'utilisateur a déjà fourni un découpage détaillé (scènes, plans, timings).
-     * Dans ce cas on ne force PAS de format narratif aléatoire : on suit son brief.
-     */
-    fun estStructure(demande: String): Boolean {
-        val t = sansAccents(demande)
-        if (t.length < 180) return false
-        val marqueurs = listOf(
-            "scene", "scène", "plan ", "plan1", "plan 1", "duree", "durée",
-            "0 a ", "0 à ", "0-", "secondes", "transition",
-            "decor :", "décor :", "plan 1", "plan 2", "plan 3"
-        )
-        val hits = marqueurs.count { it in t }
-        // Plusieurs scènes numérotées ou beaucoup de marqueurs de structure
-        val scenesNumerotees = Regex("scene\\s*[0-9]+|scène\\s*[0-9]+|plan\\s*[0-9]+", RegexOption.IGNORE_CASE).findAll(demande).count()
-        return hits >= 3 || scenesNumerotees >= 3
-    }
-
     /** Formats narratifs : un par vidéo, tiré au hasard parmi ceux qui n'ont pas servi récemment. */
     val FORMATS = listOf(
         "mini-histoire avec un rebondissement final inattendu",

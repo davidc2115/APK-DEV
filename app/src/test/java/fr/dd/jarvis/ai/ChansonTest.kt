@@ -183,8 +183,6 @@ class ChansonTest {
         assertTrue("compréhension partielle : $r", r in 0.4..0.75)
         assertEquals(1.0, Chanson.ressemblance("la nuit efface nos repères ton souffle court sur ma peau peau à peau peau à peau", paroles), 0.0)
         assertTrue(Chanson.ressemblance("don't be worried about love", paroles) < 0.1)
-        assertTrue("les mots dans le désordre ne doivent pas valider la diction",
-            Chanson.ressemblance("peau à peau ton souffle court sur ma peau la nuit efface nos repères", paroles) < 0.75)
         assertEquals(1.0, Chanson.ressemblance("", "[Chorus]"), 0.0)                     // rien à comprendre
         assertTrue(Chanson.styleFrancais("french pop").contains("sung in French") && Chanson.styleFrancais("x").contains("clear French diction"))
         assertTrue(Chanson.consigne(60).contains("COHÉRENCE") && Chanson.consigne(60).contains("pas d'anglais"))

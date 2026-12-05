@@ -37,38 +37,6 @@ class PersonnagesTest {
         assertEquals("jeanne-d-arc", Personnages.slug("Jeanne d'Arc"))
     }
 
-    @Test fun selectionPourImageRetrouveLesFichesEnregistrees() {
-        val bluet = p("Bluet", "a small blue bird wearing a red knitted hat")
-        val vercingerix = p("Vercingérix", "an old Gaulish chief with a grey beard")
-        val liste = listOf(bluet, vercingerix)
-        assertEquals(listOf("Bluet"), Personnages.pourImage(liste, "Dessine Bluet dans une forêt").map { it.nom })
-        // La sélection conserve l'ordre du catalogue enregistré (Bluet précède Vercingérix).
-        assertEquals(listOf("Bluet", "Vercingérix"),
-            Personnages.pourImage(liste, "Dessine Vercingétorix et bleuet dans la neige").map { it.nom })
-        assertEquals(listOf("Bluet", "Vercingérix"),
-            Personnages.pourImage(liste, "Dessine mes personnages sauvegardés").map { it.nom })
-        assertEquals(listOf("Bluet"), Personnages.pourImage(listOf(bluet), "Dessine mon personnage enregistré").map { it.nom })
-        assertTrue(Personnages.pourImage(liste, "Dessine un paysage de montagne").isEmpty())
-    }
-
-    @Test fun selectionExplicitePourImageEstValidee() {
-        val liste = listOf(p("Bluet"), p("Brennos"))
-        assertEquals(listOf("Brennos", "Bluet"),
-            Personnages.pourImage(liste, "un paysage", "Brennos et Bluet").map { it.nom })
-        try {
-            Personnages.pourImage(liste, "un paysage", "Inconnu")
-            throw AssertionError("Un nom inconnu ne doit pas être ignoré")
-        } catch (e: IllegalArgumentException) {
-            assertTrue(e.message.orEmpty().contains("Inconnu"))
-        }
-        try {
-            Personnages.pourImage(liste, "dessine mon personnage")
-            throw AssertionError("Une sélection singulière ambiguë doit demander un nom")
-        } catch (e: IllegalArgumentException) {
-            assertTrue(e.message.orEmpty().contains("Plusieurs personnages"))
-        }
-    }
-
     @Test fun nomsDeformesParLaDictee() {
         val l = listOf(p("Vercingérix"), p("Bluet"), p("Gallix"))
         // « Vercingétorix » (dicté, avec majuscule) et « bleuet » (après « et ») désignent bien ses personnages.

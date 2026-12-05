@@ -138,35 +138,6 @@ object Personnages {
         return liste.filter { it in exacts || it in approches }
     }
 
-    /** Personnages à joindre à une génération d'image classique. */
-    internal fun pourImage(liste: List<Personnage>, texte: String, selection: String = ""): List<Personnage> {
-        val demandes = selection.split(Regex("[,;\\n]+|\\s+et\\s+", RegexOption.IGNORE_CASE))
-            .map { it.trim() }.filter { it.isNotBlank() }
-        if (demandes.isNotEmpty()) {
-            val trouves = demandes.map { nom ->
-                liste.firstOrNull { slug(it.nom) == slug(nom) }
-                    ?: cites(liste, nom).firstOrNull()
-                    ?: throw IllegalArgumentException("Personnage « $nom » introuvable. Personnages enregistrés : " +
-                        (liste.joinToString(", ") { it.nom }.ifBlank { "aucun" }) + ".")
-            }
-            return trouves.distinctBy { slug(it.nom) }
-        }
-        val nommes = cites(liste, texte).ifEmpty { duPlan(liste, texte) }
-        if (nommes.isNotEmpty()) return nommes
-        val tous = Regex("(?i)\\b(mes|les|tous les|toutes les)\\s+(personnages?|persos?)\\b").containsMatchIn(texte)
-        if (tous) {
-            if (liste.isEmpty()) throw IllegalArgumentException("Aucun personnage n'est encore enregistré. Crée d'abord un personnage dans Personnages.")
-            return liste
-        }
-        val singulier = Regex("(?i)\\b(mon|un|le)\\s+(personnage|perso)\\b").containsMatchIn(texte)
-        if (singulier) {
-            if (liste.isEmpty()) throw IllegalArgumentException("Aucun personnage n'est encore enregistré. Crée d'abord un personnage dans Personnages.")
-            if (liste.size == 1) return liste
-            throw IllegalArgumentException("Plusieurs personnages sont enregistrés (" + liste.joinToString(", ") { it.nom } + "). Précise lequel utiliser.")
-        }
-        return emptyList()
-    }
-
     /** Mots qui annoncent un personnage juste après eux. */
     private val DESIGNATIONS = setOf("avec", "et", "personnage", "personnages", "utilise", "utiliser", "reprends", "reprendre", "mets", "mettre", "ajoute", "ajouter")
 

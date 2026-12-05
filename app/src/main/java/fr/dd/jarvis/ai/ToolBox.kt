@@ -252,10 +252,9 @@ class ToolBox(
             mapOf("name" to prop("Nom du contact."), "sous_dossier" to prop("Sous-dossier de « Contacts » où ranger la fiche (ex. « Clients », « Fournisseurs », « Famille »). Optionnel : vide = directement dans Contacts.")), listOf("name")))
         put(tool("meteo", "Météo précise (maintenant, prochaines heures, prévisions) à la position du téléphone, ou pour un lieu donné.",
             mapOf("lieu" to prop("Ville ou adresse (optionnel : par défaut la position actuelle du téléphone)."), "jours" to prop("Nombre de jours de prévision (1 à 7). Par défaut 3."))))
-        put(tool("generer_image", "Génère une ou plusieurs images à partir d'une description. Si l'utilisateur demande un personnage enregistré, retrouve-le par son nom dans « personnages » ou dans « prompt » et joins OBLIGATOIREMENT sa fiche de référence au générateur ; ne crée jamais une imitation approximative. « Mes personnages » signifie tous les personnages enregistrés. Pour plusieurs images, une description par ligne dans « prompt » ; chaque ligne est générée séparément.",
-            mapOf("prompt" to prop("Description détaillée de l'image (sujet, action, style, lumière, cadrage). Le nom d'un personnage enregistré suffit pour le retrouver ; une description par ligne pour plusieurs images."),
-                "modele" to prop("Optionnel : « flux » (flux-2-dev), « flux-klein » (flux-2-klein) ou « flux-schnell » (rapide, sans références). Par défaut, le modèle des réglages. Si des personnages sont utilisés, FLUX.2 est sélectionné automatiquement pour transmettre leurs images de référence."),
-                "personnages" to prop("Noms exacts des personnages enregistrés à réutiliser, séparés par des virgules ou « et ». Optionnel : si vide, JARVIS les reconnaît dans le prompt.")), listOf("prompt")))
+        put(tool("generer_image", "Génère une ou plusieurs images à partir d'une description (Cloudflare). Les images sont affichées dans le chat et enregistrées dans Obsidian. Pour plusieurs images (planche, livre de coloriage, série d'illustrations), mets une description par ligne dans « prompt » : chacune est générée séparément et le nom de fichier de chacune est renvoyé (utile ensuite pour creer_fichier avec format=pdf et le paramètre images).",
+            mapOf("prompt" to prop("Description détaillée de l'image, rédigée en anglais (sujet, style, lumière, cadrage). Pour plusieurs images, une description par ligne."),
+                "modele" to prop("Optionnel : « flux » (flux-2-dev, le plus réaliste/précis), « flux-klein » (flux-2-klein, qualité proche mais plus rapide) ou « flux-schnell » (le plus rapide, qualité moindre). Par défaut le modèle choisi dans Réglages › IA › Images & vidéo.")), listOf("prompt")))
         put(tool("jarvis_ai_status", "Indique les moteurs IA réellement configurés dans JARVIS (Gemini, Groq, Cloudflare), les modèles actifs et le nombre de clés disponibles. N'affiche jamais les clés ni les secrets."))
         put(tool("bilan_sante", "Bilan de santé complet de JARVIS et de la maison : clés Gemini et Groq (acceptées ou refusées, sans consommer de quota), Home Assistant, Plex, Freebox, bot Discord, serveur (disque, mémoire, conteneurs Docker arrêtés), coffre-fort, copie Freebox de la société et sauvegardes chiffrées. Fait aussi automatiquement chaque matin (notification seulement en cas de problème)."))
         put(tool("tester_cles_api", "Teste les clés API IA enregistrées dans les réglages de JARVIS : chaque clé Groq et Gemini séparément, les comptes Cloudflare et les fournisseurs externes Z.ai, OpenRouter, NVIDIA, Mistral et Hugging Face. Distingue clé refusée, permissions, quota, modèle/endpoint et panne fournisseur. Ne révèle jamais les secrets. Les tests d'inférence utilisent au maximum un jeton par clé lorsque le modèle est configuré.",
@@ -817,50 +816,21 @@ class ToolBox(
             catch (e: Exception) { ToolResult("❌ Agent IA JARVIS indisponible : ${e.message ?: e.javaClass.simpleName}") }
         }
         "generer_image" -> try {
-            val modeleDemande = a.optString("modele").trim()
-            val selection = a.optString("personnages").trim()
+            val modele = a.optString("modele")
             val prompts = a.optString("prompt").lines().map { it.trim() }.filter { it.isNotBlank() }
-            if (prompts.isEmpty()) throw IllegalArgumentException("Décris l'image à générer.")
-            val catalogue = Personnages.tous(app)
-            val resultats = mutableListOf<String>()
-            val erreurs = mutableListOf<String>()
-            var modeleForce = false
-            for (p in prompts) {
-                try {
-                    val persos = Personnages.pourImage(catalogue, p, selection)
-                    val references = persos.map { personnage ->
-                        java.io.File(personnage.reference).takeIf { it.isFile && it.length() > 1_000 }
-                            ?: throw IllegalStateException("La fiche de référence de " + personnage.nom + " est absente ou illisible. Réenregistre ce personnage avant de l'utiliser.")
-                    }
-                    val modeleEffectif = if (references.isEmpty()) modeleDemande else {
-                        val modeleConfigure = modeleDemande.ifBlank { app.store.cfModel.value.trim() }
-                        val compatible = modeleConfigure.isNotBlank() &&
-                            (modeleConfigure.contains("flux-2", ignoreCase = true) ||
-                                Regex("(?i)^(flux|flux2|flux-2|flux-2-dev|flux-klein|flux-klein-4b|flux-2-klein|flux-2-klein-4b|flux-2-klein-9b|klein|klein 4b|klein-9b)$").matches(modeleConfigure))
-                        if (!compatible) modeleForce = true
-                        if (compatible) modeleConfigure else "flux-2-klein-4b"
-                    }
-                    val promptFinal = if (persos.isEmpty()) p else
-                        "IMPORTANT: use the attached reference image(s) as the exact identity of the named recurring character(s). " +
-                            "Preserve species, face, body shape, main colours, clothing and distinctive accessories. " +
-                            "Each selected character must appear exactly once; no clones, twins or extra copies. " +
-                            Personnages.decrire(p, persos)
-                    val (f, loc) = fr.dd.jarvis.ai.ImageGen.generate(
-                        app, promptFinal, modeleEffectif,
-                        references = references,
-                        referencesObligatoires = references.isNotEmpty()
-                    )
-                    resultats += "![image](jarvis-img:" + f.name + ")\n\n_" + p.take(160) + "_" +
-                        (if (loc.isNotBlank()) "\n📁 " + loc else "")
-                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                catch (e: Exception) { erreurs += "• " + p.take(100) + " : " + (e.message?.take(180) ?: "échec inconnu") }
+            if (prompts.size <= 1) {
+                val p = prompts.firstOrNull() ?: a.optString("prompt")
+                val (f, loc) = fr.dd.jarvis.ai.ImageGen.generate(app, p, modele)
+                ToolResult("![image](jarvis-img:${f.name})\n\n_${p.take(160)}_" + (if (loc.isNotBlank()) "\n📁 $loc" else ""), direct = true)
+            } else {
+                val faites = fr.dd.jarvis.ai.ImageGen.generateMany(app, prompts, modele)
+                val manquees = prompts.size - faites.size
+                val texte = faites.joinToString("\n\n") { (p, f) -> "![image](jarvis-img:${f.name})\n\n_${p.take(160)}_" } +
+                    (if (manquees > 0) "\n\n⚠️ $manquees image(s) ont échoué." else "")
+                ToolResult(texte, direct = true)
             }
-            if (resultats.isEmpty()) throw IllegalStateException(erreurs.joinToString("\n").ifBlank { "Aucune image n'a pu être générée." })
-            ToolResult(resultats.joinToString("\n\n") +
-                (if (modeleForce) "\n\nℹ️ FLUX.2 a été sélectionné automatiquement pour pouvoir utiliser les images de référence des personnages." else "") +
-                (if (erreurs.isNotEmpty()) "\n\n⚠️ Images non générées :\n" + erreurs.joinToString("\n") else ""), direct = true)
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-            ToolResult("❌ Image impossible : " + e.message)
+            ToolResult("❌ Image impossible : ${e.message}")
         }
         "generer_video" -> try {
             val brief = a.optString("prompt").trim()

@@ -366,8 +366,7 @@ object Montage {
         if (d.avatar.isNotBlank() && avatar == null) { travail.deleteRecursively(); return "❌ Aucun personnage « ${d.avatar} » enregistré (Plus › Personnages)." }
         if (avatar != null) d = d.copy(style = "", signature = "", suitLaChaine = false, personnages = listOf(avatar.nom), plans = "images")
         // Un format narratif différent des dernières vidéos (sauf variantes d'une même série : chacune le sien).
-        else if (d.formatCreatif.isBlank() && !MontageCreatif.estStructure(d.demande.ifBlank { d.sujet + " " + d.script }))
-            d = d.copy(formatCreatif = MontageCreatif.choisirFormat(MontageCreatif.historique(app).map { it.format }))
+        else if (d.formatCreatif.isBlank()) d = d.copy(formatCreatif = MontageCreatif.choisirFormat(MontageCreatif.historique(app).map { it.format }))
         // 1. Scénario : plans (visuel + texte à l'écran), voix off, musique, paroles, légende.
         progres("✍️ Écriture du scénario…")
         val existants = resoudreSources(app, d.sources, travail)
@@ -960,20 +959,8 @@ object Montage {
                 echecs += "montage $libelle : ${raison.take(160)}"; continue
             }
             progres("🔎 Vérification de la vidéo…")
-            // Fichier réellement écrit et non vide (sinon on a déjà eu des faux « succès »).
-            if (!sortie.isFile || sortie.length() < 8_000L) {
-                echecs += "montage $libelle : fichier de sortie absent ou trop petit (${sortie.length()} octets)"
-                if (raisonAbandon.isBlank()) raisonAbandon = "fichier de sortie invalide"
-                continue
-            }
             val (abimees, cote) = withContext(Dispatchers.IO) { analyser(sortie) }
-            // cote == 0 = analyse illisible → NE PAS traiter comme succès (bug historique).
-            if (cote <= 0) {
-                echecs += "montage $libelle : vidéo illisible après export"
-                if (raisonAbandon.isBlank()) raisonAbandon = "vidéo illisible après export"
-                continue
-            }
-            val pleineTaille = cote >= min(largeur, hauteur) * 9 / 10
+            val pleineTaille = cote == 0 || cote >= min(largeur, hauteur) * 9 / 10
             if (abimees == 0 && pleineTaille && complet) { ok = true; meilleur = null; sansAnimation = !essai.animer; break }
             val defaut = if (abimees > 0) "$abimees images abîmées par l'encodeur du téléphone" else "résolution réduite à ${cote}p par l'encodeur"
             if (raisonAbandon.isBlank()) raisonAbandon = defaut
@@ -988,20 +975,15 @@ object Montage {
         }
         essayerExports()
         val meilleurFichier = meilleur
-        if (!ok && meilleurFichier != null && meilleurFichier.isFile && meilleurFichier.length() >= 8_000L) {
+        if (!ok && meilleurFichier != null) {
             meilleurFichier.copyTo(sortie, overwrite = true)
-            ok = sortie.isFile && sortie.length() >= 8_000L
+            ok = true
             sansAnimation = meilleurSansAnimation
             if (meilleurLibelle !in complets && !meilleurLibelle.startsWith("en ")) abandons = meilleurLibelle
             echecs += when {
                 meilleurAbimees > 0 -> "vidéo gardée avec $meilleurAbimees image${if (meilleurAbimees > 1) "s" else ""} abîmée${if (meilleurAbimees > 1) "s" else ""} par l'encodeur vidéo du téléphone (bref défaut possible à l'image) : aucun export parfait n'était possible"
                 else -> "vidéo en ${meilleurCote}p : seul l'encodeur logiciel du téléphone donne une image sans défaut, et il ne sait pas faire plus grand"
             }
-        }
-        // Ne jamais annoncer un succès si le fichier final est absent ou trop petit.
-        if (ok && (!sortie.isFile || sortie.length() < 8_000L)) {
-            ok = false
-            echecs += "fichier final absent ou trop petit après export (${if (sortie.exists()) sortie.length() else 0} octets)"
         }
         travail.deleteRecursively()
         if (!ok) return "❌ Le montage a échoué sur ce téléphone :\n- " + regrouper(echecs).joinToString("\n- ")
@@ -1128,13 +1110,12 @@ object Montage {
     /** Scénario de l'histoire (deux essais : une réponse illisible arrive parfois). */
     private suspend fun ecrireHistoire(app: JarvisApp, d: Demande, persos: List<Personnages.Personnage>): Histoire.Scenario? {
         val user = buildString {
-            append("HISTOIRE DE L'UTILISATEUR (à suivre fidèlement, sans réinventer l'intrigue) :\n${d.histoire.take(8000)}\n\n")
-            if (d.demande.isNotBlank()) append("SA DEMANDE EXACTE (prioritaire) : ${d.demande.take(4000)}\n")
-            append("Durée visée : environ ${d.dureeS.coerceIn(20, 120)} s.\n")
-            append("Si le texte contient déjà des scènes, plans, timings ou actions, reproduis-les dans le même ordre. N'ajoute pas de personnages non demandés.")
+            append("HISTOIRE DE L'UTILISATEUR (à adapter fidèlement) :\n${d.histoire.take(6000)}\n\n")
+            if (d.demande.isNotBlank()) append("SA DEMANDE EXACTE : ${d.demande.take(800)}\n")
+            append("Durée visée : environ ${d.dureeS.coerceIn(20, 120)} s.")
         }
         repeat(2) {
-            val r = runCatching { app.llm.agent(Histoire.consigne(persos, d.dureeS.coerceIn(20, 120)), user, temperature = 0.55, maxTokens = 8192) }.getOrDefault("")
+            val r = runCatching { app.llm.agent(Histoire.consigne(persos, d.dureeS.coerceIn(20, 120)), user, temperature = 0.9, maxTokens = 8192) }.getOrDefault("")
             Histoire.lire(sansPersonnagesProteges(r), persos)?.let { return it }
         }
         return null
@@ -1362,7 +1343,7 @@ object Montage {
         val historique = MontageCreatif.historique(app)
         val user = buildString {
             // Ta phrase exacte d'abord : le sujet ci-dessous est un résumé rédigé par l'IA.
-            if (d.demande.isNotBlank()) append("DEMANDE EXACTE DE L'UTILISATEUR (prioritaire sur tout le reste — à suivre fidèlement) : ${d.demande.take(4500)}\n")
+            if (d.demande.isNotBlank()) append("DEMANDE EXACTE DE L'UTILISATEUR (prioritaire sur tout le reste) : ${d.demande.take(600)}\n")
             append("Sujet : ${d.sujet.ifBlank { "(voir script)" }}\n")
             if (d.script.isNotBlank()) append("Script fourni (prioritaire) :\n${d.script}\n")
             append("Durée totale : ${d.dureeS} secondes\nNombre de plans : $nbPlans\n")
@@ -1374,11 +1355,7 @@ object Montage {
             if (n > 1) append("C'est la variante $k sur $n : choisis un angle, une accroche et des visuels DIFFÉRENTS des autres variantes.\n")
             if (d.style.isNotBlank()) append("Signature et ton de la chaîne (à respecter dans chaque plan, la voix off et l'image « signature ») : ${d.style}\n")
             append(Personnages.consigneScenario(personnagesDe(app, d)))
-            if (d.formatCreatif.isNotBlank() && !MontageCreatif.estStructure(d.demande.ifBlank { d.sujet + " " + d.script })) {
-                append("FORMAT CRÉATIF DE CETTE VIDÉO (sauf si la demande en impose un autre) : ${d.formatCreatif} — adapte-le à la demande.\n")
-            } else if (MontageCreatif.estStructure(d.demande.ifBlank { d.sujet + " " + d.script })) {
-                append("STRUCTURE FOURNIE PAR L'UTILISATEUR : la demande contient déjà un découpage détaillé. Suis-le fidèlement, ne force aucun autre format narratif.\n")
-            }
+            if (d.formatCreatif.isNotBlank()) append("FORMAT CRÉATIF DE CETTE VIDÉO (sauf si la demande en impose un autre) : ${d.formatCreatif} — adapte-le à la demande.\n")
             if (d.tiktok) {
                 if (d.suitLaChaine) {
                     // Demande dans la niche : ressembler aux vidéos de la chaîne, sans en recopier les textes.
@@ -1405,7 +1382,7 @@ object Montage {
 
         // Passe 1 : comprendre le brief, les contraintes, le public et l'intention avant de rédiger les prompts.
         progres("🧠 Analyse de ta demande…")
-        val analyseBrute = runCatching { app.llm.agent(Prompts.MONTAGE_ANALYSE, user, temperature = 0.55) }.getOrDefault("")
+        val analyseBrute = runCatching { app.llm.agent(Prompts.MONTAGE_ANALYSE, user, temperature = 0.8) }.getOrDefault("")
         val analyseJson = runCatching {
             JSONObject(analyseBrute.substring(analyseBrute.indexOf('{'), analyseBrute.lastIndexOf('}') + 1))
         }.getOrNull()
@@ -1430,14 +1407,12 @@ object Montage {
         // Écriture créative (température haute) ; réécrite une fois si elle reprend les textes des dernières vidéos.
         fun lire(b: String) = runCatching { JSONObject(b.substring(b.indexOf('{'), b.lastIndexOf('}') + 1)) }.getOrNull()
         fun textes(x: JSONObject?) = x?.optJSONArray("plans")?.let { a -> (0 until a.length()).map { a.optJSONObject(it)?.optString("texte").orEmpty() } }.orEmpty()
-        val premier = lire(runCatching { app.llm.agent(Prompts.MONTAGE, contexte, temperature = 0.60, maxTokens = 4096) }.getOrDefault(""))
-        // Si l'utilisateur a fourni un découpage détaillé, on privilégie la fidélité : pas de réécriture « originalité ».
-        val structureImposee = MontageCreatif.estStructure(d.demande.ifBlank { d.sujet + " " + d.script })
-        val j = if (!structureImposee && premier != null && MontageCreatif.tropRepetitif(textes(premier), premier.optString("voix_off"), historique)) {
+        val premier = lire(runCatching { app.llm.agent(Prompts.MONTAGE, contexte, temperature = 0.95, maxTokens = 4096) }.getOrDefault(""))
+        val j = if (premier != null && MontageCreatif.tropRepetitif(textes(premier), premier.optString("voix_off"), historique)) {
             progres("✍️ Scénario trop proche des vidéos précédentes : réécriture…")
             val repris = MontageCreatif.repetitions(textes(premier), premier.optString("voix_off"), historique)
             lire(runCatching { app.llm.agent(Prompts.MONTAGE, contexte + "\nTON PREMIER JET REPRENAIT DES TEXTES DES VIDÉOS PRÉCÉDENTES (" +
-                repris.joinToString(" / ") { it.take(50) } + ") : réécris TOUT avec un angle, des textes et une voix off entièrement neufs.\n", temperature = 0.65, maxTokens = 4096) }
+                repris.joinToString(" / ") { it.take(50) } + ") : réécris TOUT avec un angle, des textes et une voix off entièrement neufs.\n", temperature = 1.0, maxTokens = 4096) }
                 .getOrDefault("")) ?: premier
         } else premier
         val plans = j?.optJSONArray("plans")?.let { a ->

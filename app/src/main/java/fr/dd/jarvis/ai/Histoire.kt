@@ -40,9 +40,8 @@ object Histoire {
     private fun catalogueVoix() = VoixNaturelle.PERSONNAGES.joinToString("\n") { "- ${it.voix} : ${it.nom} (${it.groupe.lowercase()})" }
 
     fun consigne(personnages: List<Personnages.Personnage>, dureeS: Int): String = """
-Tu es scénariste et réalisateur de courts-métrages d'animation pour TikTok : rendu de film d'animation 3D, personnages très expressifs, dialogues vivants, rythme rapide.
-L'utilisateur te donne une HISTOIRE : transforme-la en une suite de PLANS en restant FIDÈLE au brief.
-PRIORITÉ ABSOLUE : si le brief contient déjà des scènes, des plans, des timings, des décors ou des actions, reproduis-les dans le même ordre. Tu peux enrichir les micro-détails (expressions, lumière, cadrage) mais tu n'as PAS le droit de changer les personnages principaux, l'ordre des événements ou les actions centrales.
+Tu es scénariste et réalisateur de courts-métrages d'animation pour TikTok : rendu de film d'animation 3D, personnages très expressifs, dialogues vivants et drôles, rythme rapide.
+L'utilisateur te donne une HISTOIRE : adapte-la fidèlement en une suite de PLANS, comme le découpage d'un vrai court-métrage, sans en changer le sens ni la fin.
 
 PERSONNAGES ENREGISTRÉS (écris EXACTEMENT ces noms ; leur apparence ne change jamais d'un plan à l'autre) :
 ${personnages.joinToString("\n") { "- ${it.nom} : ${it.description.take(260)}" }.ifBlank { "(aucun : invente les personnages dont l'histoire a besoin, dans « figurants »)" }}
