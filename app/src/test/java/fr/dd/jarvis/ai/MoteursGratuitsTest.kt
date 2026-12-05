@@ -52,6 +52,14 @@ class MoteursGratuitsTest {
         assertEquals(5, c.getInt("secondes")); assertEquals(1500, c.getString("prompt").length); assertTrue(c.getBoolean("vertical"))
     }
 
+    @Test fun demandeDEtat() {
+        for (p in listOf("Teste mes clés Kaggle et Modal", "est-ce que Kaggle marche ?", "état des moteurs", "Vérifie les moteurs vidéo",
+                "il me reste combien de quota sur Kaggle", "teste ma clé modal", "Etat des moteurs vidéo"))
+            assertTrue(p, MoteursVideo.demandeEtat(p))
+        for (p in listOf("fais une vidéo TikTok sur le Père Noël", "teste mes clés Groq", "lance l'épisode 2 de ma série", "crée un modal de connexion"))
+            assertFalse(p, MoteursVideo.demandeEtat(p))
+    }
+
     @Test fun etatsEnDirect() {
         assertEquals("https://dd2115--jarvis-video-etat.modal.run", ModalVideo.urlEtat("https://dd2115--jarvis-video.modal.run"))
         assertEquals("https://x--autre-etat.modal.run", ModalVideo.urlEtat("https://x--autre.modal.run"))

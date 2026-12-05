@@ -355,6 +355,25 @@ object MoteursVideo {
         return lignes.joinToString("\n")
     }
 
+    /** La phrase demande l'état des moteurs vidéo ou un test des clés Kaggle / Modal (« teste mes clés Kaggle », « Modal marche ? »…). */
+    internal fun demandeEtat(texte: String): Boolean {
+        val n = fr.dd.jarvis.societe.core.normaliser(texte)
+        val sujet = Regex("\\b(kaggle|modal|moteurs? (video|gratuits?)|cles? (video|kaggle|modal|des moteurs)|cosmos)\\b").containsMatchIn(n) ||
+            Regex("\\betat des moteurs\\b").containsMatchIn(n)
+        val verbe = Regex("\\b(teste[rsz]?|test|verifie[rsz]?|etat|marche(nt)?|fonctionne(nt)?|quota|restant(es)?|reste|statut|dispo(nible)?s?|valide[s]?)\\b").containsMatchIn(n)
+        return sujet && verbe
+    }
+
+    /** Rapport complet pour le chat : version installée, état de chaque moteur, puis vérification en direct de Modal et Kaggle. */
+    suspend fun rapport(app: JarvisApp): String {
+        val version = runCatching { app.packageManager.getPackageInfo(app.packageName, 0).versionName }.getOrNull() ?: "?"
+        val local = runCatching { etat(app) }.getOrElse { "❌ ${it.message ?: it.javaClass.simpleName}" }
+        val direct = if (configure(app, MODAL) || configure(app, KAGGLE))
+            withContext(Dispatchers.IO) { runCatching { verifier(app) }.getOrElse { "❌ ${it.message ?: it.javaClass.simpleName}" } }
+            else "Aucun compte Modal ni Kaggle enregistré (Réglages › IA › Médias › Vidéo IA)."
+        return "🎥 Moteurs vidéo — JARVIS $version\n\n$local\n\n🔎 Vérification en direct :\n$direct"
+    }
+
     /** Remet tous les moteurs en service (après avoir ajouté une clé, par exemple). */
     fun reprendre() { pauses.clear(); derniersRefus.clear() }
 }

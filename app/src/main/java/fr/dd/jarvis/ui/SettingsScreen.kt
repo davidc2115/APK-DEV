@@ -2621,7 +2621,7 @@ private fun MoteursGratuits(store: fr.dd.jarvis.data.Store) {
     // État local (quotas, pannes) tout de suite, puis vérification en direct de Modal et Kaggle (clé acceptée, GPU restant).
     fun montrer() {
         // Retour visible quoi qu'il arrive (le résultat s'affiche AU-DESSUS des boutons, là où tu regardes).
-        runCatching { android.widget.Toast.makeText(ctx, "🔎 État des moteurs vidéo…", android.widget.Toast.LENGTH_SHORT).show() }
+        runCatching { android.widget.Toast.makeText(ctx.applicationContext, "🔎 État des moteurs vidéo…", android.widget.Toast.LENGTH_SHORT).show() }
         val horodatage = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.FRENCH).format(java.util.Date())
         val version = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?"
         etat = "État à $horodatage (JARVIS $version) :\n" + (app?.let { a -> runCatching { fr.dd.jarvis.ai.MoteursVideo.etat(a) }
@@ -2638,10 +2638,11 @@ private fun MoteursGratuits(store: fr.dd.jarvis.data.Store) {
     }
     if (etat.isNotBlank()) Text(etat, color = HudText, fontSize = 12.sp)
     if (verif.isNotBlank()) Text(verif, color = HudText, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp, bottom = 4.dp))
-    Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        HudButton(if (verifEnCours) "Vérification…" else "État des moteurs", enabled = !verifEnCours) { montrer() }
-        HudButton("Remettre en service", enabled = !verifEnCours) { fr.dd.jarvis.ai.MoteursVideo.reprendre(); montrer() }
-    }
+    // Pleine largeur, hors d'une rangée qui défile : un appui un peu glissé n'est plus pris pour un défilement.
+    HudButton(if (verifEnCours) "Vérification…" else "État des moteurs", Modifier.fillMaxWidth(), enabled = !verifEnCours, filled = true) { montrer() }
+    Spacer(Modifier.height(6.dp))
+    HudButton("Remettre en service", Modifier.fillMaxWidth(), enabled = !verifEnCours) { fr.dd.jarvis.ai.MoteursVideo.reprendre(); montrer() }
+    Text("Ou demande dans le chat : « teste mes clés Kaggle et Modal ».", color = HudDim, fontSize = 10.sp)
 }
 
 /** Clés d'un moteur vidéo : principale, autres comptes (fin de la clé, retrait), ajout, et le lien pour en créer une. */
