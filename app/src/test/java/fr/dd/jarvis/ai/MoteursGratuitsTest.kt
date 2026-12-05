@@ -99,6 +99,16 @@ class MoteursGratuitsTest {
             assertFalse(p, Histoire.enVol(p))
     }
 
+    @Test fun fileKaggleBloquee() {
+        assertEquals("attendre", Kaggle.decisionFile(4, false))
+        assertEquals("relancer", Kaggle.decisionFile(Kaggle.FILE_MAX_MIN.toLong(), false))
+        assertEquals("attendre", Kaggle.decisionFile(3, true))
+        assertEquals("abandonner", Kaggle.decisionFile(16, true))
+        val msg = "Kaggle : GPU en file d'attente depuis 31 min, file bloquée côté Kaggle (même après un renvoi) — réessaie plus tard"
+        assertEquals("panne", MoteursVideo.nature(503, msg))
+        assertTrue(msg.length <= 160)
+    }
+
     @Test fun voixWav() {
         val f = File.createTempFile("voix", ".wav")
         val pcm = ShortArray(1000) { (it * 37 - 5000).toShort() }

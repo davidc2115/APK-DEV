@@ -110,7 +110,9 @@ object MoteursVideo {
     internal fun noterEchecKaggle(e: Throwable) {
         val msg = e.message.orEmpty()
         derniersRefus["kaggle"] = msg.take(200)
-        if (nature((e as? ApiException)?.code ?: 0, msg) == "panne") pauses["kaggle"] = System.currentTimeMillis() + 10 * 60_000L
+        // File GPU bloquée côté Kaggle : inutile de réessayer avant une heure.
+        if (nature((e as? ApiException)?.code ?: 0, msg) == "panne")
+            pauses["kaggle"] = System.currentTimeMillis() + (if (msg.contains("file bloquée")) 60 else 10) * 60_000L
     }
 
     /** Réserves qui ont encore une clé (ou un compte Hugging Face) disponible maintenant. */

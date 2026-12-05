@@ -35,6 +35,18 @@ object Kaggle {
     const val MODELE = "Lightricks/LTX-Video-0.9.5"
     /** Plans par lancement (la taille du script reste raisonnable). */
     const val PAR_LOT = 10
+    /**
+     * File d'attente GPU au-delà de laquelle on la considère bloquée (souci connu côté Kaggle : une version reste
+     * « Queued » pour de bon) : le notebook est renvoyé une fois, puis abandonné.
+     */
+    const val FILE_MAX_MIN = 15
+
+    /** Que faire d'une session encore en file après [minutes] : attendre, la renvoyer (une fois) ou abandonner. */
+    internal fun decisionFile(minutes: Long, dejaRelance: Boolean): String = when {
+        minutes < FILE_MAX_MIN -> "attendre"
+        !dejaRelance -> "relancer"
+        else -> "abandonner"
+    }
 
     /** [utilisateur] vide : jeton d'API récent (« KGAT_… »), le nom est demandé à Kaggle (voir [utilisateur]). */
     data class Identifiants(val utilisateur: String, val cle: String)
@@ -285,10 +297,11 @@ except Exception as e:
             val texte = script(lot.map { Triple(it.id, imageB64(it.image), it.prompt to images(it.secondes)) }, vertical, jeton)
             val etiquette = if (plans.size > PAR_LOT) " (lot ${k + 1}/${(plans.size + PAR_LOT - 1) / PAR_LOT})" else ""
             suivi("Kaggle : envoi de ${lot.size} plan${if (lot.size > 1) "s" else ""}$etiquette…")
-            val rep = appel(id, "SaveKernel", JSONObject().put("slug", "${id.utilisateur}/$SLUG").put("newTitle", SLUG).put("text", texte)
+            val corps = JSONObject().put("slug", "${id.utilisateur}/$SLUG").put("newTitle", SLUG).put("text", texte)
                 .put("language", "python").put("kernelType", "script").put("isPrivate", true).put("enableGpu", true).put("enableTpu", false)
                 .put("enableInternet", true).put("machineShape", "NvidiaTeslaT4").put("dockerImagePinningType", "latest").put("datasetDataSources", JSONArray()).put("kernelDataSources", JSONArray())
-                .put("competitionDataSources", JSONArray()).put("modelDataSources", JSONArray()).put("categoryIds", JSONArray()))
+                .put("competitionDataSources", JSONArray()).put("modelDataSources", JSONArray()).put("categoryIds", JSONArray())
+            val rep = appel(id, "SaveKernel", corps)
             rep.optString("error").takeIf { it.isNotBlank() && it != "null" }?.let { err ->
                 val c = when {
                     Regex("(?i)phone|verif").containsMatchIn(err) -> 403
@@ -297,19 +310,42 @@ except Exception as e:
                 }
                 throw ApiException(c, "Kaggle : " + if (c == 403) "vérifie ton numéro de téléphone sur kaggle.com (obligatoire pour le GPU et Internet) — $err" else err)
             }
-            // Attente : file d'attente, chargement du modèle (quelques minutes), puis 2 à 5 min par plan.
+            // Attente : file d'attente GPU (souvent quelques minutes), chargement du modèle, puis 2 à 5 min par plan.
+            // La durée d'exécution n'est comptée qu'une fois la session démarrée ; une file bloquée est renvoyée une fois,
+            // puis abandonnée (le montage n'attend plus une heure pour rien).
             val debut = System.currentTimeMillis()
-            val limite = debut + (25 + lot.size * 7) * 60_000L
+            var debutFile = debut
+            var demarre = 0L
+            var relance = false
             delay(30_000)
             var fini = false
-            while (System.currentTimeMillis() < limite) {
+            while (true) {
+                val maintenant = System.currentTimeMillis()
+                if (demarre > 0 && maintenant > demarre + (20 + lot.size * 7) * 60_000L)
+                    throw ApiException(503, "Kaggle : notebook trop long (plus de ${(maintenant - demarre) / 60_000} min d'exécution)")
+                if (demarre == 0L) when (decisionFile((maintenant - debutFile) / 60_000, relance)) {
+                    "relancer" -> {
+                        relance = true
+                        suivi("Kaggle : file bloquée depuis $FILE_MAX_MIN min, notebook renvoyé$etiquette…")
+                        runCatching { appel(id, "SaveKernel", corps) }
+                        debutFile = System.currentTimeMillis()
+                        delay(30_000)
+                        continue
+                    }
+                    "abandonner" -> throw ApiException(503, "Kaggle : GPU en file d'attente depuis ${(maintenant - debut) / 60_000} min, " +
+                        "file bloquée côté Kaggle (même après un renvoi) — réessaie plus tard")
+                }
                 val essai = runCatching { appel(id, "GetKernelSessionStatus", JSONObject().put("userName", id.utilisateur).put("kernelSlug", SLUG)) }
                 essai.exceptionOrNull()?.let { e -> if (e is ApiException && (e.code == 401 || e.code == 403)) throw e }
                 val s = essai.getOrNull()
                 if (s == null) { delay(20_000); continue }
                 val statut = s.optString("status").uppercase()
-                val minutes = (System.currentTimeMillis() - debut) / 60_000
+                // Seul RUNNING compte comme démarrage (un COMPLETE peut encore être celui de la version précédente).
+                if (demarre == 0L && statut.contains("RUNNING")) demarre = System.currentTimeMillis()
+                val minutes = (System.currentTimeMillis() - (if (demarre > 0) demarre else debut)) / 60_000
                 when {
+                    // Juste après un renvoi, l'ancienne version bloquée peut apparaître annulée : ce n'est pas un échec.
+                    statut.contains("CANCEL") && relance && System.currentTimeMillis() - debutFile < 3 * 60_000L -> {}
                     statut.contains("ERROR") || statut.contains("CANCEL") -> {
                         val sortie = runCatching { appel(id, "ListKernelSessionOutput", JSONObject().put("userName", id.utilisateur).put("kernelSlug", SLUG)) }.getOrNull()
                         val raison = (s.optString("failureMessage").takeIf { it.isNotBlank() && it != "null" } ?: "") + finJournal(sortie?.optString("log")).let { if (it.isBlank()) "" else " — $it" }
@@ -335,7 +371,6 @@ except Exception as e:
                 if (fini) break
                 delay(20_000)
             }
-            if (!fini) throw ApiException(503, "Kaggle : notebook trop long (plus de ${(limite - debut) / 60_000} min)")
         }
         out
     }
