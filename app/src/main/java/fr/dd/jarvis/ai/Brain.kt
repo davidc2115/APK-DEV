@@ -113,7 +113,7 @@ class Brain(
             captureConsignes = apprendre && !pourHermes
             val apprentissage = if (!captureConsignes) null else runCatching { lancerApprentissage(h) }.getOrNull()
             val brut = replyInterne(h, pourHermes, onTexte, onStatus).let { r ->
-                if (!estNul(r)) r else {
+                if (!estNul(r)) appelEcrit(h, r, onStatus) ?: r else {
                     fr.dd.jarvis.voice.JournalVoix.noter("brain", "réponse vide (« null ») évitée")
                     "Je n'ai pas obtenu de réponse exploitable pour cette demande (l'IA a renvoyé une réponse vide). Peux-tu la redire ?"
                 }
@@ -153,6 +153,21 @@ class Brain(
             fr.dd.jarvis.voice.JournalVoix.noter("brain", "temps total cerveau ${System.currentTimeMillis() - debutTotal} ms")
             fr.dd.jarvis.voice.Presence.finReflexion()
         }
+    }
+
+    /**
+     * La réponse n'est que l'appel d'un outil de création ÉCRIT en texte (« video_montage(sujet="…", …) ») : il est exécuté
+     * au lieu d'être affiché — sinon rien ne se lançait. Pour une vidéo, TON découpage (collé ou joint) remplace le résumé
+     * que le modèle en avait fait.
+     */
+    private suspend fun appelEcrit(history: List<ChatMsg>, reponse: String, onStatus: (String) -> Unit): String? {
+        val (nom, args) = AppelsEcrits.lire(reponse) ?: return null
+        if (nom in setOf("video_montage", "tiktok_video"))
+            runCatching { DecoupageDirect.source(app, history.lastOrNull { it.fromUser }?.text.orEmpty()) }.getOrNull()?.let { args.put("histoire", it) }
+        fr.dd.jarvis.voice.JournalVoix.noter("brain", "appel d'outil écrit en texte exécuté : $nom")
+        onStatus("⚙️ Lancement…")
+        sortieDirecte = true
+        return runCatching { tools.execute(nom, args).text }.getOrElse { e -> if (e is kotlinx.coroutines.CancellationException) throw e; "❌ ${e.message}" }
     }
 
     private suspend fun replyInterne(history: List<ChatMsg>, pourHermes: Boolean, onTexte: ((String) -> Unit)?, onStatus: (String) -> Unit): String {
@@ -296,6 +311,12 @@ class Brain(
         fun reflexe(r: String, lecture: Boolean = false) = r.also { sortieDirecte = true; sortieLecture = lecture; if (!pourHermes) fr.dd.jarvis.hermes.Routeur.derniere = fr.dd.jarvis.hermes.Routeur.Cible.JARVIS }
         /** Réflexe de la maison (Home Assistant) : la suite de la conversation reste aussi à JARVIS. */
         fun reflexeMaison(r: String, lecture: Boolean = false) = reflexe(r, lecture).also { if (!pourHermes) fr.dd.jarvis.hermes.Routeur.noterMaison() }
+        // DÉCOUPAGE PLAN PAR PLAN (collé, ou fichier texte joint avec « crée la vidéo ») : une vidéo à monter fidèlement, tout de
+        // suite — avant les consignes, l'analyse « plusieurs étapes » et Hermès, qui le résumaient (ou écrivaient l'appel en texte).
+        runCatching { DecoupageDirect.aMonter(app, texteUser) }.getOrNull()?.let { decoupage ->
+            onStatus("🎬 Découpage plan par plan reconnu : lancement de la vidéo…")
+            return reflexe(tools.execute("tiktok_video", JSONObject().put("sujet", DecoupageDirect.titre(decoupage)).put("histoire", decoupage)).text)
+        }
         // Consigne durable dite explicitement : enregistrée tout de suite (sans dépendre du modèle), puis la phrase suit son
         // cours normal (la réponse la confirme ; une demande jointe est traitée).
         if (!pourHermes && captureConsignes) ConsignesExplicites.detecter(texteUser)?.let { c ->
