@@ -1289,12 +1289,22 @@ object Montage {
                 ImageGen.reference(brut, File(travail, "fiche_${Personnages.slug(nom)}.jpg"))?.let { fiches[nom] = it }
             }
         }
+        // Repères écrits de chaque personnage, lus sur SA fiche (coiffure, visage, teint ou matière, tenue) : ajoutés à sa
+        // description, ils empêchent le générateur de les réinventer d'un plan à l'autre.
+        val dessin = if (horsService) persos else persos.map { pe ->
+            if (sc.plans.none { pe.nom in it.personnages }) pe
+            else { progres("🔎 Repères de « ${pe.nom} » sur sa fiche…"); Personnages.avecSignalement(pe, runCatching { Personnages.signalement(app, pe) }.getOrNull()) }
+        }
         for ((i, p) in sc.plans.withIndex()) {
             verifierAnnulation()
             progres("🎨 Plan ${i + 1}/${sc.plans.size} de ton histoire…")
             val presents = persos.filter { it.nom in p.personnages }
             val figurantsIci = Histoire.figurantsDe(sc, p).keys.filter { it in fiches }
-            val refs = (presents.mapNotNull { pr -> File(pr.reference).takeIf { it.isFile } } + figurantsIci.mapNotNull { fiches[it] }).take(3).toMutableList()
+            // Chaque image de référence avec le nom de son personnage (dit dans la consigne : chacun garde SA fiche).
+            val refsNommees = (presents.mapNotNull { pr -> File(pr.reference).takeIf { it.isFile }?.let { pr.nom to it } } +
+                figurantsIci.mapNotNull { n -> fiches[n]?.let { n to it } }).take(3)
+            val refs = refsNommees.map { it.second }.toMutableList()
+            val nomsRefs = refsNommees.map { it.first }
             // Décor vide du lieu (une seule fois par lieu) ; à défaut, le plan précédent du même lieu. Un lieu dans le ciel a son
             // propre décor vu depuis les airs (nom à part : l'ancien, dessiné au sol, n'est plus repris).
             val aerien = Histoire.lieuAerien(sc, p.lieu)
@@ -1311,7 +1321,7 @@ object Montage {
             val auSolImpose = !aerien && Histoire.planEnVol(sc, p)
             val decor = when { refs.size >= 4 || auSolImpose -> Histoire.Decor.AUCUN; vide != null -> Histoire.Decor.VIDE; precedent != null -> Histoire.Decor.PLAN_PRECEDENT; else -> Histoire.Decor.AUCUN }
             when (decor) { Histoire.Decor.VIDE -> refs += vide!!; Histoire.Decor.PLAN_PRECEDENT -> refs += precedent!!; Histoire.Decor.AUCUN -> {} }
-            val prompt = sansPersonnagesProteges(Histoire.prompt(sc, p, persos, vertical, decor, figurantsAvecReference = fiches.keys))
+            val prompt = sansPersonnagesProteges(Histoire.prompt(sc, p, dessin, vertical, decor, figurantsAvecReference = fiches.keys, nomsReferences = nomsRefs))
             suspend fun dessiner(pr: String): File = ImageGen.generate(app, pr, "flux-2-klein-4b", w, h, huggingFace = refs.isEmpty(), references = refs,
                 coffre = false, referencesObligatoires = refs.isNotEmpty()).first
             var f: File? = null
@@ -1332,16 +1342,24 @@ object Montage {
                 // Un personnage en double (clone au second plan) ou collé sans s'intégrer au décor : un second essai, plus strict.
                 val noms = p.personnages + Histoire.figurantsDe(sc, p).keys
                 if (f != null && Personnages.planRate(app, f, noms) == true) {
-                    val strict = sansPersonnagesProteges(Histoire.prompt(sc, p, persos, vertical, decor, strict = true, figurantsAvecReference = fiches.keys))
+                    val strict = sansPersonnagesProteges(Histoire.prompt(sc, p, dessin, vertical, decor, strict = true, figurantsAvecReference = fiches.keys, nomsReferences = nomsRefs))
                     val autre = runCatching { dessiner(strict) }.getOrNull()
                     if (autre != null) f = autre
                     if (autre == null || Personnages.planRate(app, autre, noms) == true) clones++
                 }
-                // Un seul personnage enregistré dans le plan : vérifie qu'il est reconnaissable, sinon un second essai.
-                val seul = presents.singleOrNull()
-                if (f != null && seul != null && Personnages.memePersonnage(app, File(seul.reference).takeIf { it.isFile } ?: File(seul.image), f) == false) {
-                    f = runCatching { dessiner("IMPORTANT: ${seul.nom} must look EXACTLY like reference image 1 (same species, colours, clothes, accessories). $prompt") }.getOrNull() ?: f
-                    if (Personnages.memePersonnage(app, File(seul.reference).takeIf { it.isFile } ?: File(seul.image), f) == false) ratees++
+                // Personnages enregistrés du plan (2 au plus) : chacun doit ressembler à SA fiche — coiffure, visage, teint, tenue
+                // compris — sinon un second essai qui les nomme ; on garde le tirage le plus fidèle des deux.
+                val aVerifier = presents.filter { File(it.reference).isFile || File(it.image).isFile }.take(2)
+                suspend fun differents(img: File): List<String> = aVerifier.filter { pe ->
+                    Personnages.memePersonnage(app, File(pe.reference).takeIf { it.isFile } ?: File(pe.image), img, pe.nom) == false
+                }.map { it.nom }
+                val faux = if (f != null && aVerifier.isNotEmpty()) differents(f) else emptyList()
+                if (faux.isNotEmpty()) {
+                    val autre = runCatching { dessiner(sansPersonnagesProteges(Histoire.prompt(sc, p, dessin, vertical, decor,
+                        figurantsAvecReference = fiches.keys, nomsReferences = nomsRefs, aCorriger = faux))) }.getOrNull()
+                    val encore = autre?.let { differents(it) }
+                    if (autre != null && encore != null && encore.size <= faux.size) f = autre
+                    if (encore == null || encore.isNotEmpty()) ratees++
                 }
             }
             if (f == null) f = parLieu[p.lieu] ?: out.lastOrNull { it != null } ?: presents.firstNotNullOfOrNull { pr -> File(pr.image).takeIf { it.isFile } }

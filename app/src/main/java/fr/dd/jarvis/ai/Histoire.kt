@@ -330,18 +330,26 @@ Réponds UNIQUEMENT par ce JSON :
      * UNE seule fois (un plan précédent donné en référence de décor faisait apparaître des clones : deux Bluet…).
      */
     fun prompt(sc: Scenario, p: Plan, personnages: List<Personnages.Personnage>, vertical: Boolean, decor: Decor, strict: Boolean = false,
-               figurantsAvecReference: Set<String> = emptySet()): String {
+               figurantsAvecReference: Set<String> = emptySet(),
+               /** Personnages des images de référence, dans leur ordre (pour que chacun soit relié à SA fiche). */
+               nomsReferences: List<String> = emptyList(),
+               /** Personnages à corriger (dessinés différents de leur fiche au premier essai). */
+               aCorriger: List<String> = emptyList()): String {
         val presents = personnages.filter { it.nom in p.personnages }
         val figurants = sc.figurants.filterKeys { Regex("(?i)\\b${Regex.escape(it)}\\b").containsMatchIn(p.visuel) || it == p.parle }
         val noms = (presents.map { it.nom } + figurants.keys).distinct()
         return buildString {
+            if (aCorriger.isNotEmpty()) append("IMPORTANT: ${aCorriger.joinToString(" and ")} must look EXACTLY like ${if (aCorriger.size > 1) "their reference images" else "the reference image"} " +
+                "(same face, same hairstyle, same skin colour and material, same outfit and accessories) — only the pose and expression change. ")
             if (strict && noms.isNotEmpty()) append("IMPORTANT: each character appears ONLY ONCE in the picture — no duplicate, no clone, no twin, no second copy in the background. ")
             append("Frame of an animated short film. ${sc.style}. ")
             sc.lieux[p.lieu]?.takeIf { it.isNotBlank() }?.let { append("Place: $it. ") }
             append(Personnages.decrire(p.visuel, presents)).append(". ")
             if (planEnVol(sc, p)) append(EN_VOL)
-            if (presents.isNotEmpty() || figurants.keys.any { it in figurantsAvecReference })
+            if (presents.isNotEmpty() || figurants.keys.any { it in figurantsAvecReference }) {
+                if (nomsReferences.isNotEmpty()) append(nomsReferences.withIndex().joinToString(" ") { (k, n) -> "Reference image ${k + 1} shows $n." }).append(" ")
                 append("The characters from the reference images must look EXACTLY the same (species, body shape, face, hair, colours, clothes, accessories). ")
+            }
             when (decor) {
                 Decor.VIDE -> append("The last reference image is the EMPTY decor of this place: set the scene in exactly this decor (same layout, colours and lighting), with a camera angle that fits the action. ")
                 Decor.PLAN_PRECEDENT -> append("The last reference image is a previous shot of the same place: reuse ONLY its decor, colours and lighting with a NEW camera angle; " +

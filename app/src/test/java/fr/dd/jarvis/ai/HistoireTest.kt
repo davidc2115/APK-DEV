@@ -55,6 +55,25 @@ class HistoireTest {
         assertEquals("Algenib", v2["Vercingérix"])
     }
 
+    @Test fun personnagesFideles() {
+        val sc = Histoire.lire(reponse, persos)!!
+        // Signalement lu sur la fiche : en tête de la description, une ligne propre et bornée.
+        val brut = "\"short spiky crimson hair, faceted ruby skin with a glossy sheen, amber almond eyes,\nblack strapless gown with a silver crossed bodice\""
+        val s = Personnages.nettoyerSignalement(brut)
+        assertEquals("short spiky crimson hair, faceted ruby skin with a glossy sheen, amber almond eyes, black strapless gown with a silver crossed bodice", s)
+        assertTrue(Personnages.nettoyerSignalement("trait, ".repeat(80)).length <= 320)
+        val v = Personnages.avecSignalement(verc, s)
+        assertTrue(v.description.startsWith("exact look: short spiky crimson hair"))
+        assertTrue(v.description.contains(verc.description))
+        assertEquals(verc, Personnages.avecSignalement(verc, null))
+        assertEquals(v, Personnages.avecSignalement(v, s))                  // jamais ajouté deux fois
+        val pr = Histoire.prompt(sc, sc.plans[1], listOf(bluet, v), vertical = true, decor = Histoire.Decor.VIDE,
+            nomsReferences = listOf("Vercingérix"), aCorriger = listOf("Vercingérix"))
+        assertTrue(pr, pr.contains("short spiky crimson hair"))
+        assertTrue(pr, pr.contains("Reference image 1 shows Vercingérix."))
+        assertTrue(pr, pr.startsWith("IMPORTANT: Vercingérix must look EXACTLY like the reference image (same face, same hairstyle"))
+    }
+
     @Test fun dureesEtPrompts() {
         val sc = Histoire.lire(reponse, persos)!!
         // Réplique de 2,4 s : le plan dure toute la réplique + une respiration.

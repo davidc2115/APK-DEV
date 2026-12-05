@@ -186,9 +186,9 @@ object Personnages {
         val r = Regex("(?i)\\b${Regex.escape(p.nom)}\\b")
         val e = espece(p)?.let { Regex("(?i)(?<![\\p{L}])(the |a |an |le |la |un |une )?${Regex.escape(it)}(?![\\p{L}])") }
         when {
-            r.containsMatchIn(v) -> r.replaceFirst(v, "${p.nom} (${p.description.take(420)})")
-            e != null && e.containsMatchIn(v) -> e.replaceFirst(v, "${p.nom} (${p.description.take(420)})")
-            else -> "$v, with ${p.nom} (${p.description.take(420)})"
+            r.containsMatchIn(v) -> r.replaceFirst(v, "${p.nom} (${p.description.take(560)})")
+            e != null && e.containsMatchIn(v) -> e.replaceFirst(v, "${p.nom} (${p.description.take(560)})")
+            else -> "$v, with ${p.nom} (${p.description.take(560)})"
         }
     }
 
@@ -457,7 +457,42 @@ Réponds UNIQUEMENT en JSON : {"trop_proches":[numéros], "hors_demande":[numér
      * L'image générée montre-t-elle bien CE personnage ? Gemini compare la fiche (à gauche) et l'image (à droite) :
      * même espèce, mêmes couleurs, mêmes accessoires. null si la vérification est impossible (pas de clé, erreur).
      */
-    suspend fun memePersonnage(app: JarvisApp, fiche: File, image: File): Boolean? = withContext(Dispatchers.IO) {
+    private const val CONSIGNE_SIGNALEMENT = "This is the reference sheet of a recurring cartoon character. Describe ONLY its fixed visual identity, in English, " +
+        "as one compact line of comma-separated traits, max 45 words: type of being and body build, face shape, eye colour and shape, " +
+        "HAIRSTYLE (exact shape, length, colour) or what replaces hair, skin colour/material/texture, outfit with its colours, distinctive accessories. " +
+        "No pose, no expression, no background, no story, no name. Answer with the line only."
+
+    /**
+     * SIGNALEMENT d'un personnage : ses traits fixes (coiffure, visage, teint ou matière, tenue…) lus sur SA FICHE par la vision,
+     * en anglais. Ajouté à sa description dans chaque plan : le générateur d'images, qui réinterprète sinon le méta-prompt
+     * (coiffure ou visage qui changent d'un plan à l'autre), a ainsi les mêmes repères écrits que sur la fiche. Gardé à côté
+     * de la fiche (refait si la fiche change) ; null sans vision disponible.
+     */
+    suspend fun signalement(app: JarvisApp, p: Personnage): String? = withContext(Dispatchers.IO) {
+        val fiche = File(p.reference).takeIf { it.isFile } ?: File(p.image).takeIf { it.isFile } ?: return@withContext null
+        val cache = File(fiche.parentFile, "signalement_${slug(p.nom)}.txt")
+        if (cache.isFile && cache.lastModified() >= fiche.lastModified()) cache.readText().trim().takeIf { it.length >= 20 }?.let { return@withContext it }
+        if (app.store.geminiKeys.none { it.isNotBlank() }) return@withContext null
+        val t = runCatching { app.llm.gemini.analyserImage(fiche.readBytes(), "image/jpeg", CONSIGNE_SIGNALEMENT) }.getOrNull()
+            ?.let { nettoyerSignalement(it) }?.takeIf { it.length >= 20 } ?: return@withContext null
+        runCatching { cache.writeText(t) }
+        t
+    }
+
+    /** Une ligne, sans guillemets ni puces, 320 caractères au plus (coupée sur une virgule). */
+    internal fun nettoyerSignalement(brut: String): String {
+        val l = brut.replace(Regex("[\\r\\n]+"), " ").replace(Regex("^[\\s\"'*•-]+|[\\s\"'*]+$"), "").replace(Regex("\\s+"), " ").trim()
+        if (l.length <= 320) return l.trimEnd('.', ',', ' ')
+        val coupe = l.take(320)
+        return coupe.substringBeforeLast(',', coupe).trimEnd('.', ',', ' ')
+    }
+
+    /** Description de dessin d'un personnage, signalement en tête (repères lus sur la fiche) quand il existe. */
+    internal fun avecSignalement(p: Personnage, signalement: String?): Personnage =
+        if (signalement.isNullOrBlank() || p.description.contains(signalement)) p
+        else p.copy(description = "exact look: $signalement; ${p.description}")
+
+    suspend fun memePersonnage(app: JarvisApp, fiche: File, image: File, nom: String? = null): Boolean? = withContext(Dispatchers.IO) {
         if (app.store.geminiKeys.none { it.isNotBlank() }) return@withContext null
         val octets = runCatching {
             val g = android.graphics.BitmapFactory.decodeFile(fiche.absolutePath) ?: return@withContext null
@@ -472,11 +507,16 @@ Réponds UNIQUEMENT en JSON : {"trop_proches":[numéros], "hors_demande":[numér
             }
             java.io.ByteArrayOutputStream().also { plan.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
         }.getOrNull() ?: return@withContext null
-        val r = runCatching {
-            app.llm.gemini.analyserImage(octets, "image/jpeg", "À gauche : la fiche d'un personnage. À droite : une image générée. Le personnage principal de " +
+        val question = if (nom == null) "À gauche : la fiche d'un personnage. À droite : une image générée. Le personnage principal de " +
                 "l'image de droite est-il le MÊME personnage que celui de gauche (même espèce ou type de créature, mêmes couleurs principales, mêmes " +
-                "accessoires distinctifs), bien visible ? Un humain à la place d'un animal ou d'une créature = NON. Réponds uniquement OUI ou NON.")
-        }.getOrNull() ?: return@withContext null
+                "accessoires distinctifs), bien visible ? Un humain à la place d'un animal ou d'une créature = NON. Réponds uniquement OUI ou NON."
+            // Plan d'une histoire : on vérifie aussi ce qui dérive d'un plan à l'autre (coiffure, visage, teint, tenue).
+            else "À gauche : la fiche du personnage « $nom ». À droite : une image d'un film d'animation où « $nom » doit apparaître " +
+                "(parfois avec d'autres personnages). « $nom » y est-il présent et IDENTIQUE à sa fiche : même type de créature, même forme de " +
+                "visage, MÊME COIFFURE (forme, longueur et couleur des cheveux), même teint ou matière de la peau, mêmes couleurs, même tenue et " +
+                "mêmes accessoires ? Une pose, une expression, un angle ou une lumière différents sont normaux. Un humain ordinaire à la place " +
+                "d'une créature = NON. Réponds uniquement OUI ou NON."
+        val r = runCatching { app.llm.gemini.analyserImage(octets, "image/jpeg", question) }.getOrNull() ?: return@withContext null
         val t = r.trim().uppercase()
         when { t.startsWith("OUI") -> true; t.startsWith("NON") -> false; else -> null }
     }
