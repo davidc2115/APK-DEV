@@ -46,6 +46,8 @@ class MoteursVideoTest {
         assertEquals("contenu", MoteursVideo.nature(422, "input rejected by safety screening"))
         assertEquals("panne", MoteursVideo.nature(500, "LTX-2.3 : CUDA out of memory"))
         assertEquals("panne", MoteursVideo.nature(0, "timeout"))
+        assertTrue(MoteursVideo.transitoire("Wan 2.2 14B (Hugging Face): stream was reset: INTERNAL_ERROR"))
+        assertFalse(MoteursVideo.transitoire("quota GPU gratuit épuisé"))
         assertEquals(3 * 60_000L, MoteursVideo.pauseQuota(MoteursVideo.ZHIPU, "并发数过高"))
         assertEquals(10 * 60_000L, MoteursVideo.pauseQuota(MoteursVideo.NVIDIA, "rate limit exceeded"))
         assertEquals(6 * 3_600_000L, MoteursVideo.pauseQuota(MoteursVideo.MODELSCOPE, "quota"))

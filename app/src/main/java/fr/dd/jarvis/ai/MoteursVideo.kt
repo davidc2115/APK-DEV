@@ -146,6 +146,9 @@ object MoteursVideo {
         else -> "panne"
     }
 
+    /** Erreur réseau passagère, qui mérite un second essai immédiat. */
+    internal fun transitoire(message: String) = Regex("(?i)stream was reset|connection reset|unexpected end of stream|socket|broken pipe|timeout|timed out|failed to connect|EOF").containsMatchIn(message)
+
     /** Durée de mise de côté d'une clé à court de quota. */
     internal fun pauseQuota(reserve: String, message: String): Long = when (reserve) {
         ZHIPU -> if (Regex("(?i)并发|concurren").containsMatchIn(message)) 3 * 60_000L else 30 * 60_000L   // une vidéo à la fois
@@ -171,7 +174,10 @@ object MoteursVideo {
             essayes += m.id
             suivi(m.nom)
             try {
-                val octets = withContext(Dispatchers.IO) { lancer(app, m, image, prompt, secondes, vertical) }
+                // Coupure réseau passagère (« stream was reset », connexion interrompue) : un second essai tout de suite.
+                val octets = try { withContext(Dispatchers.IO) { lancer(app, m, image, prompt, secondes, vertical) } }
+                    catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (e: Exception) { if (transitoire(e.message.orEmpty())) withContext(Dispatchers.IO) { lancer(app, m, image, prompt, secondes, vertical) } else throw e }
                 if (octets.size < 10_000) throw ApiException(0, "clip vide")
                 dernier = m.nom
                 derniersRefus.remove(m.id)

@@ -2595,9 +2595,9 @@ private fun MoteursGratuits(store: fr.dd.jarvis.data.Store) {
         "Créer une clé NVIDIA", "https://build.nvidia.com/settings/api-keys")
     if (store.nvidiaVideoKey.value.isBlank() && store.externalProviderKey("nvidia").isNotBlank())
         Text("✅ Ta clé NVIDIA des fournisseurs IA est déjà utilisée pour la vidéo.", color = HudText, fontSize = 11.sp)
-    BlocClesVideo(store, "modelscope", "ModelScope — Wan 2.2 5B (GPU gratuit d'Alibaba)", "Compte ModelScope (connexion GitHub possible), relié à un compte Alibaba Cloud ; jeton « ms-… ».",
+    BlocClesVideo(store, "modelscope", "ModelScope — Wan 2.2 5B (GPU gratuit d'Alibaba)", "Site chinois (sans version française) : compte ModelScope relié à un compte Alibaba Cloud, souvent avec un numéro de téléphone chinois. Jeton « ms-… ».",
         "Créer un jeton ModelScope", "https://modelscope.cn/my/myaccesstoken")
-    BlocClesVideo(store, "zhipu", "Zhipu — CogVideoX-Flash (gratuit, une vidéo à la fois)", "Compte open.bigmodel.cn (numéro de téléphone demandé) ; clé « identifiant.secret ».",
+    BlocClesVideo(store, "zhipu", "Zhipu — CogVideoX-Flash (gratuit, une vidéo à la fois)", "Site chinois (sans version française) : compte open.bigmodel.cn, numéro de téléphone souvent chinois exigé. Clé « identifiant.secret ».",
         "Créer une clé Zhipu", "https://open.bigmodel.cn/usercenter/apikeys")
     Spacer(Modifier.height(8.dp))
     Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

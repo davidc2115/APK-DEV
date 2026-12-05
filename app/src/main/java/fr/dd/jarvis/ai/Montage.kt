@@ -1240,6 +1240,10 @@ object Montage {
             var f: File? = null
             if (!horsService) {
                 f = runCatching { dessiner(prompt) }.recoverCatching { e ->
+                    // IMAGE produite puis signalée par le filtre (« Your output has been flagged ») : souvent un faux positif sur
+                    // un tirage ; un second tirage de la même description passe en général.
+                    if (Regex("(?i)output has been flagged").containsMatchIn(e.message.orEmpty())) dessiner(prompt) else throw e
+                }.recoverCatching { e ->
                     // Refus du filtre : la même scène décrite plus sobrement.
                     if (ImageGen.refusFiltre(e.message.orEmpty())) dessiner("Frame of an animated short film. ${sc.style}. " +
                         (sc.lieux[p.lieu]?.let { "Place: $it. " } ?: "") + "${p.personnages.joinToString(" and ").ifBlank { "The characters" }} in a calm, friendly scene. No text.")
