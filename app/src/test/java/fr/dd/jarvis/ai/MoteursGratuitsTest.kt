@@ -52,6 +52,14 @@ class MoteursGratuitsTest {
         assertEquals(5, c.getInt("secondes")); assertEquals(1500, c.getString("prompt").length); assertTrue(c.getBoolean("vertical"))
     }
 
+    @Test fun etatsEnDirect() {
+        assertEquals("https://dd2115--jarvis-video-etat.modal.run", ModalVideo.urlEtat("https://dd2115--jarvis-video.modal.run"))
+        assertEquals("https://x--autre-etat.modal.run", ModalVideo.urlEtat("https://x--autre.modal.run"))
+        assertEquals(151.5, Kaggle.secondesDe("151.500s")!!, 0.001)
+        assertNull(Kaggle.secondesDe(null))
+        assertEquals("30 h 00", Kaggle.heures(108_000.0)); assertEquals("1 h 05", Kaggle.heures(3_900.0)); assertEquals("0 h 00", Kaggle.heures(-5.0))
+    }
+
     @Test fun ordreAvecModalEtKaggle() {
         val tous = setOf(MoteursVideo.HF, MoteursVideo.NVIDIA, MoteursVideo.MODAL, MoteursVideo.KAGGLE)
         assertEquals(listOf("wan14b", "ltx23", "cosmos", "modal", "ltxfast", "kaggle"), MoteursVideo.aEssayer(tous, emptyMap(), 1_000).map { it.id })

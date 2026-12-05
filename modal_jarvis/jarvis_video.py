@@ -34,6 +34,13 @@ image = (
 )
 
 
+@app.function(image=modal.Image.debian_slim(python_version="3.11").pip_install("fastapi[standard]"), timeout=30)
+@modal.fastapi_endpoint(method="GET", label="jarvis-video-etat", requires_proxy_auth=True)
+def etat():
+    """Point de contrôle léger (sans GPU) : JARVIS vérifie que l'appli est déployée et que son jeton est accepté."""
+    return {"ok": True, "appli": "jarvis-video", "modele": MODELE}
+
+
 @app.function(image=image, volumes={"/modeles": modeles}, timeout=3600)
 def prechargement():
     """Télécharge le modèle une fois dans le volume (lancé par l'action GitHub après le déploiement)."""

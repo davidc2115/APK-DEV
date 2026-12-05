@@ -101,6 +101,28 @@ object Kaggle {
         return u
     }
 
+    /** Durée Kaggle (« 151.500s ») en secondes. */
+    internal fun secondesDe(s: String?): Double? = s?.trim()?.removeSuffix("s")?.toDoubleOrNull()
+
+    /** « 12 h 05 » */
+    internal fun heures(secondes: Double): String { val m = (secondes / 60).toLong().coerceAtLeast(0); return "${m / 60} h ${"%02d".format(m % 60)}" }
+
+    /** État en direct d'un compte : nom, GPU restant cette semaine (vérifie aussi que la clé est acceptée). */
+    suspend fun etat(id0: Identifiants): String {
+        val id = id0.copy(utilisateur = utilisateur(id0))
+        val r = appel(id, "GetAcceleratorQuotaStatistics", JSONObject())
+        val g = r.optJSONObject("gpuQuota")
+        val total = secondesDe(g?.optString("totalTimeAllowed"))
+        val pris = (secondesDe(g?.optString("timeUsed")) ?: 0.0) + (secondesDe(g?.optString("timeReserved")) ?: 0.0)
+        val renouvele = runCatching { java.time.Instant.parse(r.optString("quotaRefreshTime")) }.getOrNull()?.let {
+            java.time.format.DateTimeFormatter.ofPattern("EEEE d MMM HH:mm", java.util.Locale.FRENCH).withZone(java.time.ZoneId.systemDefault()).format(it) }
+        return "✅ compte « ${id.utilisateur} » — " + when {
+            total == null -> "clé acceptée"
+            total <= 0.0 -> "pas de GPU sur ce compte : vérifie ton numéro de téléphone sur kaggle.com"
+            else -> "${heures(total - pris)} de GPU restantes sur ${heures(total)}" + (renouvele?.let { " (renouvelé $it)" } ?: "")
+        }
+    }
+
     // ------------------------------------------------------------------ script du notebook
 
     /** Images d'un clip LTX (24 i/s) : 8k + 1, de 49 (2 s) à 121 (5 s). */

@@ -67,6 +67,29 @@ object ModalVideo {
         .callTimeout(25, TimeUnit.MINUTES).followRedirects(true).build()
     private val JSON = "application/json".toMediaType()
 
+    /** Adresse du point de contrôle léger (sans GPU) de l'appli déployée. */
+    internal fun urlEtat(url: String): String = if (url.endsWith("--jarvis-video.modal.run")) url.removeSuffix("--jarvis-video.modal.run") + "--jarvis-video-etat.modal.run"
+        else url.replace(".modal.run", "-etat.modal.run")
+
+    private val rapide = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).callTimeout(90, TimeUnit.SECONDS).build()
+
+    /** État en direct d'un compte : appli déployée et jeton accepté (sans démarrer de GPU). */
+    suspend fun etat(cle: String): String {
+        val a = acces(cle) ?: return "❌ " + (diagnostic(cle) ?: "clé incomplète")
+        val espace = a.url.removePrefix("https://").substringBefore("--")
+        val (code, corps) = withContext(Dispatchers.IO) {
+            rapide.newCall(Request.Builder().url(urlEtat(a.url)).header("Modal-Key", a.cle).header("Modal-Secret", a.secret).build()).execute()
+                .use { r -> r.code to r.body?.string().orEmpty() }
+        }
+        return when {
+            code in 200..299 -> "✅ espace « $espace » : appli déployée, jeton accepté"
+            code == 401 || code == 403 -> "❌ espace « $espace » : jeton d'accès refusé (vérifie le bloc wk-….ws-…, et qu'il est autorisé pour l'environnement « main »)"
+            code == 404 -> "❌ rien de déployé sur l'espace « $espace » : vérifie le nom de l'espace, puis lance l'action GitHub « Déployer Modal » " +
+                "(secret MODAL_TOKENS rempli ; à relancer aussi si tu l'avais déployée avant cette version)"
+            else -> "⚠️ espace « $espace » : réponse $code ${MoteursVideo.erreurJson(corps).take(120)}"
+        }
+    }
+
     internal fun corps(imageB64: String, prompt: String, secondes: Int, vertical: Boolean): JSONObject =
         JSONObject().put("image", imageB64).put("prompt", prompt.take(1500)).put("secondes", secondes.coerceIn(2, 5)).put("vertical", vertical)
 

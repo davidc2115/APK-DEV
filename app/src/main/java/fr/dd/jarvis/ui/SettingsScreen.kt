@@ -2608,11 +2608,30 @@ private fun MoteursGratuits(store: fr.dd.jarvis.data.Store) {
         "d'une histoire en un seul lot, en plusieurs minutes. Un seul compte par personne (règle de Kaggle).",
         "Créer un jeton Kaggle", "https://www.kaggle.com/settings/api")
     Spacer(Modifier.height(8.dp))
+    val portee = androidx.compose.runtime.rememberCoroutineScope()
+    var verif by remember { mutableStateOf("") }
+    var verifEnCours by remember { mutableStateOf(false) }
+    // État local (quotas, pannes) tout de suite, puis vérification en direct de Modal et Kaggle (clé acceptée, GPU restant).
+    fun montrer() {
+        val horodatage = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.FRENCH).format(java.util.Date())
+        etat = "État à $horodatage :\n" + (app?.let { a -> runCatching { fr.dd.jarvis.ai.MoteursVideo.etat(a) }
+            .getOrElse { "❌ État illisible : ${it.message ?: it.javaClass.simpleName}" } } ?: "❌ application indisponible")
+        val a = app ?: return
+        if (!fr.dd.jarvis.ai.MoteursVideo.configure(a, fr.dd.jarvis.ai.MoteursVideo.MODAL) && !fr.dd.jarvis.ai.MoteursVideo.configure(a, fr.dd.jarvis.ai.MoteursVideo.KAGGLE)) { verif = ""; return }
+        verif = "⏳ Vérification en direct de Modal et Kaggle…"; verifEnCours = true
+        portee.launch {
+            verif = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { fr.dd.jarvis.ai.MoteursVideo.verifier(a) }.getOrElse { "❌ Vérification impossible : ${it.message ?: it.javaClass.simpleName}" }
+            }
+            verifEnCours = false
+        }
+    }
     Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        HudButton("État des moteurs") { etat = app?.let { fr.dd.jarvis.ai.MoteursVideo.etat(it) } ?: "" }
-        HudButton("Remettre en service") { fr.dd.jarvis.ai.MoteursVideo.reprendre(); etat = app?.let { fr.dd.jarvis.ai.MoteursVideo.etat(it) } ?: "" }
+        HudButton(if (verifEnCours) "Vérification…" else "État des moteurs", enabled = !verifEnCours) { montrer() }
+        HudButton("Remettre en service", enabled = !verifEnCours) { fr.dd.jarvis.ai.MoteursVideo.reprendre(); montrer() }
     }
     if (etat.isNotBlank()) Text(etat, color = HudText, fontSize = 12.sp)
+    if (verif.isNotBlank()) Text(verif, color = HudText, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
 }
 
 /** Clés d'un moteur vidéo : principale, autres comptes (fin de la clé, retrait), ajout, et le lien pour en créer une. */

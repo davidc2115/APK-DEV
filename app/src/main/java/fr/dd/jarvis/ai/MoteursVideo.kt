@@ -342,6 +342,19 @@ object MoteursVideo {
         }
     }
 
+    /** Vérification EN DIRECT des comptes Modal et Kaggle (clé acceptée, appli déployée, GPU restant). */
+    suspend fun verifier(app: JarvisApp): String {
+        val lignes = mutableListOf<String>()
+        cles(app, MODAL).forEachIndexed { k, c ->
+            lignes += "Modal, compte ${k + 1} : " + runCatching { ModalVideo.etat(c) }.getOrElse { "❌ ${it.message ?: it.javaClass.simpleName}" }
+        }
+        cles(app, KAGGLE).forEachIndexed { k, c ->
+            lignes += "Kaggle, compte ${k + 1} : " + runCatching { Kaggle.identifiants(c)?.let { Kaggle.etat(it) } ?: ("❌ " + (Kaggle.diagnostic(c) ?: "clé illisible")) }
+                .getOrElse { "❌ ${it.message ?: it.javaClass.simpleName}" }
+        }
+        return lignes.joinToString("\n")
+    }
+
     /** Remet tous les moteurs en service (après avoir ajouté une clé, par exemple). */
     fun reprendre() { pauses.clear(); derniersRefus.clear() }
 }
