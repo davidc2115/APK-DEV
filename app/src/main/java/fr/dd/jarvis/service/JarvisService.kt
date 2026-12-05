@@ -587,7 +587,20 @@ class JarvisService : Service() {
         awake = true; echangeReel = false; incompris = 0
         voice?.sessionDebut()
         voice?.stopSpeaking()
-        voice?.carillon(montant = true) { if (awake && !busy) ecouter(maxOf(silenceMs(), 6000L), relance = false) }
+        // Google n'ouvre le micro qu'une fois celui du détecteur « Jarvis » vraiment rendu : sinon Android lui donne un
+        // flux vide (« Impossible de recevoir le son. Réessayez plus tard. ») et l'écoute échoue juste après le bip.
+        voice?.carillon(montant = true) { quandMicroLibre { if (awake && !busy) ecouter(maxOf(silenceMs(), 6000L), relance = false) } }
+    }
+
+    /** Attend (1,5 s au plus) que la boucle du détecteur « Jarvis » ait libéré le micro, puis lance [suite]. */
+    private fun quandMicroLibre(essai: Int = 0, suite: () -> Unit) {
+        val tenu = fr.dd.jarvis.voice.VoskWake.vivantes.get() > 0
+        if (!tenu || essai >= 15) {
+            if (tenu) journal("micro du détecteur encore tenu après 1,5 s : écoute lancée quand même")
+            else if (essai > 0) journal("micro du détecteur rendu après ${essai * 100} ms")
+            suite(); return
+        }
+        main.postDelayed({ quandMicroLibre(essai + 1, suite) }, 100)
     }
 
     private val stopRegex = Regex("^(merci|c'est tout|c est tout|stop|arrete|arrête|termine|terminé|fin|a plus tard|à plus tard|au revoir|laisse tomber|ca suffit|ça suffit)\\b.*")

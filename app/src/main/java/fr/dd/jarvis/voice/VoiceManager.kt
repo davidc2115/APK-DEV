@@ -506,10 +506,11 @@ class VoiceManager(private val ctx: Context) {
                     }
                     // 11 = service de reconnaissance déconnecté, 5 = erreur client, 10 = trop de requêtes, 8 = occupé : on recrée et on relance
                     // (2 essais au plus, espacés : un reconnaisseur recréé trop vite répond « occupé » et rebipe.)
-                    if (error in setOf(11, 5, 10, 8, SpeechRecognizer.ERROR_SERVER)) recoCasse = true
+                    // 3 = micro pas encore disponible (« Impossible de recevoir le son ») : même traitement, nouvel essai.
+                    if (error in setOf(11, 5, 10, 8, SpeechRecognizer.ERROR_SERVER, SpeechRecognizer.ERROR_AUDIO)) recoCasse = true
                     // Reconnaisseur libéré tout de suite (le service se détache pendant l'attente avant la relance).
                     main.post { if (recognizer === r) liberer() }
-                    if (error in setOf(11, 5, 10, 8, SpeechRecognizer.ERROR_SERVER) && essai < 4) {
+                    if (error in setOf(11, 5, 10, 8, SpeechRecognizer.ERROR_SERVER, SpeechRecognizer.ERROR_AUDIO) && essai < 4) {
                         // Coupure EN PLEIN MILIEU de ta phrase (service déconnecté…) : ce qui a déjà été dit est gardé et la
                         // suite y sera ajoutée — avant, la relance repartait de zéro et le début de la phrase était perdu.
                         val dit = texte(partielSur())
