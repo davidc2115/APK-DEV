@@ -29,8 +29,17 @@ object Histoire {
         val p = phrase.lowercase()
         val motCle = Regex("\\b(histoires?|[ée]pisodes?|courts?[- ]?m[ée]trages?|dessins? anim[ée]s?|dialogues?|r[ée]pliques?|sc[èe]nes?|saga|conte)\\b").containsMatchIn(p)
         val repliques = Regex("«[^»]{3,}»|\"[^\"]{3,}\"|“[^”]{3,}”").findAll(phrase).count()
-        return personnagesCites > 0 && (motCle || repliques >= 2) ||
+        val histoireFrancaise = personnagesCites > 0 && (motCle || repliques >= 2) ||
             Regex("\\b([ée]pisodes?|courts?[- ]?m[ée]trages?)\\b").containsMatchIn(p) && repliques >= 1
+
+        // Les demandes rédigées en anglais (ou copiées depuis un générateur vidéo) décrivent souvent
+        // plusieurs scènes sous un titre « Story / Sequence » sans employer le mot français « histoire ».
+        // Elles doivent suivre le même moteur de court-métrage, même sans personnage déjà enregistré.
+        val vocabulaireHistoire = Regex("\\b(story|storyline|sequence|plot|short film|animated short)\\b").containsMatchIn(p)
+        val personnagesDecrits = Regex("\\b(characters?|protagonists?|couple|man|woman|boy|girl)\\b").containsMatchIn(p)
+        val scenes = Regex("\\b(sc[eè]nes?|scenes?)\\b").findAll(p).count()
+        val histoireAnglaiseStructuree = vocabulaireHistoire && personnagesDecrits && scenes >= 2
+        return histoireFrancaise || histoireAnglaiseStructuree
     }
 
     /** Nombre de plans visé pour [dureeS] secondes (un plan toutes les ~3,5 s, de 6 à 20). */
