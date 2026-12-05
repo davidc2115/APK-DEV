@@ -105,6 +105,21 @@ class HistoireTest {
         assertTrue(Histoire.demandee("Bluet dit « Bonjour » et Vercingérix répond « Salut toi »", 2))
     }
 
+    @Test fun histoireAnglaiseAvecSequenceDeScenesEstReconnue() {
+        val brief = """
+            Create a highly detailed cinematic 3D animated short video.
+            Characters: Man, Woman.
+            Story / Sequence:
+            Kitchen scene — the woman cooks and turns angrily toward the man.
+            Bathroom scene — they brush teeth and react to each other.
+            Hallway scene — the woman carries laundry.
+            Living room — they reconcile.
+            Front door scene — they kiss and embrace.
+        """.trimIndent()
+        assertTrue(Histoire.demandee(brief, 0))
+        assertFalse(Histoire.demandee("Create a TikTok video about the history of France with one scene in Paris", 0))
+    }
+
     @Test fun texteALEcranEtAnimation() {
         val sc = Histoire.lire("""{"plans": [
             {"lieu": "foret", "visuel": "Bluet and Vercingérix at a campfire", "personnages": ["Bluet", "Vercingérix"], "parle": "Vercingérix",
