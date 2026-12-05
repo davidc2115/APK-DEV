@@ -38,6 +38,15 @@ class MoteursGratuitsTest {
             assertFalse(p, MoteursVideo.demandeEtat(p))
     }
 
+    @Test fun demandeDeReanimation() {
+        for (p in listOf("Réanime les plans", "réanime l'épisode avec Kaggle", "Tu peux ré-animer les images fixes ?", "réanimation des plans de la vidéo"))
+            assertTrue(p, ProjetsVideo.demandeReanimer(p))
+        for (p in listOf("Teste mes clés Kaggle", "anime les plans", "fais une vidéo d'animation", "la réanimation cardiaque c'est quoi"))
+            assertFalse(p, ProjetsVideo.demandeReanimer(p))
+        // Pas d'interférence avec la vérification des moteurs.
+        assertFalse(MoteursVideo.demandeEtat("réanime les plans restants avec Kaggle"))
+    }
+
     @Test fun etatsEnDirect() {
         assertEquals(151.5, Kaggle.secondesDe("151.500s")!!, 0.001)
         assertNull(Kaggle.secondesDe(null))

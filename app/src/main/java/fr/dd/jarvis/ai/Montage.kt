@@ -118,7 +118,9 @@ object Montage {
         /** Numéro de l'épisode de la série. */
         val episode: Int = 0,
         /** REMONTAGE d'un projet gardé (voir [ProjetsVideo]) : mêmes plans, voix et musique, avec les clips importés (Flow, Kling…). */
-        val projet: String = ""
+        val projet: String = "",
+        /** Avec [projet] : les plans restés en image fixe sont d'abord animés sur Kaggle, puis la vidéo est remontée. */
+        val reanimer: Boolean = false
     )
 
     /** Allongement (ms) pour que la voix off finisse 0,6 s avant la fin de la vidéo ; 0 si elle tient déjà, 12 s au plus. */
@@ -1082,9 +1084,33 @@ object Montage {
      * remplacent l'animation de leur plan.
      */
     private suspend fun remonterHistoire(app: JarvisApp, d0: Demande, travail: File, largeur: Int, hauteur: Int, vertical: Boolean, progres: (String) -> Unit): String {
-        val pr = ProjetsVideo.charger(app, d0.projet) ?: run { travail.deleteRecursively(); return "❌ Projet de montage introuvable (supprimé ?)." }
+        var pr = ProjetsVideo.charger(app, d0.projet) ?: run { travail.deleteRecursively(); return "❌ Projet de montage introuvable (supprimé ?)." }
         val d = pr.demande.copy(style = "", signature = "", suitLaChaine = false, textes = false, projet = pr.id, brouillon = d0.brouillon)
         val echecs = mutableListOf<String>()
+        // RÉANIMATION : les plans restés en image fixe partent d'abord sur Kaggle (un seul lot), puis remontage avec leurs clips.
+        if (d0.reanimer) {
+            val fixes = pr.fixes
+            val stop = when {
+                fixes.isEmpty() -> "✅ « ${pr.titre} » : aucun plan en image fixe, rien à réanimer."
+                !MoteursVideo.configure(app, MoteursVideo.KAGGLE) -> "❌ Ajoute d'abord ta clé Kaggle (Réglages › IA › Images & vidéo) pour réanimer les plans."
+                else -> null
+            }
+            if (stop != null) { travail.deleteRecursively(); return stop }
+            progres("🎥 Kaggle : ${fixes.size} plan${if (fixes.size > 1) "s" else ""} de « ${pr.titre} » à réanimer (≈ ${5 + fixes.size * 4} min)…")
+            val lot = fixes.map { i -> Kaggle.Plan(i, pr.images[i]!!, ProjetsVideo.prompt(pr.scenario.plans[i]), ProjetsVideo.secondes(pr, i)) }
+            val essai = runCatching { Kaggle.animerLot(app, lot, vertical) { progres("🎥 $it") } }
+            val obtenus = essai.getOrNull().orEmpty()
+            essai.exceptionOrNull()?.let { MoteursVideo.noterEchecKaggle(it) }
+            if (obtenus.isEmpty()) {
+                travail.deleteRecursively()
+                return "❌ Réanimation de « ${pr.titre} » impossible : " + (essai.exceptionOrNull()?.message?.take(300) ?: "Kaggle n'a rendu aucun clip") +
+                    "\nLes plans restent en image fixe : réessaie plus tard depuis le [studio des plans](jarvis://ecran/plans)."
+            }
+            MoteursVideo.kaggleReussi()
+            for ((i, octets) in obtenus) ProjetsVideo.ajouterClipKaggle(app, pr.id, i, octets)
+            if (obtenus.size < fixes.size) echecs += "Kaggle : ${obtenus.size} plan${if (obtenus.size > 1) "s" else ""} réanimé${if (obtenus.size > 1) "s" else ""} sur ${fixes.size}"
+            pr = ProjetsVideo.charger(app, pr.id) ?: run { travail.deleteRecursively(); return "❌ Projet de montage introuvable (supprimé ?)." }
+        }
         val persos = personnagesDe(app, d)
         val sc = pr.scenario
         progres("🎬 Remontage de « ${sc.titre} » avec tes clips…")
@@ -1168,7 +1194,8 @@ object Montage {
             avatar = false, nomAvatar = persos.joinToString(" et ") { it.nom }, credits = emptyList(), echecs = echecs, animees = clips.size,
             travail = travail, largeur = largeur, hauteur = hauteur, vertical = vertical), progres)
         return if (idProjet != null && fixes > 0 && !resultat.startsWith("❌"))
-            resultat + "\n\n🎬 $fixes plan${if (fixes > 1) "s" else ""} en image fixe : [anime-les avec Google Flow ou Kling](jarvis://ecran/plans), puis « Remonter »."
+            resultat + "\n\n🎬 $fixes plan${if (fixes > 1) "s" else ""} en image fixe : [réanime-les avec Kaggle, ou anime-les avec Google Flow ou Kling](jarvis://ecran/plans)" +
+                " — ou dis « réanime les plans »."
         else resultat
     }
 
@@ -1379,6 +1406,7 @@ object Montage {
             runCatching {
                 Kaggle.animerLot(app, restants.map { i -> Kaggle.Plan(i, images[i]!!, sansPersonnagesProteges(Histoire.promptAnimation(sc.plans[i])), secondes(i)) }, vertical) { progres("🎥 $it") }
             }.onSuccess { lot ->
+                if (lot.isNotEmpty()) MoteursVideo.kaggleReussi()
                 for ((i, clip) in lot) runCatching { out[i] = garderClip(app, sc.plans[i], i, clip, repliqueMs(i), secondes(i), travail) }
                 if (lot.size < restants.size) raison = "Kaggle : ${lot.size} plan${if (lot.size > 1) "s" else ""} sur ${restants.size}"
             }.onFailure { e -> MoteursVideo.noterEchecKaggle(e); raison = (if (raison.isBlank()) "" else "$raison ; ") + (e.message?.take(160) ?: "Kaggle indisponible") }

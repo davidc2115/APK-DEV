@@ -111,6 +111,32 @@ object ProjetsVideo {
         return Montage.lancer(app, pr.demande.copy(projet = pr.id, brouillon = false))
     }
 
+    /** Anime sur Kaggle les plans restés en image fixe, puis remonte la vidéo avec (voir [Montage.Demande.reanimer]). */
+    fun reanimer(app: JarvisApp, id: String): String {
+        val pr = charger(app, id, false) ?: return "❌ Projet introuvable (supprimé ?)."
+        if (pr.fixes.isEmpty()) return "✅ « ${pr.titre} » n'a plus de plan en image fixe : rien à réanimer."
+        if (!MoteursVideo.configure(app, MoteursVideo.KAGGLE)) return "❌ Ajoute d'abord ta clé Kaggle (Réglages › IA › Images & vidéo) pour réanimer les plans."
+        return Montage.lancer(app, pr.demande.copy(projet = pr.id, brouillon = false, reanimer = true))
+    }
+
+    /** Clip animé par Kaggle pour le plan [i] : rangé comme un clip importé (retirable dans le studio), marqué « kaggle ». */
+    fun ajouterClipKaggle(app: JarvisApp, id: String, i: Int, octets: ByteArray) {
+        val pr = charger(app, id, false) ?: return
+        if (octets.size < 10_000) return
+        pr.dossier.listFiles { x -> x.name.startsWith("import_$i.") }.orEmpty().forEach { it.delete() }
+        File(pr.dossier, "import_$i.kaggle.mp4").writeBytes(octets)
+    }
+
+    /** Le clip du plan [i] vient d'une réanimation Kaggle (et non d'un import). */
+    fun animeParKaggle(pr: Projet, i: Int): Boolean = pr.imports[i]?.name?.contains(".kaggle.") == true
+
+    /** « Réanime les plans (de l'épisode / de la vidéo) avec Kaggle » : réanimation du projet le plus récent. */
+    internal fun demandeReanimer(texte: String): Boolean {
+        val n = fr.dd.jarvis.societe.core.normaliser(texte)
+        return Regex("\\bre ?anim(e[rsz]?|ation)\\b").containsMatchIn(n) &&
+            Regex("\\b(plans?|images? fixes?|episode|video|histoire|kaggle|projet)\\b").containsMatchIn(n)
+    }
+
     // ------------------------------------------------------------------ clip partagé vers JARVIS
 
     /** Plan qui attend un clip (Flow ouvert dans Chrome, puis « Partager → JARVIS ») : (projet, plan). */

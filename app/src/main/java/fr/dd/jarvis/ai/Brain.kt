@@ -659,6 +659,12 @@ class Brain(
         // par JARVIS, même en mode « Hermès pour tout ». Hermès ne connaît ni la bible d'une série ni la vidéo à retoucher :
         // il refaisait une vidéo ordinaire (personnages humains au lieu de ceux de la série).
         if (reflexes && !multi) {
+            // « Réanime les plans » : les plans restés fixes du dernier projet vidéo partent sur Kaggle, puis remontage.
+            if (ProjetsVideo.demandeReanimer(texteUser)) {
+                onStatus("🎥 Réanimation des plans…")
+                val pr = ProjetsVideo.liste(app).firstOrNull()
+                return reflexe(pr?.let { ProjetsVideo.reanimer(app, it.id) } ?: "Aucun projet vidéo gardé à réanimer : crée d'abord une histoire ou un épisode.")
+            }
             // « Teste mes clés Kaggle », « état des moteurs vidéo » : vérification en direct, sans passer par l'IA.
             if (MoteursVideo.demandeEtat(texteUser)) { onStatus("🔎 Vérification des moteurs vidéo…"); return reflexe(MoteursVideo.rapport(app, MoteursVideo.remiseEnService(texteUser))) }
             retoucheDirecte(texteUser)?.let { return reflexe(it) }

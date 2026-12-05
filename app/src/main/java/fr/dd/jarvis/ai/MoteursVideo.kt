@@ -115,6 +115,9 @@ object MoteursVideo {
             pauses["kaggle"] = System.currentTimeMillis() + (if (msg.contains("file bloquée")) 60 else 10) * 60_000L
     }
 
+    /** Lot Kaggle réussi : la pause d'un échec précédent ne tient plus. */
+    internal fun kaggleReussi() { pauses.remove("kaggle"); derniersRefus.remove("kaggle") }
+
     /** Réserves qui ont encore une clé (ou un compte Hugging Face) disponible maintenant. */
     private fun utilisables(app: JarvisApp, maintenant: Long): Set<String> = TOUS.map { it.reserve }.distinct().filter { r ->
         if (r == HF) HfJetons.disponibles(app).isNotEmpty() else clesLibres(app, r, maintenant).isNotEmpty()

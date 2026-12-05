@@ -145,6 +145,7 @@ fun StudioPlansEcran(app: JarvisApp, onFermer: () -> Unit) {
                     for (i in projet.plans) {
                         val p = projet.scenario.plans[i]
                         val etat = when {
+                            ProjetsVideo.animeParKaggle(projet, i) -> "🎥 animé par Kaggle"
                             i in projet.imports -> "📥 clip importé"
                             i in projet.clips -> "🎥 animé par JARVIS"
                             else -> "🖼️ image fixe"
@@ -176,11 +177,19 @@ fun StudioPlansEcran(app: JarvisApp, onFermer: () -> Unit) {
                                         else "❌ Image non enregistrée."
                                 }
                                 HudButton("📥 Importer") { cible = i; choisir.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) }
-                                if (i in projet.imports) HudButton("✖ Import") { ProjetsVideo.retirerImport(app, projet.id, i); tour++ }
+                                if (i in projet.imports) HudButton(if (ProjetsVideo.animeParKaggle(projet, i)) "✖ Clip Kaggle" else "✖ Import") { ProjetsVideo.retirerImport(app, projet.id, i); tour++ }
                             }
                         }
                     }
                     Spacer(Modifier.height(12.dp))
+                    val nFixes = projet.fixes.size
+                    HudButton("🎥 Réanimer avec Kaggle ($nFixes plan${if (nFixes > 1) "s" else ""} fixe${if (nFixes > 1) "s" else ""})",
+                        filled = true, enabled = nFixes > 0) {
+                        val r = ProjetsVideo.reanimer(app, projet.id)
+                        message = if (r.startsWith("❌") || r.startsWith("✅")) r else r + "\nLes plans fixes partent sur le GPU gratuit de Kaggle " +
+                            "(≈ ${5 + nFixes * 4} min), puis la vidéo est remontée : elle arrive en notification et dans le chat."
+                    }
+                    Spacer(Modifier.height(8.dp))
                     HudButton("🔁 Remonter la vidéo (${projet.imports.size} clip${if (projet.imports.size > 1) "s" else ""} importé${if (projet.imports.size > 1) "s" else ""})",
                         filled = true, enabled = projet.imports.isNotEmpty()) {
                         message = ProjetsVideo.remonter(app, projet.id) + "\nLa nouvelle vidéo arrive en notification et dans le chat."
