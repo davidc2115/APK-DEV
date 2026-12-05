@@ -84,6 +84,14 @@ class MoteursGratuitsTest {
         assertEquals(sc, ProjetsVideo.scenarioDe(JSONObject(ProjetsVideo.scenarioJson(sc).toString())))
     }
 
+    @Test fun scenesEnVol() {
+        for (p in listOf("Le traîneau pique du nez au-dessus des nuages", "Accroche-toi bien, Pip. Le vide est immense sous nous.",
+                "Santa's sleigh flying above the clouds", "Panique en altitude", "le traîneau s'envole", "le traîneau vole au-dessus des toits"))
+            assertTrue(p, Histoire.enVol(p))
+        for (p in listOf("Le Grinch vole les cadeaux", "Pip lève les bras en l'air", "Noël travaille dans l'atelier", "les rennes attendent devant le traîneau"))
+            assertFalse(p, Histoire.enVol(p))
+    }
+
     @Test fun voixWav() {
         val f = File.createTempFile("voix", ".wav")
         val pcm = ShortArray(1000) { (it * 37 - 5000).toShort() }

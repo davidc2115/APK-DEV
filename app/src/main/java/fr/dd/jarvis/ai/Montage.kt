@@ -1268,8 +1268,10 @@ object Montage {
             val presents = persos.filter { it.nom in p.personnages }
             val figurantsIci = Histoire.figurantsDe(sc, p).keys.filter { it in fiches }
             val refs = (presents.mapNotNull { pr -> File(pr.reference).takeIf { it.isFile } } + figurantsIci.mapNotNull { fiches[it] }).take(3).toMutableList()
-            // Décor vide du lieu (une seule fois par lieu) ; à défaut, le plan précédent du même lieu.
-            val garde = decorsFixes?.takeIf { p.lieu in lieuxFixes }?.let { File(it, "${Personnages.slug(p.lieu)}.jpg") }
+            // Décor vide du lieu (une seule fois par lieu) ; à défaut, le plan précédent du même lieu. Un lieu dans le ciel a son
+            // propre décor vu depuis les airs (nom à part : l'ancien, dessiné au sol, n'est plus repris).
+            val aerien = Histoire.lieuAerien(sc, p.lieu)
+            val garde = decorsFixes?.takeIf { p.lieu in lieuxFixes }?.let { File(it, "${Personnages.slug(p.lieu)}${if (aerien) "_air" else ""}.jpg") }
             if (!horsService && refs.isNotEmpty() && p.lieu !in decors) decors[p.lieu] = garde?.takeIf { it.isFile && it.length() > 1_000 } ?: runCatching {
                 val brut = ImageGen.generate(app, sansPersonnagesProteges(Histoire.promptDecor(sc, p.lieu, vertical)), "flux-2-klein-4b", w, h,
                     huggingFace = false, coffre = false).first   // quota Hugging Face gardé pour l'animation
@@ -1277,7 +1279,10 @@ object Montage {
             }.getOrNull()?.also { f -> if (garde != null) runCatching { f.copyTo(garde, overwrite = true) } }
             val vide = decors[p.lieu]
             val precedent = if (vide == null) parLieu[p.lieu]?.let { ImageGen.reference(it, File(travail, "decor_$i.jpg")) } else null
-            val decor = when { refs.size >= 4 -> Histoire.Decor.AUCUN; vide != null -> Histoire.Decor.VIDE; precedent != null -> Histoire.Decor.PLAN_PRECEDENT; else -> Histoire.Decor.AUCUN }
+            // Plan EN VOL dans un lieu au sol (« le traîneau pique du nez » au-dessus de l'atelier) : pas de décor au sol imposé,
+            // sinon les personnages restent posés par terre alors qu'ils volent.
+            val auSolImpose = !aerien && Histoire.planEnVol(sc, p)
+            val decor = when { refs.size >= 4 || auSolImpose -> Histoire.Decor.AUCUN; vide != null -> Histoire.Decor.VIDE; precedent != null -> Histoire.Decor.PLAN_PRECEDENT; else -> Histoire.Decor.AUCUN }
             when (decor) { Histoire.Decor.VIDE -> refs += vide!!; Histoire.Decor.PLAN_PRECEDENT -> refs += precedent!!; Histoire.Decor.AUCUN -> {} }
             val prompt = sansPersonnagesProteges(Histoire.prompt(sc, p, persos, vertical, decor, figurantsAvecReference = fiches.keys))
             suspend fun dessiner(pr: String): File = ImageGen.generate(app, pr, "flux-2-klein-4b", w, h, huggingFace = refs.isEmpty(), references = refs,

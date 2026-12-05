@@ -339,6 +339,7 @@ Réponds UNIQUEMENT par ce JSON :
             append("Frame of an animated short film. ${sc.style}. ")
             sc.lieux[p.lieu]?.takeIf { it.isNotBlank() }?.let { append("Place: $it. ") }
             append(Personnages.decrire(p.visuel, presents)).append(". ")
+            if (planEnVol(sc, p)) append(EN_VOL)
             if (presents.isNotEmpty() || figurants.keys.any { it in figurantsAvecReference })
                 append("The characters from the reference images must look EXACTLY the same (species, body shape, face, hair, colours, clothes, accessories). ")
             when (decor) {
@@ -375,8 +376,25 @@ Réponds UNIQUEMENT par ce JSON :
             "relaxed neutral expression, plain light grey studio background, alone, nobody else. " + (if (vertical) "Vertical 9:16. " else "") + "No text, no letters."
 
     /** Décor vide d'un lieu (sans personnage) : référence commune à tous les plans de ce lieu. */
+    /** La scène se passe EN L'AIR (vol du traîneau, au-dessus des nuages…) : rien ne doit être posé au sol. */
+    fun enVol(texte: String): Boolean = Regex("(?i)(\\ben vol\\b|\\bs'envol|\\bd[ée]coll|\\bvol(e|ent|ait|aient|er)? (dans|au[- ]dessus|haut|vers le ciel|[àa] travers)|" +
+        "\\bplan(e|ent|er) (dans|au[- ]dessus)|\\bsurvol|\\bdans les airs\\b|\\bau[- ]dessus des? (nuages|toits|villes?|for[eê]ts?|montagnes?|maisons?)|" +
+        "\\b(en|haute) altitude\\b|\\bpique du nez\\b|\\bchute libre\\b|\\ble vide (est )?(immense )?sous\\b|" +
+        "\\bfly(ing)?\\b|\\bflies\\b|\\bairborne\\b|\\bmid-?air\\b|\\babove the clouds\\b)").containsMatchIn(texte)
+
+    /** Le lieu lui-même est le ciel (décor vu depuis les airs, sans sol). */
+    fun lieuAerien(sc: Scenario, lieu: String): Boolean =
+        enVol("$lieu ${sc.lieux[lieu].orEmpty()}") || Regex("(?i)\\b(ciel|sky|nuages|clouds)\\b").containsMatchIn(lieu)
+
+    /** Plan qui se passe en l'air (son visuel, son animation ou sa réplique le disent). */
+    fun planEnVol(sc: Scenario, p: Plan): Boolean = lieuAerien(sc, p.lieu) || enVol("${p.visuel} ${p.animation} ${p.replique}")
+
+    private const val EN_VOL = "The action happens IN FLIGHT, high in the night sky: everything is airborne, the clouds and the landscape are far BELOW; " +
+        "no ground, no snow, no floor in the foreground — nobody stands on the ground. "
+
     fun promptDecor(sc: Scenario, lieu: String, vertical: Boolean): String =
         "Background plate of an animated short film. ${sc.style}. ${sc.lieux[lieu]?.takeIf { it.isNotBlank() } ?: lieu}. " +
+            (if (lieuAerien(sc, lieu)) "Seen from mid-air, high in the sky: clouds and the landscape far BELOW, no ground and nothing to stand on in the foreground. " else "") +
             "Empty scene: NO character, no person, no animal, no creature. Wide establishing shot, cinematic lighting. " +
             (if (vertical) "Vertical 9:16 composition. " else "Horizontal 16:9 composition. ") + "No text, no letters."
 }

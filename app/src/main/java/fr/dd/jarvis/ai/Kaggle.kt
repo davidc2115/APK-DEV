@@ -148,8 +148,26 @@ def ecrire():
     with open(os.path.join(OUT, "resultat.json"), "w") as f:
         json.dump(resultat, f)
 ecrire()
+def installer():
+    # diffusers déjà présent avec LTX ? (vérifié dans un autre processus : un module importé ici ne serait pas mis à jour)
+    deja = subprocess.run([sys.executable, "-c", "from diffusers import LTXConditionPipeline"], capture_output=True).returncode == 0
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "imageio", "imageio-ffmpeg", "sentencepiece"], capture_output=True)
+    if deja:
+        log("diffusers déjà installé avec LTX")
+        return
+    erreur = ""
+    for paquet in ("diffusers>=0.33,<0.36", "diffusers"):
+        r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-U", paquet], capture_output=True, text=True)
+        if r.returncode == 0:
+            log("installé :", paquet)
+            return
+        erreur = (r.stderr or r.stdout or "").strip()
+        log("pip", paquet, "a échoué :", erreur[-600:])
+    if any(m in erreur for m in ("Could not resolve", "Temporary failure in name resolution", "Network is unreachable", "No address associated", "ConnectionError")):
+        raise RuntimeError("Internet coupé dans le notebook : vérifie ton numéro de téléphone sur kaggle.com (Settings › Phone verification)")
+    raise RuntimeError("installation de diffusers impossible : " + (erreur.splitlines()[-1] if erreur else "erreur inconnue")[:300])
 try:
-    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-U", "diffusers==0.43.0", "imageio", "imageio-ffmpeg", "sentencepiece"], check=True)
+    installer()
     import torch
     from PIL import Image
     from diffusers import LTXConditionPipeline
