@@ -113,6 +113,36 @@ object ModalVideo {
         }
     }
 
+    /** Adresse d'un autre point de l'appli (« jarvis-retouche »…) sur le même espace. */
+    internal fun urlPoint(url: String, label: String): String = if (url.endsWith("--jarvis-video.modal.run")) url.removeSuffix("--jarvis-video.modal.run") + "--$label.modal.run"
+        else url.replace(".modal.run", "-${label.removePrefix("jarvis-video-").removePrefix("jarvis-")}.modal.run")
+
+    /**
+     * RETOUCHE d'un morceau de vidéo par JoyAI-Video-Edit sur Modal (même modèle que le Space Hugging Face, quand son
+     * quota gratuit est épuisé). Premier appel : chargement du modèle (quelques minutes). Écrit le résultat dans [dest].
+     */
+    suspend fun retoucher(cle: String, morceau: File, consigne: String, secondes: Double, graine: Int, reference: File?, dest: File): File {
+        val a = acces(cle) ?: throw ApiException(401, "clé Modal incomplète (espace + wk-… + ws-…)")
+        val corps = JSONObject().put("video", java.util.Base64.getEncoder().encodeToString(morceau.readBytes())).put("consigne", consigne.take(1500))
+            .put("secondes", secondes).put("graine", graine)
+        reference?.takeIf { it.isFile }?.let { corps.put("reference", jpeg(it)) }
+        val req = Request.Builder().url(urlPoint(a.url, "jarvis-retouche")).header("Modal-Key", a.cle).header("Modal-Secret", a.secret)
+            .post(corps.toString().toRequestBody(JSON)).build()
+        return withContext(Dispatchers.IO) {
+            http.newCall(req).execute().use { r ->
+                val type = r.header("Content-Type").orEmpty()
+                if (r.isSuccessful && type.startsWith("video/")) return@use dest.apply { writeBytes(r.body?.bytes() ?: ByteArray(0)) }
+                val msg = MoteursVideo.erreurJson(r.body?.string().orEmpty()).take(200)
+                throw when {
+                    r.code == 401 || r.code == 403 -> ApiException(401, "Modal : jeton d'accès refusé (vérifie wk-… et ws-…)")
+                    r.code == 404 -> ApiException(401, "Modal : retouche introuvable sur cet espace — relance l'action GitHub « Déployer Modal » ($msg)")
+                    r.code == 402 || r.code == 429 || Regex("(?i)spend|billing|credit|limit").containsMatchIn(msg) -> ApiException(429, "Modal : crédits du mois épuisés ($msg)")
+                    else -> ApiException(r.code, "Modal (${r.code}) : $msg")
+                }
+            }
+        }
+    }
+
     /** L'image en JPEG (1024 px au plus), en base64. */
     private fun jpeg(f: File): String {
         val b = BitmapFactory.decodeFile(f.absolutePath) ?: return java.util.Base64.getEncoder().encodeToString(f.readBytes())
