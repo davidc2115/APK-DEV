@@ -158,7 +158,7 @@ object ProjetsVideo {
         .put("style", d.style).put("signature", d.signature).put("personnages", d.personnages?.let { JSONArray(it) } ?: JSONObject.NULL)
         .put("demande", d.demande).put("suitLaChaine", d.suitLaChaine).put("formatCreatif", d.formatCreatif).put("avatar", d.avatar)
         .put("voixAvatar", d.voixAvatar).put("styleAvatar", d.styleAvatar).put("decor", d.decor).put("histoire", d.histoire)
-        .put("serie", d.serie).put("episode", d.episode).put("projet", d.projet)
+        .put("serie", d.serie).put("episode", d.episode).put("projet", d.projet).put("plansLongs", d.plansLongs)
 
     internal fun demandeDe(o: JSONObject): Montage.Demande {
         val v = Montage.Demande(sujet = "")
@@ -174,7 +174,7 @@ object ProjetsVideo {
             formatCreatif = o.optString("formatCreatif", v.formatCreatif), avatar = o.optString("avatar", v.avatar),
             voixAvatar = o.optString("voixAvatar", v.voixAvatar), styleAvatar = o.optString("styleAvatar", v.styleAvatar),
             decor = o.optString("decor", v.decor), histoire = o.optString("histoire", v.histoire), serie = o.optString("serie", v.serie),
-            episode = o.optInt("episode", v.episode), projet = o.optString("projet", v.projet),
+            episode = o.optInt("episode", v.episode), projet = o.optString("projet", v.projet), plansLongs = o.optBoolean("plansLongs", v.plansLongs),
         )
     }
 
@@ -185,7 +185,7 @@ object ProjetsVideo {
         .put("lieux", mapJson(sc.lieux)).put("figurants", mapJson(sc.figurants)).put("voix", mapJson(sc.voix)).put("musique", sc.musique)
         .put("plans", JSONArray(sc.plans.map { p -> JSONObject().put("lieu", p.lieu).put("visuel", p.visuel).put("personnages", JSONArray(p.personnages))
             .put("parle", p.parle).put("replique", p.replique).put("ton", p.ton).put("action", p.action).put("dureeS", p.dureeS).put("ecran", p.ecran)
-            .put("animation", p.animation).put("fixe", p.fixe) }))
+            .put("animation", p.animation).put("fixe", p.fixe).put("long", p.long) }))
 
     internal fun scenarioDe(o: JSONObject): Histoire.Scenario {
         val a = o.optJSONArray("plans") ?: JSONArray()
@@ -194,7 +194,7 @@ object ProjetsVideo {
             (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { p ->
                 Histoire.Plan(p.optString("lieu"), p.optString("visuel"), p.optJSONArray("personnages")?.let { x -> (0 until x.length()).map { x.optString(it) } }.orEmpty(),
                     p.optString("parle"), p.optString("replique"), p.optString("ton"), p.optBoolean("action"), p.optDouble("dureeS", 3.0),
-                    p.optString("ecran"), p.optString("animation"), p.optBoolean("fixe")) },
+                    p.optString("ecran"), p.optString("animation"), p.optBoolean("fixe"), p.optBoolean("long")) },
             o.optString("musique"))
     }
 

@@ -59,7 +59,9 @@ object Serie {
 
     data class Bible(val id: String, val titre: String, val pitch: String, val style: String, val lieux: Map<String, String>, val arc: List<String>,
                      val membres: List<Membre>, val episodes: List<Episode> = emptyList(), val statut: String = CASTING, val dureeS: Int = 50,
-                     val sousTitres: Boolean = false, val idee: String = "", val creeLe: Long = System.currentTimeMillis()) {
+                     val sousTitres: Boolean = false, val idee: String = "", val creeLe: Long = System.currentTimeMillis(),
+                     /** Chaque scène est un plan continu d'environ 10 s (au lieu de plans de 2 à 5 s). */
+                     val scenesLongues: Boolean = false) {
         val prochain: Int get() = (episodes.maxOfOrNull { it.numero } ?: 0) + 1
         val total: Int get() = maxOf(arc.size, episodes.size)
         val active: Boolean get() = statut == CASTING || statut == EN_COURS
@@ -67,7 +69,7 @@ object Serie {
         fun json() = JSONObject().put("id", id).put("titre", titre).put("pitch", pitch).put("style", style)
             .put("lieux", JSONObject().apply { lieux.forEach { (k, v) -> put(k, v) } }).put("arc", JSONArray(arc))
             .put("membres", JSONArray().apply { membres.forEach { put(it.json()) } }).put("episodes", JSONArray().apply { episodes.forEach { put(it.json()) } })
-            .put("statut", statut).put("dureeS", dureeS).put("sousTitres", sousTitres).put("idee", idee).put("creeLe", creeLe)
+            .put("statut", statut).put("dureeS", dureeS).put("sousTitres", sousTitres).put("idee", idee).put("creeLe", creeLe).put("scenesLongues", scenesLongues)
         companion object {
             fun de(o: JSONObject): Bible {
                 fun liste(k: String) = o.optJSONArray(k)?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.orEmpty()
@@ -75,7 +77,7 @@ object Serie {
                     o.optJSONObject("lieux")?.let { j -> j.keys().asSequence().associateWith { j.optString(it) } }.orEmpty(),
                     o.optJSONArray("arc")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty(),
                     liste("membres").map { Membre.de(it) }, liste("episodes").map { Episode.de(it) }, o.optString("statut", CASTING),
-                    o.optInt("dureeS", 50), o.optBoolean("sousTitres"), o.optString("idee"), o.optLong("creeLe"))
+                    o.optInt("dureeS", 50), o.optBoolean("sousTitres"), o.optString("idee"), o.optLong("creeLe"), o.optBoolean("scenesLongues"))
             }
         }
     }
@@ -129,8 +131,32 @@ object Serie {
     }
 
     /** Nombre d'épisodes (« en 6 épisodes ») et durée d'un épisode (« de 1 minute », « 40 s ») demandés ; null : non précisé. */
+    /** « Scènes de 10 secondes », « 10 s par scène », « scènes longues » : chaque scène est un plan continu d'environ 10 s. */
+    internal fun scenesLonguesDemandees(texte: String): Boolean {
+        val n = fr.dd.jarvis.societe.core.normaliser(texte)
+        if (Regex("\\bsans (les |des )?scenes? (de 10|longues?)").containsMatchIn(n)) return false
+        return Regex(SCENES_10).containsMatchIn(n) || Regex("\\bscenes? longues?\\b").containsMatchIn(n)
+    }
+
+    /** « Scènes courtes », « sans les scènes de 10 secondes » : retour aux plans de 2 à 5 s. */
+    internal fun scenesCourtesDemandees(texte: String): Boolean {
+        val n = fr.dd.jarvis.societe.core.normaliser(texte)
+        return Regex("\\bscenes? (courtes?|normales?)\\b|\\bsans (les |des )?scenes? (de 10|longues?)|\\b(desactive[rsz]?|enleve[rsz]?|retire[rsz]?|arrete[rsz]?) (les )?scenes? (de 10|longues?)").containsMatchIn(n)
+    }
+
+    private const val SCENES_10 = "\\b(scenes?|plans?|sequences?) (de |d )?(environ )?10 ?(s|sec|secondes?)\\b|\\b10 ?(s|sec|secondes?) par (scene|plan)\\b"
+
+    /** Active (ou non) les scènes de 10 s de la série en cours, pour ses prochains épisodes. */
+    fun definirScenesLongues(app: JarvisApp, oui: Boolean): String {
+        val b = active(app) ?: return "Aucune série en cours : dis « crée une série … avec des scènes de 10 secondes »."
+        sauver(app, b.copy(scenesLongues = oui))
+        return if (oui) "🎬 « ${b.titre} » : les prochains épisodes seront en scènes continues de 10 s (chaque scène animée sur toute sa durée)."
+        else "🎬 « ${b.titre} » : retour aux plans courts (2 à 5 s) pour les prochains épisodes."
+    }
+
     internal fun parametres(idee: String): Pair<Int?, Int?> {
-        val n = fr.dd.jarvis.societe.core.normaliser(idee)
+        // « scènes de 10 secondes » n'est pas la durée de l'épisode.
+        val n = fr.dd.jarvis.societe.core.normaliser(idee).replace(Regex(SCENES_10), " ")
         val episodes = Regex("\\b(\\d{1,2}) episodes?\\b").find(n)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(2, 12)
         val duree = Regex("\\b(\\d{1,3}) ?(s|sec|secondes?|min|minutes?)\\b").find(n)?.let { m ->
             val v = m.groupValues[1].toInt(); if (m.groupValues[2].startsWith("m")) v * 60 else v
@@ -236,7 +262,7 @@ ${b.membres.joinToString("\n") { "- ${it.nom} (${it.espece}) : ${it.role}. ${it.
 Lieux récurrents : ${b.lieux.keys.joinToString(", ").ifBlank { "libres" }}
 
 RÈGLES
-- Environ ${b.dureeS} s à l'écran : 8 à ${(b.dureeS / 4).coerceIn(10, 20)} répliques de 3 à 12 mots, en français oral, vivant, plein d'émotion.
+- ${if (b.scenesLongues) "Environ ${b.dureeS} s à l'écran en ${(b.dureeS / 10).coerceIn(3, 9)} SCÈNES CONTINUES d'environ 10 s : chacune dans un seul lieu, une action qui se déroule du début à la fin (entrer, s'approcher, poser un objet, se retourner…) et au plus UNE réplique (jusqu'à 25 mots), en français oral, vivant, plein d'émotion ; la réponse d'un autre personnage est la scène suivante." else "Environ ${b.dureeS} s à l'écran : 8 à ${(b.dureeS / 4).coerceIn(10, 20)} répliques de 3 à 12 mots, en français oral, vivant, plein d'émotion."}
 - ${if (numero == 1) "Ouverture : une accroche forte dès la première réplique, qui pose les personnages et l'enjeu." else "Commence en reprenant EXACTEMENT là où le cliffhanger précédent s'est arrêté."}
 - ${if (finale) "FINAL : résous TOUTES les intrigues ouvertes, une révélation ou un retournement puis une vraie fin, claire et satisfaisante (pas de cliffhanger)." else "Un rebondissement au milieu, et termine sur un CLIFFHANGER (révélation, menace, question brûlante) qui donne envie de voir la suite."}
 - Uniquement les personnages de la bible ; un figurant sans nom (serveur, passant) seulement s'il est indispensable, et il parle peu.
@@ -404,7 +430,7 @@ Réponds UNIQUEMENT par ce JSON :
         var bible: Bible? = null
         for (essai in 1..2) {
             val brut = runCatching { app.llm.agent(consigne, demande, temperature = 0.9, maxTokens = 4000) }.getOrDefault("")
-            bible = lireBible(brut, id, idee, episodes, duree ?: 50, sousTitres, reprises)
+            bible = lireBible(brut, id, idee, episodes, duree ?: 50, sousTitres, reprises)?.copy(scenesLongues = scenesLonguesDemandees(idee))
             if (bible != null) break
         }
         val b0 = bible ?: throw IllegalStateException("la bible de la série n'a pas pu être écrite (agent IA indisponible ou réponse illisible) : réessaie dans un instant")
@@ -529,7 +555,7 @@ Réponds UNIQUEMENT par ce JSON :
     internal fun demandeMontage(b: Bible, e: Episode) = Montage.Demande(
         sujet = "${b.titre} — épisode ${e.numero} : ${e.titre}", dureeS = b.dureeS, format = "vertical", tiktok = true, histoire = e.texte,
         demande = "Épisode ${e.numero}${if (e.finale) " (final)" else ""} de la série « ${b.titre} »", personnages = b.membres.map { it.nom },
-        sousTitres = b.sousTitres, serie = b.id, episode = e.numero)
+        sousTitres = b.sousTitres, serie = b.id, episode = e.numero, plansLongs = b.scenesLongues)
 
     /** Remonte un épisode déjà écrit (le dernier par défaut), sans le réécrire : vidéo ratée, quota revenu… */
     fun refaireEpisode(app: JarvisApp, numero: Int? = null): String {

@@ -1134,7 +1134,14 @@ class Brain(
                 Regex("\\b(change[rsz]?|modifie[rsz]?|redessine[rsz]?|refai[st]|mets?|donne[rsz]?|enleve[rsz]?|retire[rsz]?|ajoute[rsz]?)\\b").containsMatchIn(n))
                 return tools.execute("serie_personnage", JSONObject().put("nom", cible.nom).put("changement", texte)).text
         }
-        return when (Serie.intention(texte, active != null, autres)) {
+        // « passe la série en scènes de 10 secondes » (ou « scènes courtes ») : réglage des prochains épisodes.
+        val intention = Serie.intention(texte, active != null, autres)
+        if (active != null && intention != "creer" && (Serie.scenesLonguesDemandees(texte) || Serie.scenesCourtesDemandees(texte))) {
+            val reglage = Serie.definirScenesLongues(app, !Serie.scenesCourtesDemandees(texte))
+            if (intention == null) return reglage
+            onStatus(reglage)
+        }
+        return when (intention) {
             "creer" -> { onStatus("🍓 Préparation de ta série…"); tools.execute("serie_creer", JSONObject().put("idee", texte).put("reprendre", reprisesDans(texte))).text }
             "episode" -> tools.execute("serie_episode", JSONObject().put("consigne", texte)).text
             "finale" -> tools.execute("serie_episode", JSONObject().put("consigne", texte).put("finale", "oui")).text

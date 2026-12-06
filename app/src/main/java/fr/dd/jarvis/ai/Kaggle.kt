@@ -137,8 +137,8 @@ object Kaggle {
 
     // ------------------------------------------------------------------ script du notebook
 
-    /** Images d'un clip LTX (24 i/s) : 8k + 1, de 49 (2 s) à 121 (5 s). */
-    internal fun images(secondes: Int): Int = ((secondes.coerceIn(2, 5) * 24) / 8) * 8 + 1
+    /** Images d'un clip LTX (24 i/s) : 8k + 1, de 49 (2 s) à 241 (10 s, scène longue des séries). */
+    internal fun images(secondes: Int): Int = ((secondes.coerceIn(2, 10) * 24) / 8) * 8 + 1
 
     /** Script Python du notebook : [plans] = (id, image JPEG en base64, consigne anglaise, nombre d'images). */
     internal fun script(plans: List<Triple<Int, String, Pair<String, Int>>>, vertical: Boolean, jeton: String): String {
@@ -385,7 +385,8 @@ except Exception as e:
             var fini = false
             while (true) {
                 val maintenant = System.currentTimeMillis()
-                if (demarre > 0 && maintenant > demarre + (20 + lot.size * 7) * 60_000L) {
+                // Temps d'exécution : ~7 min par clip de 5 s (une scène de 10 s compte double).
+                if (demarre > 0 && maintenant > demarre + (20 + lot.sumOf { maxOf(7, it.secondes * 7 / 5) }) * 60_000L) {
                     supprimer(id, slug)
                     throw ApiException(503, "Kaggle : notebook trop long (plus de ${(maintenant - demarre) / 60_000} min d'exécution)")
                 }

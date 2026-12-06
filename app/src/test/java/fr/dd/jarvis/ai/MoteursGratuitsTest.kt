@@ -80,8 +80,8 @@ class MoteursGratuitsTest {
     }
 
     @Test fun scriptKaggle() {
-        assertEquals(97, Kaggle.images(4)); assertEquals(49, Kaggle.images(1)); assertEquals(121, Kaggle.images(9))
-        assertTrue((1..9).all { (Kaggle.images(it) - 1) % 8 == 0 })
+        assertEquals(97, Kaggle.images(4)); assertEquals(49, Kaggle.images(1)); assertEquals(217, Kaggle.images(9)); assertEquals(241, Kaggle.images(12))
+        assertTrue((1..12).all { (Kaggle.images(it) - 1) % 8 == 0 })
         val s = Kaggle.script(listOf(Triple(3, "QUJD", "the fox runs" to 97)), vertical = true, jeton = "jeton-123")
         assertTrue(s.contains("JETON = \"jeton-123\"")); assertTrue(s.contains("VERTICAL = True")); assertTrue(s.contains(Kaggle.MODELE))
         val paquet = Regex("b64decode\\(\"([A-Za-z0-9+/=]+)\"\\)").find(s)!!.groupValues[1]

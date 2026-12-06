@@ -64,6 +64,32 @@ class SerieTest {
         assertEquals(12 to 90, Serie.parametres("30 épisodes de 3 minutes"))
     }
 
+    @Test fun scenesDeDixSecondes() {
+        // L'option se lit dans la demande, sans être prise pour la durée de l'épisode.
+        assertTrue(Serie.scenesLonguesDemandees("Crée une fruit story — en 5 épisodes de 50 s, avec des scènes de 10 secondes"))
+        assertTrue(Serie.scenesLonguesDemandees("passe la série en scènes de 10 s"))
+        assertTrue(Serie.scenesLonguesDemandees("10 secondes par scène"))
+        assertFalse(Serie.scenesLonguesDemandees("une série de 5 épisodes de 50 s"))
+        assertFalse(Serie.scenesLonguesDemandees("sans les scènes de 10 secondes"))
+        assertTrue(Serie.scenesCourtesDemandees("reviens aux scènes courtes"))
+        assertEquals(5 to 50, Serie.parametres("Crée une fruit story — en 5 épisodes de 50 s, avec des scènes de 10 secondes"))
+        assertEquals(null to null, Serie.parametres("une série avec des scènes de 10 secondes"))
+        // Bible : réglage gardé, et l'épisode s'écrit en scènes continues ; le montage reçoit des plans longs.
+        val b = Serie.lireBible(bibleJson(voix2 = "Kore"), "s1", "idée", 5, 50, false)!!.copy(scenesLongues = true)
+        assertEquals(b, Serie.Bible.de(b.json()))
+        assertTrue(Serie.consigneEpisode(b, 1, false).contains("5 SCÈNES CONTINUES d'environ 10 s"))
+        val ep = Serie.Episode(1, "Le message", "Elle trouve un message.", "Qui est P. ?", "x".repeat(200), false, creeLe = 1)
+        assertTrue(Serie.demandeMontage(b, ep).plansLongs)
+        assertFalse(Serie.demandeMontage(b.copy(scenesLongues = false), ep).plansLongs)
+        // Durée d'une scène longue : 8 à 10 s, allongée par une longue réplique.
+        val p = Histoire.Plan("salon", "Wide shot", listOf("Fraisette"), "", "", "", false, 10.0, long = true)
+        assertEquals(10_000L, Histoire.dureePlan(p, null))
+        assertEquals(10_000L, Histoire.dureePlan(p, 6_000L))
+        assertEquals(11_600L, Histoire.dureePlan(p, 11_000L))
+        assertEquals(8_000L, Histoire.dureePlan(p.copy(dureeS = 3.0), null))
+        assertTrue(Histoire.REGLES_SCENES_LONGUES.contains("SCÈNE CONTINUE d'environ 10 s"))
+    }
+
     @Test fun bibleLueEtVerrouillee() {
         val b = Serie.lireBible(bibleJson(voix2 = "Kore"), "s1", "idée", 5, 50, false)
         assertNotNull(b); b!!

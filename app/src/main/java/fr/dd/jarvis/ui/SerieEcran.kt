@@ -56,6 +56,7 @@ fun SerieEcran(app: JarvisApp, onFermer: () -> Unit, onDemander: (String) -> Uni
     var nbEpisodes by remember { mutableStateOf(5) }
     var duree by remember { mutableStateOf(50) }
     var sousTitres by remember { mutableStateOf(false) }
+    var scenesLongues by remember { mutableStateOf(false) }
     var repris by remember { mutableStateOf(setOf<String>()) }
     var consigne by remember { mutableStateOf("") }
     var voirMeta by remember { mutableStateOf(false) }
@@ -106,6 +107,9 @@ fun SerieEcran(app: JarvisApp, onFermer: () -> Unit, onDemander: (String) -> Uni
                         color = accent, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
                     Text(active.pitch, color = HudDim, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
                     Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        HudChip(if (active.scenesLongues) "🎬 Scènes de 10 s : oui" else "🎬 Scènes de 10 s : non", selected = active.scenesLongues) {
+                            message = Serie.definirScenesLongues(app, !active.scenesLongues); tour++
+                        }
                         HudChip("📋 Copier le méta-prompt") { presse.setText(AnnotatedString(Serie.metaPrompt(active))); message = "📋 Méta-prompt copié." }
                         HudChip(if (voirMeta) "Masquer" else "👁️ Voir le méta-prompt") { voirMeta = !voirMeta }
                     }
@@ -163,6 +167,8 @@ fun SerieEcran(app: JarvisApp, onFermer: () -> Unit, onDemander: (String) -> Uni
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf(30, 50, 75).forEach { s -> HudChip("$s s", selected = duree == s) { duree = s } } }
                     Text((if (sousTitres) "✅" else "⬜") + " Sous-titres", color = HudText, fontSize = 13.sp,
                         modifier = Modifier.padding(top = 8.dp).clickable { sousTitres = !sousTitres })
+                    Text((if (scenesLongues) "✅" else "⬜") + " Scènes de 10 s (plans continus, animés sur toute leur durée)", color = HudText, fontSize = 13.sp,
+                        modifier = Modifier.padding(top = 6.dp).clickable { scenesLongues = !scenesLongues })
                     val anciens = l.filter { !it.active }.flatMap { it.membres }.distinctBy { it.nom.lowercase() }
                     if (anciens.isNotEmpty()) {
                         Text("Reprendre des personnages d'une série terminée (facultatif)", color = HudDim, fontSize = 11.sp, modifier = Modifier.padding(top = 8.dp))
@@ -172,7 +178,8 @@ fun SerieEcran(app: JarvisApp, onFermer: () -> Unit, onDemander: (String) -> Uni
                     }
                     HudButton("✨ Créer la bible et les personnages", Modifier.padding(top = 10.dp), filled = true, enabled = idee.isNotBlank() && !Serie.enCours()) {
                         onDemander("Crée une fruit story : ${idee.trim()} — en $nbEpisodes épisodes de $duree s" +
-                            (if (repris.isNotEmpty()) ", avec ${repris.joinToString(" et ")}" else "") + (if (sousTitres) ", avec sous-titres" else ""))
+                            (if (repris.isNotEmpty()) ", avec ${repris.joinToString(" et ")}" else "") + (if (sousTitres) ", avec sous-titres" else "") +
+                            (if (scenesLongues) ", avec des scènes de 10 secondes" else ""))
                         idee = ""; repris = emptySet()
                     }
                 }

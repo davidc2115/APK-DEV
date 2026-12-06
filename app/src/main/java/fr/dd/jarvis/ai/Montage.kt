@@ -120,7 +120,9 @@ object Montage {
         /** REMONTAGE d'un projet gardé (voir [ProjetsVideo]) : mêmes plans, voix et musique, avec les clips importés (Flow, Kling…). */
         val projet: String = "",
         /** Avec [projet] : les plans restés en image fixe sont d'abord animés sur Kaggle, puis la vidéo est remontée. */
-        val reanimer: Boolean = false
+        val reanimer: Boolean = false,
+        /** SCÈNES DE 10 S (option des séries) : chaque plan est une scène continue d'environ 10 s, animée sur toute sa durée. */
+        val plansLongs: Boolean = false
     )
 
     /** Allongement (ms) pour que la voix off finisse 0,6 s avant la fin de la vidéo ; 0 si elle tient déjà, 12 s au plus. */
@@ -1121,7 +1123,7 @@ object Montage {
             val p = sc.plans.getOrNull(i) ?: continue
             progres("🎬 Clip importé ${n + 1}/${pr.imports.size} (plan ${i + 1})…")
             val repliqueMs = pr.repliques[i]?.let { (pcm, fr) -> pcm.size * 1000L / fr }
-            val cible = repliqueMs?.let { Histoire.dureePlan(p, it) } ?: if (p.fixe) Histoire.dureePlan(p, null) else null
+            val cible = repliqueMs?.let { Histoire.dureePlan(p, it) } ?: if (p.fixe || p.long) Histoire.dureePlan(p, null) else null
             val g = runCatching { en30ips(app, f, travail, cible) }.getOrNull()
             if (g == null) { echecs += "clip importé du plan ${i + 1} illisible : gardé tel quel" }
             val v = g ?: f
@@ -1224,9 +1226,14 @@ object Montage {
                 "LIEUX RÉCURRENTS DE LA SÉRIE : écris ces identifiants dans « lieu » (le texte entre crochets les donne) et ne les redécris pas :\n" +
                 bible.lieux.entries.joinToString("\n") { "- ${it.key} : ${it.value}" })
         }
+        val consigne = Histoire.consigne(persos, d.dureeS.coerceIn(20, 120)) + if (d.plansLongs) "\n" + Histoire.REGLES_SCENES_LONGUES else ""
         repeat(2) {
-            val r = runCatching { app.llm.agent(Histoire.consigne(persos, d.dureeS.coerceIn(20, 120)), user, temperature = 0.9, maxTokens = 8192) }.getOrDefault("")
-            Histoire.lire(sansPersonnagesProteges(r), persos)?.let { sc -> return if (bible == null) sc else sc.copy(style = bible.style, lieux = sc.lieux + bible.lieux) }
+            val r = runCatching { app.llm.agent(consigne, user, temperature = 0.9, maxTokens = 8192) }.getOrDefault("")
+            Histoire.lire(sansPersonnagesProteges(r), persos)?.let { lu ->
+                // Scènes de 10 s : chaque plan est animé et tenu sur toute sa durée.
+                val sc = if (d.plansLongs) lu.copy(plans = lu.plans.map { it.copy(long = true) }) else lu
+                return if (bible == null) sc else sc.copy(style = bible.style, lieux = sc.lieux + bible.lieux)
+            }
         }
         return null
     }
@@ -1390,6 +1397,7 @@ object Montage {
         val candidats = sc.plans.indices.filter { images.getOrNull(it) != null }
         fun repliqueMs(i: Int) = repliques[i]?.let { (pcm, f) -> pcm.size * 1000L / f }
         fun secondes(i: Int): Int { val p = sc.plans[i]; val r = repliqueMs(i)
+            if (p.long) return ceil(Histoire.dureePlan(p, r) / 1000.0).toInt().coerceIn(4, 10)   // scène de 10 s : animée en entier
             return if (r != null) ceil((r + 600) / 1000.0).toInt().coerceIn(2, 5)
                 else ceil(Histoire.dureePlan(p, null) / 1000.0).toInt().coerceIn(2, if (p.fixe) 5 else 3) }   // plan muet : court (et moins de quota)
         // Long découpage (15 plans et plus) : plus de temps, pour que les derniers plans bougent aussi.
@@ -1409,7 +1417,11 @@ object Montage {
             }
             // Quota du jour épuisé (ou service indisponible) : inutile d'insister sur les moteurs rapides.
             if (clip == null || clip.size <= 10_000) break
-            out[i] = garderClip(app, sc.plans[i], i, clip, repliqueMs(i), secondes(i), travail)
+            // Scène de 10 s et moteur limité à 5 s (Wan, Cosmos) : la suite est animée depuis sa dernière image, puis enchaînée.
+            val suite = if (p.long) withTimeoutOrNull((limite - System.currentTimeMillis()).coerceAtLeast(1L)) {
+                suiteDeScene(app, p, i, clip, secondes(i), vertical, travail) { progres("🎥 Animation IA du plan ${n + 1}/${candidats.size} (suite de la scène, $it)…") }
+            } else null
+            out[i] = garderClip(app, sc.plans[i], i, clip, repliqueMs(i), secondes(i), travail, suite)
         }
         // Plans restants : un lot sur le GPU gratuit de Kaggle (plusieurs minutes, mais tous d'un coup).
         val restants = candidats.filter { it !in out }
@@ -1437,11 +1449,32 @@ object Montage {
     }
 
     /** Clip d'un plan, converti en 30 images/s et étiré sur toute sa réplique (jamais d'image figée). */
-    private suspend fun garderClip(app: JarvisApp, p: Histoire.Plan, i: Int, clip: ByteArray, repliqueMs: Long?, secondes: Int, travail: File): ClipPlan {
+    private suspend fun garderClip(app: JarvisApp, p: Histoire.Plan, i: Int, clip: ByteArray, repliqueMs: Long?, secondes: Int, travail: File,
+                                   suite: ByteArray? = null): ClipPlan {
         val brut = File(travail, "plan_${i}_16.mp4").apply { writeBytes(clip) }
-        val cible = repliqueMs?.let { Histoire.dureePlan(p, it) } ?: if (p.fixe) Histoire.dureePlan(p, null) else null
-        val f = runCatching { en30ips(app, brut, travail, cible) }.getOrNull() ?: brut
+        val suiteF = suite?.let { File(travail, "plan_${i}_suite_16.mp4").apply { writeBytes(it) } }
+        val cible = repliqueMs?.let { Histoire.dureePlan(p, it) } ?: if (p.fixe || p.long) Histoire.dureePlan(p, null) else null
+        val f = runCatching { en30ips(app, brut, travail, cible, suiteF) }.getOrNull() ?: brut
         return ClipPlan(f, dureeMs(f) ?: (secondes * 1000L), derniereImage(f, File(travail, "fin_plan_$i.png")))
+    }
+
+    /**
+     * Scène de 10 s : si le moteur n'a rendu qu'une partie de la scène (Wan et Cosmos s'arrêtent à 5 s), la SUITE est animée
+     * depuis la dernière image du clip, avec la même consigne ; null si le clip couvre déjà la scène ou si la suite échoue
+     * (le clip est alors étiré, comme avant).
+     */
+    private suspend fun suiteDeScene(app: JarvisApp, p: Histoire.Plan, i: Int, clip: ByteArray, secondes: Int, vertical: Boolean, travail: File,
+                                     suivi: (String) -> Unit): ByteArray? {
+        val f = File(travail, "plan_${i}_partie1.mp4").apply { writeBytes(clip) }
+        val dejaMs = dureeMs(f) ?: return null
+        val resteS = ceil((secondes * 1000L - dejaMs) / 1000.0).toInt()
+        if (dejaMs >= secondes * 1000L * 0.8 || resteS < 2) return null
+        val image = derniereImage(f, File(travail, "plan_${i}_partie1_fin.png")) ?: return null
+        val consigne = "Continue this exact shot seamlessly from this frame, same characters, decor, lighting and camera direction: " +
+            sansPersonnagesProteges(Histoire.promptAnimation(p))
+        return runCatching { withContext(Dispatchers.IO) {
+            VideoGen.genereClip(app, consigne, resteS.coerceIn(2, 5), vertical, image = image, suivi = suivi, lents = false)
+        } }.getOrNull()?.takeIf { it.size > 10_000 }
     }
 
     /** Dernière image d'une vidéo (PNG), pour enchaîner sur une image fixe sans saut. */
@@ -1750,25 +1783,28 @@ object Montage {
      * durée (ralenti, puis aller-retour : voir [ordreTrames]). null si impossible.
      */
     @OptIn(UnstableApi::class)
-    private suspend fun en30ips(app: JarvisApp, clip: File, dossier: File, cibleMs: Long? = null): File? {
+    private suspend fun en30ips(app: JarvisApp, clip: File, dossier: File, cibleMs: Long? = null, suite: File? = null): File? {
         if (android.os.Build.VERSION.SDK_INT < 28) return null
         val ips = ipsVideo(clip) ?: return null
-        if (ips >= 23.0 && cibleMs == null) return clip
+        if (ips >= 23.0 && cibleMs == null && suite == null) return clip
+        // Images du clip, puis de sa SUITE (scène de 10 s enchaînée depuis la dernière image) : un seul plan continu.
         val images = withContext(Dispatchers.IO) {
-            val mmr = android.media.MediaMetadataRetriever()
-            try {
-                mmr.setDataSource(clip.absolutePath)
-                val n = mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT)?.toIntOrNull() ?: return@withContext emptyList<File>()
-                val out = mutableListOf<File>()
-                var k = 0
-                while (k < n) {
-                    val lot = runCatching { mmr.getFramesAtIndex(k, minOf(10, n - k)) }.getOrNull() ?: break
-                    lot.forEach { b -> out += File(dossier, "${clip.nameWithoutExtension}_i${out.size}.jpg").also { f -> f.outputStream().use { b.compress(Bitmap.CompressFormat.JPEG, 92, it) }; b.recycle() } }
-                    k += lot.size
-                    if (lot.isEmpty()) break
-                }
-                out
-            } finally { runCatching { mmr.release() } }
+            val out = mutableListOf<File>()
+            for (source in listOfNotNull(clip, suite)) {
+                val mmr = android.media.MediaMetadataRetriever()
+                try {
+                    mmr.setDataSource(source.absolutePath)
+                    val n = mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT)?.toIntOrNull() ?: continue
+                    var k = if (source === suite) 1 else 0   // la 1re image de la suite est la dernière du clip : pas de doublon
+                    while (k < n) {
+                        val lot = runCatching { mmr.getFramesAtIndex(k, minOf(10, n - k)) }.getOrNull() ?: break
+                        lot.forEach { b -> out += File(dossier, "${clip.nameWithoutExtension}_i${out.size}.jpg").also { f -> f.outputStream().use { b.compress(Bitmap.CompressFormat.JPEG, 92, it) }; b.recycle() } }
+                        k += lot.size
+                        if (lot.isEmpty()) break
+                    }
+                } catch (_: Exception) {} finally { runCatching { mmr.release() } }
+            }
+            out
         }
         if (images.size < 3) return null
         val items = ordreTrames(images.size, ips, cibleMs).map { (k, trames) ->

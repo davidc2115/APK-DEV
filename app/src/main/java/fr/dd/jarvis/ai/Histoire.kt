@@ -17,7 +17,9 @@ object Histoire {
                     /** Ce qui bouge pendant le plan (anglais), pour l'animation IA ; vide = déduit du visuel. */
                     val animation: String = "",
                     /** Durée imposée par TON découpage (« Plan 3 – 5 à 7 secondes ») : gardée telle quelle. */
-                    val fixe: Boolean = false)
+                    val fixe: Boolean = false,
+                    /** SCÈNE DE 10 S (option des séries) : un plan continu d'environ 10 s, animé sur toute sa durée. */
+                    val long: Boolean = false)
     data class Scenario(val titre: String, val legende: String, val style: String, val lieux: Map<String, String>,
                         val figurants: Map<String, String>, val voix: Map<String, String>, val plans: List<Plan>,
                         /** Musique de fond instrumentale (anglais) quand le film n'a pas de dialogue. */
@@ -318,11 +320,24 @@ Réponds UNIQUEMENT par ce JSON :
      * plan muet donnait l'impression que les paroles avaient disparu.
      */
     fun dureePlan(p: Plan, repliqueMs: Long?): Long {
+        // Scène de 10 s : la durée prévue (8 à 10 s), allongée seulement si la réplique est plus longue.
+        if (p.long) return maxOf((p.dureeS * 1000).toLong().coerceIn(SCENE_LONGUE_MS - 2_000L, SCENE_LONGUE_MS), (repliqueMs ?: 0L) + 600L)
         // Durée de TON découpage : exacte (allongée seulement si une réplique écrite est plus longue).
         if (p.fixe) return maxOf((p.dureeS * 1000).toLong().coerceIn(800L, 8_000L), (repliqueMs ?: 0L) + 300L)
         val prevue = (p.dureeS * 1000).toLong().coerceIn(1_800L, 6_000L)
         return if (repliqueMs != null && repliqueMs > 0) maxOf(repliqueMs + 450L, if (p.action) prevue else 1_600L) else prevue.coerceAtMost(MUET_MAX_MS)
     }
+
+    /** Durée d'une scène longue (option « scènes de 10 secondes » des séries). */
+    const val SCENE_LONGUE_MS = 10_000L
+
+    /** Règles du scénariste quand chaque plan est une scène continue de 10 s. */
+    internal const val REGLES_SCENES_LONGUES = """
+SCÈNES DE 10 SECONDES (prioritaire sur la durée des plans ci-dessus) : chaque plan est une SCÈNE CONTINUE d'environ 10 s (« duree »: 10), dans un seul lieu, filmée d'un seul tenant comme dans un vrai film.
+- Une action qui se déroule du début à la fin de la scène (entrer, traverser la pièce, s'approcher, poser un objet, se retourner, éclater en sanglots…), avec un mouvement de caméra qui l'accompagne.
+- Au plus UNE réplique par scène (jusqu'à 25 mots), dite pendant l'action ; si un autre personnage répond, c'est la scène suivante (son contrechamp).
+- « animation » EN ANGLAIS : le déroulé de la scène sur 10 s, dans l'ordre (« at first…, then…, finally… »), mouvement de caméra compris.
+- Nombre de scènes : la durée visée divisée par 10 (une scène peut durer 8 à 10 s)."""
 
     /** Durée maximale d'un plan sans parole. */
     const val MUET_MAX_MS = 2_800L
