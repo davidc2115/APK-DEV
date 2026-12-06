@@ -58,11 +58,22 @@ object Rappels {
             ?: AudioManager.RINGER_MODE_NORMAL
 
     private fun preferences(c: Context) = c.getSharedPreferences("rappels_jarvis_preferences", Context.MODE_PRIVATE)
-    fun sonnerieUri(c: Context): Uri = preferences(c).getString("sonnerie_uri", null)?.takeIf { it.isNotBlank() }?.let(Uri::parse)
+    /** La sonnerie choisie dans les Réglages ; null si aucune (son par défaut). */
+    fun sonnerieChoisie(c: Context): Uri? = preferences(c).getString("sonnerie_uri", null)?.takeIf { it.isNotBlank() }?.let(Uri::parse)
+    fun sonnerieUri(c: Context): Uri = sonnerieChoisie(c)
+        ?: RingtoneManager.getDefaultUri(if (commeAlarme(c)) RingtoneManager.TYPE_ALARM else RingtoneManager.TYPE_NOTIFICATION)
         ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
     fun nomSonnerie(c: Context): String = runCatching {
         RingtoneManager.getRingtone(c, sonnerieUri(c))?.getTitle(c)
-    }.getOrNull()?.takeIf { it.isNotBlank() } ?: "Sonnerie de notification par défaut"
+    }.getOrNull()?.takeIf { it.isNotBlank() } ?: if (commeAlarme(c)) "Sonnerie d'alarme par défaut" else "Sonnerie de notification par défaut"
+
+    /**
+     * Le rappel SONNE COMME UNE ALARME (réglage, activé par défaut) : son d'alarme en boucle même en vibreur ou silencieux,
+     * écran plein, jusqu'à « Fait » ou « Dans 10 min » (voir [SonnerieRappel]). Sinon, une simple notification qui suit
+     * le mode du téléphone.
+     */
+    fun commeAlarme(c: Context): Boolean = preferences(c).getBoolean("comme_alarme", true)
+    fun definirCommeAlarme(c: Context, oui: Boolean) { preferences(c).edit().putBoolean("comme_alarme", oui).apply() }
 
     fun definirSonnerie(c: Context, uri: Uri?) {
         preferences(c).edit().putString("sonnerie_uri", uri?.toString().orEmpty()).apply()
@@ -77,6 +88,8 @@ object Rappels {
 
     fun testerSonnerie(c: Context): Boolean = runCatching {
         val ringtone = RingtoneManager.getRingtone(c, sonnerieUri(c)) ?: return false
+        if (commeAlarme(c)) ringtone.audioAttributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
         ringtone.play()
         Handler(Looper.getMainLooper()).postDelayed({ runCatching { ringtone.stop() } }, 3_000L)
         true
@@ -436,6 +449,7 @@ object Rappels {
     }
 
     private fun annuler(c: Context, id: Int) {
+        SonnerieRappel.arreter(c, id)
         runCatching { am(c).cancel(pi(c, id, ACT_SONNER)) }
         runCatching { NotificationManagerCompat.from(c).cancel(BASE_NOTIF + id) }
     }
@@ -469,10 +483,44 @@ object Rappels {
 
     // ------------------------------------------------------------------ déclenchement
 
+    /** Le téléphone est en silence pour un rendez-vous (réglage de JARVIS) : un rappel n'y sonne pas comme une alarme. */
+    private fun enRendezVous(c: Context): Boolean =
+        runCatching { (c.applicationContext as? fr.dd.jarvis.JarvisApp)?.let { SilenceRdv.etat(it) != null } }.getOrNull() == true
+
+    /** Rappel affiché sans son (après une sonnerie restée sans réponse), avec « Fait » et « Dans 10 min ». */
+    fun notifierSansSon(c: Context, id: Int, texte: String, titre: String) {
+        preparerCanaux(c)
+        val ouvrir = PendingIntent.getActivity(c, 880_000 - id, Intent(c, fr.dd.jarvis.MainActivity::class.java).putExtra("terrain", "rappels")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        NotificationManagerCompat.from(c).notify(BASE_NOTIF + id, NotificationCompat.Builder(c, if (Build.VERSION.SDK_INT >= 26) CANAL_SILENCIEUX else CANAL)
+            .setSmallIcon(android.R.drawable.ic_popup_reminder).setContentTitle(titre).setContentText(texte)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(texte)).setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setContentIntent(ouvrir).setAutoCancel(true)
+            .addAction(0, "✅ Fait", pi(c, id, ACT_FAIT)).addAction(0, "⏰ Dans 10 min", pi(c, id, ACT_PLUS_TARD)).build())
+    }
+
     fun sonner(c: Context, id: Int) {
         val r = liste(c).firstOrNull { it.id == id } ?: return
         val mode = modeSonnerie(c)
         preparerCanaux(c)
+        // Comme une alarme : sonnerie en boucle et écran plein jusqu'à une réponse (sauf pendant un rendez-vous mis en silence).
+        val alarme = commeAlarme(c) && !enRendezVous(c) &&
+            runCatching { SonnerieRappel.demarrer(c, id, r.texte); true }.getOrDefault(false)
+        if (!alarme) sonnerNotification(c, r, id, mode)
+        // La voix en voiture ne doit pas contourner le mode vibreur ou silencieux du téléphone.
+        runCatching { (c.applicationContext as? fr.dd.jarvis.JarvisApp)?.let { app ->
+            if (mode == AudioManager.RINGER_MODE_NORMAL && app.enVoiture)
+                fr.dd.jarvis.service.CarBridge.post(app, "⏰ Rappel : ${r.texte}")
+        } }
+        val now = System.currentTimeMillis()
+        if (r.repetition.isNotBlank()) {
+            val x = r.copy(at = suivante(r.at, r.repetition, now), dernier = now, fait = false)
+            mettreAJour(c, x); planifier(c, x)
+        } else mettreAJour(c, r.copy(dernier = now))
+    }
+
+    /** Ancien comportement : une notification qui suit le mode du téléphone (sonnerie, vibreur ou silencieux). */
+    private fun sonnerNotification(c: Context, r: Rappel, id: Int, mode: Int) {
         val canal = if (Build.VERSION.SDK_INT >= 26) canalSelonSonnerie(mode, c) else CANAL
         val ouvrir = PendingIntent.getActivity(c, 880_000 - id, Intent(c, fr.dd.jarvis.MainActivity::class.java).putExtra("terrain", "rappels")
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -494,19 +542,10 @@ object Rappels {
             }
             NotificationManagerCompat.from(c).notify(BASE_NOTIF + id, notification.build())
         }
-        // La voix en voiture ne doit pas contourner le mode vibreur ou silencieux du téléphone.
-        runCatching { (c.applicationContext as? fr.dd.jarvis.JarvisApp)?.let { app ->
-            if (mode == AudioManager.RINGER_MODE_NORMAL && app.enVoiture)
-                fr.dd.jarvis.service.CarBridge.post(app, "⏰ Rappel : ${r.texte}")
-        } }
-        val now = System.currentTimeMillis()
-        if (r.repetition.isNotBlank()) {
-            val x = r.copy(at = suivante(r.at, r.repetition, now), dernier = now, fait = false)
-            mettreAJour(c, x); planifier(c, x)
-        } else mettreAJour(c, r.copy(dernier = now))
     }
 
     fun fait(c: Context, id: Int) {
+        SonnerieRappel.arreter(c, id)
         runCatching { NotificationManagerCompat.from(c).cancel(BASE_NOTIF + id) }
         liste(c).firstOrNull { it.id == id }?.let { if (it.repetition.isBlank()) mettreAJour(c, it.copy(fait = true)) }
     }
@@ -539,6 +578,7 @@ object Rappels {
     }
 
     fun plusTard(c: Context, id: Int, minutes: Int = 10) {
+        SonnerieRappel.arreter(c, id)
         runCatching { NotificationManagerCompat.from(c).cancel(BASE_NOTIF + id) }
         val r = liste(c).firstOrNull { it.id == id } ?: return
         val at = System.currentTimeMillis() + minutes * 60_000L

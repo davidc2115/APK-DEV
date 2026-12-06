@@ -40,6 +40,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Anti-vol : l'alarme sonne même en mode « Ne pas déranger » (accès accordé par l'utilisateur) et vibre -->
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
@@ -145,6 +146,10 @@
         <receiver android:name=".device.AdbPairReceiver" android:exported="false" />
         <receiver android:name=".service.CarReplyReceiver" android:exported="false" />
         <receiver android:name=".device.RappelReceiver" android:exported="false" />
+        <!-- Rappel qui sonne comme une alarme : sonnerie en boucle (service au premier plan) et écran plein au-dessus du verrouillage. -->
+        <service android:name=".device.SonnerieRappel" android:exported="false" android:foregroundServiceType="mediaPlayback" />
+        <activity android:name=".device.RappelAlarmeActivity" android:exported="false" android:excludeFromRecents="true"
+            android:launchMode="singleTask" android:showWhenLocked="true" android:turnScreenOn="true" android:taskAffinity=".rappel" />
         <!-- Anti-vol : commandes SMS « JARVIS <code> VOL », suivi de position, administrateur de l'appareil -->
         <receiver android:name=".securite.AntiVolSmsReceiver" android:exported="true" android:permission="android.permission.BROADCAST_SMS">
             <intent-filter android:priority="999">

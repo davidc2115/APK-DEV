@@ -155,7 +155,7 @@ fun SettingsScreen(app: JarvisApp, onAsk: (String) -> Unit = {}) {
         VoletReglages("general", "batterie", "Mode de fonctionnement Jarvis", "performance equilibré équilibre economie energie cpu processeur ram ressources vitesse") {
             PerformancePanel(app)
         },
-        VoletReglages("general", "rappels", "Sonnerie des rappels", "rappel sonnerie tonalite notification choisir tester vibration") {
+        VoletReglages("general", "rappels", "Sonnerie des rappels", "rappel sonnerie tonalite notification choisir tester vibration alarme reveil") {
             var actualisationSonnerie by remember { mutableIntStateOf(0) }
             val choisirSonnerie = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { resultat ->
                 if (resultat.resultCode == android.app.Activity.RESULT_OK) {
@@ -165,16 +165,27 @@ fun SettingsScreen(app: JarvisApp, onAsk: (String) -> Unit = {}) {
                 }
             }
             HudPanel(Modifier.fillMaxWidth(), title = "⏰ Sonnerie des rappels") {
+                val alarme = remember(actualisationSonnerie) { fr.dd.jarvis.device.Rappels.commeAlarme(ctx) }
+                HudChip(if (alarme) "⏰ Sonner comme une alarme : oui" else "⏰ Sonner comme une alarme : non", alarme) {
+                    fr.dd.jarvis.device.Rappels.definirCommeAlarme(ctx, !alarme); actualisationSonnerie++
+                }
+                Text(if (alarme) "Le rappel sonne en boucle comme le réveil (volume des alarmes, même en vibreur ou silencieux), écran plein au-dessus du verrouillage, " +
+                    "jusqu'à « Fait » ou « Dans 10 min » — 3 minutes au plus. Pendant un rendez-vous mis en silence par JARVIS, il reste une simple notification."
+                    else "Le rappel arrive en notification et suit le mode du téléphone (sonnerie, vibreur ou silencieux).", color = HudDim, fontSize = 11.sp)
+                if (alarme && !fr.dd.jarvis.device.SonnerieRappel.ecranPleinAutorise(ctx)) HudButton("Autoriser l'écran plein (Android)") {
+                    runCatching { ctx.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:" + ctx.packageName))) }
+                        .onFailure { runCatching { ctx.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, ctx.packageName)) } }
+                }
                 val sonnerieAffichee = remember(actualisationSonnerie) { fr.dd.jarvis.device.Rappels.nomSonnerie(ctx) }
                 Text("Sonnerie actuelle : " + sonnerieAffichee, color = HudText, fontSize = 12.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     HudButton("Choisir une sonnerie", filled = true) {
                         val intent = Intent(android.media.RingtoneManager.ACTION_RINGTONE_PICKER).apply {
-                            putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_TYPE, android.media.RingtoneManager.TYPE_NOTIFICATION)
+                            val type = if (fr.dd.jarvis.device.Rappels.commeAlarme(ctx)) android.media.RingtoneManager.TYPE_ALARM else android.media.RingtoneManager.TYPE_NOTIFICATION
+                            putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_TYPE, type)
                             putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_TITLE, "Sonnerie des rappels JARVIS")
                             putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
-                            putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_DEFAULT_URI,
-                                android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION))
+                            putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_DEFAULT_URI, android.media.RingtoneManager.getDefaultUri(type))
                             putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
                             putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, fr.dd.jarvis.device.Rappels.sonnerieUri(ctx))
                         }
