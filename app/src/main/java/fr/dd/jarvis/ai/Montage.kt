@@ -1319,7 +1319,8 @@ object Montage {
             // Plan EN VOL dans un lieu au sol (« le traîneau pique du nez » au-dessus de l'atelier) : pas de décor au sol imposé,
             // sinon les personnages restent posés par terre alors qu'ils volent.
             val auSolImpose = !aerien && Histoire.planEnVol(sc, p)
-            val decor = when { refs.size >= 4 || auSolImpose -> Histoire.Decor.AUCUN; vide != null -> Histoire.Decor.VIDE; precedent != null -> Histoire.Decor.PLAN_PRECEDENT; else -> Histoire.Decor.AUCUN }
+            // Gros plan : pas de plaque de décor (elle imposait le cadrage large du lieu) ; le lieu reste décrit, flou derrière le visage.
+            val decor = when { refs.size >= 4 || auSolImpose || Histoire.grosPlan(p) -> Histoire.Decor.AUCUN; vide != null -> Histoire.Decor.VIDE; precedent != null -> Histoire.Decor.PLAN_PRECEDENT; else -> Histoire.Decor.AUCUN }
             when (decor) { Histoire.Decor.VIDE -> refs += vide!!; Histoire.Decor.PLAN_PRECEDENT -> refs += precedent!!; Histoire.Decor.AUCUN -> {} }
             val prompt = sansPersonnagesProteges(Histoire.prompt(sc, p, dessin, vertical, decor, figurantsAvecReference = fiches.keys, nomsReferences = nomsRefs))
             suspend fun dessiner(pr: String): File = ImageGen.generate(app, pr, "flux-2-klein-4b", w, h, huggingFace = refs.isEmpty(), references = refs,
@@ -1363,7 +1364,7 @@ object Montage {
                 }
             }
             if (f == null) f = parLieu[p.lieu] ?: out.lastOrNull { it != null } ?: presents.firstNotNullOfOrNull { pr -> File(pr.image).takeIf { it.isFile } }
-            if (f != null) parLieu[p.lieu] = f
+            if (f != null && !Histoire.grosPlan(p)) parLieu[p.lieu] = f   // un gros plan (fond flou) ne sert pas de décor aux plans suivants
             out += f
         }
         if (ratees > 0) echecs += "$ratees plan${if (ratees > 1) "s" else ""} où un personnage reste peu ressemblant malgré un second essai"

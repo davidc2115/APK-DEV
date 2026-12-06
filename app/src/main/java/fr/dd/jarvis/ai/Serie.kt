@@ -237,6 +237,7 @@ RÈGLES
 - ${if (numero == 1) "Ouverture : une accroche forte dès la première réplique, qui pose les personnages et l'enjeu." else "Commence en reprenant EXACTEMENT là où le cliffhanger précédent s'est arrêté."}
 - ${if (finale) "FINAL : résous TOUTES les intrigues ouvertes, une révélation ou un retournement puis une vraie fin, claire et satisfaisante (pas de cliffhanger)." else "Un rebondissement au milieu, et termine sur un CLIFFHANGER (révélation, menace, question brûlante) qui donne envie de voir la suite."}
 - Uniquement les personnages de la bible ; un figurant sans nom (serveur, passant) seulement s'il est indispensable, et il parle peu.
+- Construction de micro-drama (ce qui fait les vues des fruit stories) : on entre EN PLEINE SITUATION (accusation, découverte, arrivée fracassante), puis un déni ou un mensonge qui aggrave tout, une preuve ou une RÉVÉLATION, et la chute. Change de lieu au moins une fois. Indique les réactions fortes en gros plan : « [villa-salon, gros plan] Nom fond en larmes. »
 - Format du « texte » : une ligne par réplique « Nom (ton) : « réplique » », et les actions entre crochets sur leur propre ligne avec le lieu : « [villa-salon] Nom entre en claquant la porte. »
 - Tout public : pas de nudité, pas de contenu sexuel, pas de violence graphique.
 

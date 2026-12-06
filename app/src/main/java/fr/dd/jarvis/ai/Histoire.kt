@@ -88,7 +88,25 @@ object Histoire {
     }
 
     const val NARRATEUR = "narrateur"
-    private const val STYLE_DEFAUT = "3D animated feature film style, expressive characters, soft cinematic lighting, rich colours, highly detailed"
+    private const val STYLE_DEFAUT = "high-end 3D animated feature film render, expressive faces with big readable eyes, hyper-detailed realistic materials " +
+        "and textures, cinematic lighting with rim light, shallow depth of field, rich saturated colours, emotional dramatic mood"
+
+    /**
+     * Rendu des micro-dramas « fruit story » qui marchent (Pixar / DreamWorks, matières réelles, lumière de cinéma), ajouté à
+     * CHAQUE plan quel que soit le style du film ou de la série : images moins plastiques et moins sombres.
+     */
+    internal const val QUALITE = "High-end 3D animated feature film still (Pixar / DreamWorks quality): hyper-detailed, physically based realistic " +
+        "materials and textures, subsurface scattering, glossy highlights; cinematic lighting with a soft key light on the faces, rim light and " +
+        "volumetric light; rich saturated colours, deep blacks, glowing highlights; subtle film grain. Non-human characters show the real texture " +
+        "of what they are made of (fruit skin and seeds, crystal facets, glass, metal…) on their face and body. "
+
+    /** Gros plan (visage, réaction) : cadré serré, dessiné sans la plaque du décor, qui imposait le plan large du lieu. */
+    internal fun grosPlan(p: Plan): Boolean =
+        Regex("(?i)\\b(extreme close|close-up|closeup|close up|gros plan|tight shot|face shot|portrait shot)").containsMatchIn(p.visuel)
+
+    /** Émotion qui mérite des larmes à l'image (« en larmes », « triste », « bouleversé »…). */
+    internal fun emu(p: Plan): Boolean =
+        Regex("(?i)(larme|pleur|sanglot|triste|bris[ée]|d[ée]sesp[ée]r|boulevers|[ée]mu|tears|crying|sob)").containsMatchIn("${p.ton} ${p.visuel}")
 
     /**
      * Ta phrase demande-t-elle une HISTOIRE (scènes, dialogues entre personnages) plutôt qu'une vidéo classique ?
@@ -124,6 +142,7 @@ RÈGLES
 - Une seule voix par plan : « parle » = le nom de celui qui parle, « replique » = ce qu'il dit, en français oral et naturel, 3 à 12 mots, avec de l'émotion (une réplique plus longue = DEUX plans qui se suivent : la première moitié, puis la suite dans un autre cadrage). Pas de narration descriptive ; « parle »: "$NARRATEUR" seulement si c'est indispensable.
 - Les personnages parlent presque tout le temps : au plus un plan sur cinq sans parole (« parle »: "", « replique »: ""), et il dure 2 s au plus. Une action longue (examiner la terre, marcher…) est COMMENTÉE par celui qui la fait (« Regarde ce que j'ai trouvé ! »). « action »: true quand quelque chose bouge vraiment (courir, tomber, voler, manger…).
 - Découpage de VRAI film : alterne plans larges (action, les deux personnages), plans moyens et champ / contrechamp pendant un dialogue (celui qui parle cadré en plan rapproché, l'autre de dos ou de profil au bord de l'image, ou absent).
+- Rythme de micro-drama TikTok (fruit story) : on entre EN PLEINE SITUATION (accusation, découverte, arrivée fracassante), puis déni ou mensonge qui aggrave tout, preuve ou RÉVÉLATION, et chute ou cliffhanger. Au moins un plan sur trois est un GROS PLAN (« close-up » dans le visuel) sur une réaction forte : choc, larmes, colère, sourire en coin ; varie les angles (plongée, contre-plongée, par-dessus l'épaule). Si l'histoire le permet, au moins 2 lieux pour 30 s ou plus.
 - « visuel » EN ANGLAIS : qui est dans le plan (par son nom), ce qu'il fait, son expression, le cadrage (close-up, medium shot, wide shot), l'angle et un mouvement visible (gestes, marche, vent dans les cheveux…). Chaque personnage n'apparaît qu'UNE fois dans l'image. Celui qui parle est tourné vers la caméra ou de trois quarts, visage bien visible et grand, BOUCHE FERMÉE (sa bouche est animée ensuite). Jamais de texte dans l'image.
 - « personnages » : les personnages ENREGISTRÉS visibles dans le plan.
 - « lieu » : identifiant court ; tous les plans d'un même lieu ont le même identifiant (même décor). Décris chaque lieu une seule fois dans « lieux », en anglais (décor, époque, lumière, couleurs).
@@ -319,7 +338,9 @@ Réponds UNIQUEMENT par ce JSON :
         if (p.animation.isNotBlank()) return "Animate this exact image: ${p.animation.trimEnd('.')}. ${if (jeu.startsWith("Lively")) "" else jeu}" +
             "Scene: ${p.visuel.trimEnd('.')}. Smooth, natural, clearly visible body and face movements; keep exactly the same characters, faces, " +
             "clothes, colours, style and decor; no text."
-        return "Animate this exact image: $jeu${p.visuel}. Keep exactly the same characters, faces, colours, style and decor; subtle camera movement; no text."
+        // Gros plan : lente avancée dramatique sur le visage (le geste de caméra des micro-dramas), larmes qui coulent si émotion.
+        val camera = if (grosPlan(p)) "slow dramatic push-in on the face" + (if (emu(p)) ", tears rolling down the cheeks, trembling lips" else "") else "subtle camera movement"
+        return "Animate this exact image: $jeu${p.visuel}. Keep exactly the same characters, faces, colours, style and decor; $camera; no text."
     }
 
     /** Référence de décor d'un plan : aucune, le décor VIDE du lieu (dessiné une fois), ou un plan précédent du même lieu. */
@@ -342,7 +363,7 @@ Réponds UNIQUEMENT par ce JSON :
             if (aCorriger.isNotEmpty()) append("IMPORTANT: ${aCorriger.joinToString(" and ")} must look EXACTLY like ${if (aCorriger.size > 1) "their reference images" else "the reference image"} " +
                 "(same face, same hairstyle, same skin colour and material, same outfit and accessories) — only the pose and expression change. ")
             if (strict && noms.isNotEmpty()) append("IMPORTANT: each character appears ONLY ONCE in the picture — no duplicate, no clone, no twin, no second copy in the background. ")
-            append("Frame of an animated short film. ${sc.style}. ")
+            append("Frame of an animated short film. ${sc.style}. ").append(QUALITE)
             sc.lieux[p.lieu]?.takeIf { it.isNotBlank() }?.let { append("Place: $it. ") }
             append(Personnages.decrire(p.visuel, presents)).append(". ")
             if (planEnVol(sc, p)) append(EN_VOL)
@@ -359,6 +380,8 @@ Réponds UNIQUEMENT par ce JSON :
             figurants.forEach { (n, desc) -> if (desc.isNotBlank()) append("$n: $desc. ") }
             if (noms.isNotEmpty()) append(effectif(noms))
             if (p.parle.isNotBlank() && p.parle != Histoire.NARRATEUR) append("${p.parle} is speaking: face large and clearly visible, mouth CLOSED. ")
+            if (grosPlan(p)) append("Close-up: the face fills a large part of the frame, extremely detailed eyes and skin texture" +
+                (if (emu(p)) ", glistening tears on the cheeks" else "") + "; background softly out of focus (bokeh). ")
             append(if (vertical) "Vertical 9:16 composition. " else "Horizontal 16:9 composition. ")
             append("Characters fully integrated in the scene (same lighting, shadows and perspective, natural relative sizes). No text, no letters, no subtitles.")
         }

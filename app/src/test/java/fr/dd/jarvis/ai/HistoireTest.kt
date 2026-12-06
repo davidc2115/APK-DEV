@@ -74,6 +74,26 @@ class HistoireTest {
         assertTrue(pr, pr.startsWith("IMPORTANT: Vercingérix must look EXACTLY like the reference image (same face, same hairstyle"))
     }
 
+    @Test fun renduMicroDrama() {
+        val sc = Histoire.lire(reponse, persos)!!
+        val large = sc.plans[1].copy(visuel = "Wide shot of the village, Vercingérix waves", ton = "joyeux")
+        val gros = large.copy(visuel = "Extreme close-up of Vercingérix, shocked", ton = "bouleversé, en larmes")
+        assertFalse(Histoire.grosPlan(large.copy(visuel = "Wide shot of the village")))
+        assertTrue(Histoire.grosPlan(gros))
+        assertTrue(Histoire.emu(gros))
+        // Chaque plan reçoit le rendu de cinéma (matières réelles, lumière sur les visages), quel que soit le style.
+        val pl = Histoire.prompt(sc, large, persos, vertical = true, decor = Histoire.Decor.VIDE)
+        assertTrue(pl, pl.contains("Pixar / DreamWorks quality") && pl.contains("real texture of what they are made of"))
+        assertFalse(pl, pl.contains("bokeh"))
+        val pg = Histoire.prompt(sc, gros, persos, vertical = true, decor = Histoire.Decor.AUCUN)
+        assertTrue(pg, pg.contains("Close-up: the face fills") && pg.contains("glistening tears") && pg.contains("bokeh"))
+        // Animation : lente avancée sur le visage et larmes en gros plan ; mouvement discret sinon.
+        assertTrue(Histoire.promptAnimation(gros).contains("slow dramatic push-in on the face, tears rolling down"))
+        assertTrue(Histoire.promptAnimation(large.copy(visuel = "Wide shot of the village", ton = "")).contains("subtle camera movement"))
+        // Le scénariste reçoit la formule du micro-drama.
+        assertTrue(Histoire.consigne(persos, 40).contains("EN PLEINE SITUATION"))
+    }
+
     @Test fun dureesEtPrompts() {
         val sc = Histoire.lire(reponse, persos)!!
         // Réplique de 2,4 s : le plan dure toute la réplique + une respiration.
