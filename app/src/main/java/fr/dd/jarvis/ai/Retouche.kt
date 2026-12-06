@@ -36,10 +36,13 @@ import kotlin.math.roundToLong
  * RETOUCHE : TA vidéo recréée presque à l'identique, avec seulement les changements demandés (barbe retirée, autre
  * tenue, une robe pour une femme…) — mêmes mouvements, même cadrage, même son.
  *
- * La vidéo est découpée en morceaux de 3,7 s (89 images à 24 i/s, la longueur que le modèle rend à l'image près), chacun
- * retouché par JoyAI Video Edit (Space Hugging Face, ~40 s de GPU par morceau) avec la même consigne et la même graine ;
- * dès le 2e morceau, une image retouchée du 1er sert de référence (la robe, la tenue restent les mêmes d'un morceau à
- * l'autre). Les morceaux sont recollés sur le téléphone et le son d'origine est remis tel quel.
+ * La vidéo est coupée à chaque CHANGEMENT DE PLAN, puis en morceaux de 3,7 s au plus (89 images à 24 i/s), chacun
+ * retouché par JoyAI Video Edit (Space Hugging Face, ~40 s de GPU par morceau) avec la même consigne et la même graine.
+ * Les plans sans personnage (écran de fin, objets seuls) restent d'origine. Pour que les personnages restent LES MÊMES
+ * d'un plan à l'autre : le morceau où les visages se voient le mieux est retouché d'abord (l'« ancre ») ; une de ses
+ * images sert ensuite de référence à tous les plans, et l'apparence de ses personnages (lue par la vision) est ajoutée à
+ * la consigne ; dans un même plan, la fin du morceau précédent sert de référence au suivant. Les morceaux sont recollés
+ * sur le téléphone et le son d'origine est remis tel quel.
  */
 object Retouche {
     private const val JOYAI = "https://hugging-apps-jdopensource-joyai-video-edit.hf.space"
@@ -57,8 +60,109 @@ object Retouche {
 
     // ------------------------------------------------------------------ logique pure
 
-    /** Morceau de la vidéo : [debutMs, finMs[ retouché, envoyé jusqu'à [envoiMs] (marge pour avoir les 89 images). */
-    internal data class Morceau(val debutMs: Long, val finMs: Long, val envoiMs: Long) { val dureeMs get() = finMs - debutMs }
+    /**
+     * Morceau de la vidéo : [debutMs, finMs[ retouché, envoyé jusqu'à [envoiMs] (marge pour avoir toutes les images), dans
+     * le plan [scene] ; [garder] : laissé d'origine (plan sans personnage, ou trop court pour le modèle).
+     */
+    internal data class Morceau(val debutMs: Long, val finMs: Long, val envoiMs: Long, val scene: Int = 0, val garder: Boolean = false) {
+        val dureeMs get() = finMs - debutMs
+    }
+
+    /** Images à faire rendre au modèle pour couvrir [dureeMs] : il travaille par paquets de 8 (1 + 8k images, 89 au plus). */
+    internal fun imagesEnvoyees(dureeMs: Long): Int {
+        val voulues = Math.round(dureeMs * 24 / 1000.0).toInt().coerceAtLeast(1)
+        return (1 + 8 * ceil((voulues - 1) / 8.0).toInt()).coerceAtMost(89)
+    }
+
+    /**
+     * Découpage PLAN PAR PLAN : la vidéo est coupée à chaque changement de plan [coupes] (ms), puis chaque plan en morceaux
+     * égaux de 3,7 s au plus. Un morceau ne mélange donc jamais deux plans (le modèle retouchait sinon le 2e plan avec ce
+     * qu'il avait compris du 1er). Moins d'une demi-seconde : laissé d'origine.
+     */
+    internal fun decouperScenes(dureeMs: Long, coupes: List<Long>): List<Morceau> {
+        val total = min(dureeMs, MAX_MS)
+        // Un plan de moins de 0,6 s est rattaché au précédent (sinon un éclair d'image non retouchée).
+        val bornes = mutableListOf(0L)
+        for (c in coupes.filter { it in 600L..total - 600L }.sorted()) if (c - bornes.last() >= 600) bornes += c
+        bornes += total
+        val out = mutableListOf<Morceau>()
+        for ((s, ab) in bornes.zipWithNext().withIndex()) {
+            val (a, b) = ab
+            val n = ceil((b - a) / MORCEAU_MS).toInt().coerceAtLeast(1)
+            val pas = (b - a).toDouble() / n
+            for (k in 0 until n) {
+                val d = a + (k * pas).roundToLong()
+                val f = if (k == n - 1) b else a + ((k + 1) * pas).roundToLong()
+                val envoi = min(d + imagesEnvoyees(f - d) * 1000L / 24 + 40, dureeMs)
+                out += Morceau(d, f, envoi, s, garder = f - d < 500)
+            }
+        }
+        return out
+    }
+
+    /**
+     * Écart entre deux vignettes (pixels ARGB) : histogramme des couleurs (4×4×4) et luminosité point à point, de 0
+     * (identiques) à 1. Un mouvement de caméra reste bas ; un changement de plan dépasse [SEUIL_COUPE].
+     */
+    internal fun ecart(a: IntArray, b: IntArray): Double {
+        val n = min(a.size, b.size)
+        if (n == 0) return 0.0
+        val ha = DoubleArray(64); val hb = DoubleArray(64)
+        var diff = 0.0
+        for (i in 0 until n) {
+            val p = a[i]; val q = b[i]
+            ha[((p shr 22 and 3) shl 4) or ((p shr 14 and 3) shl 2) or (p shr 6 and 3)] += 1.0
+            hb[((q shr 22 and 3) shl 4) or ((q shr 14 and 3) shl 2) or (q shr 6 and 3)] += 1.0
+            val la = (p shr 16 and 255) * 0.299 + (p shr 8 and 255) * 0.587 + (p and 255) * 0.114
+            val lb = (q shr 16 and 255) * 0.299 + (q shr 8 and 255) * 0.587 + (q and 255) * 0.114
+            diff += kotlin.math.abs(la - lb)
+        }
+        var l1 = 0.0
+        for (k in 0 until 64) l1 += kotlin.math.abs(ha[k] - hb[k])
+        return 0.5 * (l1 / (2.0 * n)) + 0.5 * (diff / n / 255.0)
+    }
+
+    /** Réglé sur un dessin animé aux couleurs proches d'un plan à l'autre : mouvements ≤ 0,14, coupes ≥ 0,15. */
+    internal const val SEUIL_COUPE = 0.145
+
+    /**
+     * Changements de plan d'après des vignettes prises aux instants [temps] : instant de la 1re vignette du nouveau plan.
+     * Deux sauts à 0,4 s ou moins (transition, mouvement brusque juste après la coupe) n'en font qu'un : le plus fort.
+     */
+    internal fun coupes(temps: List<Long>, vignettes: List<IntArray>, seuil: Double = SEUIL_COUPE): List<Long> {
+        val out = mutableListOf<Pair<Long, Double>>()
+        for (i in 1 until min(temps.size, vignettes.size)) {
+            val e = ecart(vignettes[i - 1], vignettes[i])
+            if (e <= seuil) continue
+            val dernier = out.lastOrNull()
+            if (dernier != null && temps[i] - dernier.first <= 400) { if (e > dernier.second) out[out.size - 1] = temps[i] to e }
+            else out += temps[i] to e
+        }
+        return out.map { it.first }
+    }
+
+    /** Réponse de la vision sur une image de plan : (personnage visible, visages de 0 à 10) ; personnage par défaut. */
+    internal fun lirePlan(reponse: String?): Pair<Boolean, Int> {
+        val r = fr.dd.jarvis.societe.core.normaliser(reponse.orEmpty())
+        val personnes = !Regex("\\bpersonnes?\\s*=?\\s*non\\b").containsMatchIn(r)
+        val visages = Regex("\\bvisages?\\s*=?\\s*(\\d{1,2})").find(r)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(0, 10) ?: 5
+        return personnes to if (personnes) visages else 0
+    }
+
+    /** Morceau retouché en premier (l'« ancre ») : celui du plan où les visages se voient le mieux ; ses personnages servent ensuite partout. */
+    internal fun ancre(morceaux: List<Morceau>, visages: Map<Int, Int>): Int? {
+        val candidats = morceaux.withIndex().filter { !it.value.garder }
+        if (candidats.isEmpty()) return null
+        val meilleur = candidats.maxOf { visages[it.value.scene] ?: 0 }
+        val duPlan = candidats.filter { (visages[it.value.scene] ?: 0) == meilleur }
+        // Le morceau le plus long du meilleur plan (le plus d'images de ces visages).
+        return duPlan.maxByOrNull { it.value.dureeMs }?.index
+    }
+
+    /** Consigne d'un morceau : celle de la demande, plus l'apparence des personnages lue sur l'ancre retouchée. */
+    internal fun consigneAvecApparence(consigne: String, apparence: String?): String =
+        if (apparence.isNullOrBlank()) consigne
+        else "$consigne The main characters must look exactly the same in every shot: ${apparence.trim().trimEnd('.')}."
 
     /** Découpage en morceaux de 3,7 s (le dernier plus court ; moins d'une demi-seconde : laissé de côté). */
     internal fun decouper(dureeMs: Long): List<Morceau> {
@@ -207,7 +311,6 @@ Si la demande déshabille quelqu'un, le rend sexuel, le fait ressembler à une p
             if (refus != null) return "❌ Je ne fais pas cette retouche : $refus"
             consigne = c ?: throw IllegalStateException("l'agent IA n'a pas pu préparer la consigne (réessaie dans un instant)")
             graine = (System.currentTimeMillis() % 2_000_000_000L).toInt()
-            File(dossier, "etat.json").writeText(JSONObject().put("source", source.name).put("consigne", consigne).put("graine", graine).put("demande", demande).toString())
         } else {
             source = File(dossier, reprise.optString("source"))
             if (!source.isFile) throw IllegalStateException("la vidéo de la dernière retouche n'est plus là : renvoie-la")
@@ -215,53 +318,106 @@ Si la demande déshabille quelqu'un, le rend sexuel, le fait ressembler à une p
         }
         val inf = withContext(Dispatchers.IO) { infos(source) }
         if (inf.dureeMs < 600) throw IllegalStateException("vidéo illisible ou trop courte")
-        val morceaux = decouper(inf.dureeMs)
+        val etatFichier = File(dossier, "etat.json")
+        val etat = reprise ?: JSONObject().put("source", source.name).put("consigne", consigne).put("graine", graine).put("demande", demande)
+
+        // 1. Plans : changements de plan repérés, puis, pour chaque plan, y a-t-il un personnage et ses visages se voient-ils ?
+        val morceaux: List<Morceau>
+        if (reprise != null && !etat.has("morceaux")) {
+            // Retouche commencée avec l'ancien découpage fixe : on le garde, pour réutiliser les morceaux déjà faits.
+            morceaux = decouper(inf.dureeMs)
+        } else if (etat.has("morceaux")) {
+            val a = etat.getJSONArray("morceaux")
+            morceaux = (0 until a.length()).map { k -> a.getJSONArray(k).let { m -> Morceau(m.getLong(0), m.getLong(1), m.getLong(2), m.getInt(3), m.getBoolean(4)) } }
+        } else {
+            progres("🔎 Repérage des changements de plan…")
+            val coupes = withContext(Dispatchers.IO) { runCatching { reperer(source, min(inf.dureeMs, MAX_MS)) }.getOrDefault(emptyList()) }
+            val bruts = decouperScenes(inf.dureeMs, coupes)
+            val nbScenes = (bruts.maxOfOrNull { it.scene } ?: 0) + 1
+            val visages = HashMap<Int, Int>()
+            val sansPersonne = HashSet<Int>()
+            if (app.store.geminiKeys.any { it.isNotBlank() }) for (s in 0 until nbScenes) {
+                kotlinx.coroutines.yield()
+                progres("🔎 Plan ${s + 1}/$nbScenes : qui est à l'écran ?")
+                val dansLePlan = bruts.filter { it.scene == s }
+                val milieu = (dansLePlan.first().debutMs + dansLePlan.last().finMs) / 2
+                val img = withContext(Dispatchers.IO) { imageA(source, milieu, 512) } ?: continue
+                val (personnes, v) = lirePlan(runCatching { app.llm.gemini.analyserImage(img, "image/jpeg", QUESTION_PLAN) }.getOrNull())
+                if (!personnes) sansPersonne += s else visages[s] = v
+            }
+            morceaux = bruts.map { if (it.scene in sansPersonne) it.copy(garder = true) else it }
+            etat.put("morceaux", org.json.JSONArray().apply { morceaux.forEach { m -> put(org.json.JSONArray().put(m.debutMs).put(m.finMs).put(m.envoiMs).put(m.scene).put(m.garder)) } })
+            ancre(morceaux, visages)?.let { etat.put("ancre", it) }
+            etatFichier.writeText(etat.toString())
+        }
+        val aRetoucher = morceaux.indices.filter { !morceaux[it].garder }
+        if (aRetoucher.isEmpty()) throw IllegalStateException("aucun personnage repéré dans la vidéo : rien à retoucher")
+
+        // 2. Retouche : l'ANCRE d'abord (le plan où les visages se voient le mieux) ; ses personnages retouchés deviennent la
+        // référence de tous les autres plans, avec leur apparence écrite dans la consigne. Dans un même plan, la dernière
+        // image retouchée sert de référence au morceau suivant (continuité).
         val (wEnvoi, hEnvoi) = dimensions(inf.largeur, inf.hauteur, 1280)
-        val reference = File(dossier, "reference.jpg")
+        val refGlobale = File(dossier, "reference.jpg")
+        val ancre = etat.optInt("ancre", aRetoucher.first())
+        val ordre = listOf(ancre) + aRetoucher.filter { it != ancre }
         val raisons = mutableListOf<String>()
         var quotaEpuise = false
-        for ((i, m) in morceaux.withIndex()) {
+        for ((rang, i) in ordre.withIndex()) {
             kotlinx.coroutines.yield()   // annulation de la retouche
+            val m = morceaux[i]
             val retouche = File(dossier, "retouche_$i.mp4")
             if (retouche.isFile && retouche.length() > 10_000) continue   // déjà fait (reprise)
             if (quotaEpuise) continue
-            progres("🎨 Retouche du morceau ${i + 1}/${morceaux.size} (JoyAI, Hugging Face)…")
+            val etiquette = "🎨 Retouche du morceau ${rang + 1}/${ordre.size}" + if (i == ancre) " (personnages de référence)" else ""
+            progres("$etiquette (JoyAI, Hugging Face)…")
             val brut = File(dossier, "morceau_$i.mp4")
-            if (!brut.isFile) exporter(app, Composition.Builder(listOf(EditedMediaItemSequence(listOf(
-                EditedMediaItem.Builder(MediaItem.Builder().setUri(Uri.fromFile(source)).setClippingConfiguration(
-                    MediaItem.ClippingConfiguration.Builder().setStartPositionMs(m.debutMs).setEndPositionMs(m.envoiMs).build()).build())
-                    .setRemoveAudio(true).setEffects(Effects(emptyList(), listOf(Presentation.createForWidthAndHeight(wEnvoi, hEnvoi, Presentation.LAYOUT_SCALE_TO_FIT)))).build()
-            )))).build(), brut, 6_000_000)
+            if (!brut.isFile) exporterMorceau(app, source, m, brut, wEnvoi, hEnvoi)
+            // Référence : la fin du morceau précédent du MÊME plan s'il est fait, sinon les personnages de l'ancre.
+            val refPlan = File(dossier, "ref_plan_${m.scene}.jpg")
+            val reference = refPlan.takeIf { it.isFile } ?: refGlobale.takeIf { it.isFile }
+            val c = consigneAvecApparence(consigne, etat.optString("apparence").takeIf { it.isNotBlank() })
             val essai = runCatching {
                 withContext(Dispatchers.IO) {
-                    HfJetons.avec(app) { tok -> retoucher(tok, brut, consigne, m.dureeMs / 1000.0, graine, reference.takeIf { it.isFile }, retouche) {
-                        progres("🎨 Retouche du morceau ${i + 1}/${morceaux.size} : $it")
-                    } }
+                    HfJetons.avec(app) { tok -> retoucher(tok, brut, c, imagesEnvoyees(m.dureeMs) / 24.0, graine, reference, retouche) { progres("$etiquette : $it") } }
                 }
             }
             essai.exceptionOrNull()?.let { e ->
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 if (e is ApiException && e.code == 429) quotaEpuise = true
-                raisons += "morceau ${i + 1} : ${e.message?.take(160)}"
+                raisons += "morceau ${rang + 1} : ${e.message?.take(160)}"
             }
-            // Image retouchée du 1er morceau : référence des suivants (même tenue, même robe partout).
-            if (!reference.isFile && retouche.isFile) withContext(Dispatchers.IO) { imageAuMilieu(retouche, reference) }
+            if (!retouche.isFile) continue
+            withContext(Dispatchers.IO) { imageA(retouche, Long.MAX_VALUE, 832)?.let { refPlan.writeBytes(it) } }
+            if (!refGlobale.isFile) {
+                // Ancre faite : ses personnages retouchés deviennent la référence, et leur apparence est décrite une fois pour toutes.
+                withContext(Dispatchers.IO) { imageA(retouche, -1, 832)?.let { refGlobale.writeBytes(it) } }
+                if (refGlobale.isFile && app.store.geminiKeys.any { it.isNotBlank() }) {
+                    progres("🔎 Apparence des personnages retouchés…")
+                    runCatching { app.llm.gemini.analyserImage(refGlobale.readBytes(), "image/jpeg", QUESTION_APPARENCE) }.getOrNull()
+                        ?.replace(Regex("\\s+"), " ")?.trim()?.trim('"')?.take(320)?.takeIf { it.length > 15 }
+                        ?.let { etat.put("apparence", it) }
+                }
+            }
+            etatFichier.writeText(etat.toString())
         }
-        val faits = morceaux.indices.count { File(dossier, "retouche_$it.mp4").let { f -> f.isFile && f.length() > 10_000 } }
+        val faits = aRetoucher.count { File(dossier, "retouche_$it.mp4").let { f -> f.isFile && f.length() > 10_000 } }
         if (faits == 0) throw IllegalStateException(raisons.firstOrNull() ?: "aucun morceau n'a pu être retouché")
-        if (quotaEpuise && faits < morceaux.size)
-            return "⏸️ Retouche arrêtée à $faits morceau${if (faits > 1) "x" else ""} sur ${morceaux.size} : quota GPU gratuit épuisé sur tes comptes Hugging Face " +
+        if (quotaEpuise && faits < aRetoucher.size)
+            return "⏸️ Retouche arrêtée à $faits morceau${if (faits > 1) "x" else ""} sur ${aRetoucher.size} : quota GPU gratuit épuisé sur tes comptes Hugging Face " +
                 "(${raisons.lastOrNull()?.substringAfter(" : ")?.take(140)}).\nDis « reprends la retouche » quand le quota sera revenu : je continuerai sans refaire ce qui est fait."
-        // Recollage : morceaux retouchés (l'original à la place d'un morceau raté), son d'origine.
+
+        // 3. Recollage : morceaux retouchés (l'original pour un plan sans personnage ou un morceau raté), son d'origine.
         progres("🎞️ Recollage de la vidéo et du son d'origine…")
         val (w, h) = dimensions(inf.largeur, inf.hauteur, 1280)
         val items = mutableListOf<EditedMediaItem>()
         val places = mutableListOf<Pair<Long, Long>>()   // [début, durée] de chaque morceau dans la vidéo d'origine
         var totalMs = 0L
         for ((i, m) in morceaux.withIndex()) {
-            val f = File(dossier, "retouche_$i.mp4").takeIf { it.isFile && it.length() > 10_000 } ?: File(dossier, "morceau_$i.mp4").takeIf { it.isFile } ?: continue
+            val brut = File(dossier, "morceau_$i.mp4")
+            val f = File(dossier, "retouche_$i.mp4").takeIf { it.isFile && it.length() > 10_000 }
+                ?: brut.takeIf { it.isFile } ?: run { exporterMorceau(app, source, m, brut, wEnvoi, hEnvoi); brut.takeIf { it.isFile } } ?: continue
             val d = min(m.dureeMs, withContext(Dispatchers.IO) { runCatching { infos(f).dureeMs }.getOrDefault(m.dureeMs) })
-            if (d < 200) continue
+            if (d < 100) continue
             totalMs += d
             places += m.debutMs to d
             items += EditedMediaItem.Builder(MediaItem.Builder().setUri(Uri.fromFile(f))
@@ -279,13 +435,78 @@ Si la demande déshabille quelqu'un, le rend sexuel, le fait ressembler à une p
         val sortie = File(Montage.dossier(app), nom)
         exporter(app, Composition.Builder(sequences).build(), sortie, 10_000_000)
         ranger(app, sortie)
-        val rates = morceaux.size - faits
+        val rates = aRetoucher.size - faits
+        val gardes = morceaux.count { it.garder }
         if (rates == 0) dossier.listFiles()?.forEach { it.deleteRecursively() }   // tout est fait : place libérée
         return "🎨 Ta vidéo recréée avec le changement demandé (${"%.1f".format(totalMs / 1000.0)} s, son d'origine) :\n\n[▶ Lire la vidéo](jarvis-video-ia:$nom)\n\n" +
             "✏️ Consigne de retouche : « $consigne »" +
+            (etat.optString("apparence").takeIf { it.isNotBlank() }?.let { "\n👥 Personnages gardés identiques d'un plan à l'autre : « $it »" } ?: "") +
+            (if (gardes > 0) "\n🎞️ $gardes morceau${if (gardes > 1) "x" else ""} sans personnage (ou trop court${if (gardes > 1) "s" else ""}) laissé${if (gardes > 1) "s" else ""} tel${if (gardes > 1) "s" else ""} quel${if (gardes > 1) "s" else ""}." else "") +
             (if (inf.dureeMs > MAX_MS) "\n⚠️ Seule la première minute a été retouchée (limite du quota gratuit)." else "") +
-            (if (rates > 0) "\n⚠️ $rates morceau${if (rates > 1) "x" else ""} sur ${morceaux.size} laissé${if (rates > 1) "s" else ""} d'origine (${raisons.firstOrNull()?.take(140)})." else "") +
+            (if (rates > 0) "\n⚠️ $rates morceau${if (rates > 1) "x" else ""} sur ${aRetoucher.size} laissé${if (rates > 1) "s" else ""} d'origine (${raisons.firstOrNull()?.take(140)})." else "") +
             "\n📂 Aussi dans ta galerie (Films › JARVIS)."
+    }
+
+    private const val QUESTION_PLAN = "Image extraite d'une vidéo. Réponds sur UNE ligne, exactement au format : " +
+        "PERSONNES=OUI ou NON ; VISAGES=<0 à 10>. PERSONNES : au moins une personne ou un personnage (humain, dessiné ou animé) est visible. " +
+        "VISAGES : 10 = visages de face, grands et nets ; 0 = aucun visage visible (de dos, trop petit, flou)."
+
+    private const val QUESTION_APPARENCE = "Describe in English the fixed look of each main person visible in this frame, as ONE line, max 55 words, " +
+        "in the form 'the man: ...; the woman: ...': hair (colour, length, style), facial hair, skin tone, clothes and their colours. " +
+        "No pose, no expression, no background, no names. Answer with the line only."
+
+    /** Exporte le morceau [m] de [source] (sans le son), ramené à l'envoi. */
+    private suspend fun exporterMorceau(app: JarvisApp, source: File, m: Morceau, dest: File, w: Int, h: Int) =
+        exporter(app, Composition.Builder(listOf(EditedMediaItemSequence(listOf(
+            EditedMediaItem.Builder(MediaItem.Builder().setUri(Uri.fromFile(source)).setClippingConfiguration(
+                MediaItem.ClippingConfiguration.Builder().setStartPositionMs(m.debutMs).setEndPositionMs(m.envoiMs).build()).build())
+                .setRemoveAudio(true).setEffects(Effects(emptyList(), listOf(Presentation.createForWidthAndHeight(w, h, Presentation.LAYOUT_SCALE_TO_FIT)))).build()
+        )))).build(), dest, 6_000_000)
+
+    /**
+     * Changements de plan de [source] sur ses [dureeMs] premières ms : vignettes toutes les 200 ms, puis, autour de chaque
+     * saut, toutes les 40 ms pour placer la coupe à l'image près.
+     */
+    private fun reperer(source: File, dureeMs: Long): List<Long> {
+        val r = MediaMetadataRetriever()
+        try {
+            r.setDataSource(source.absolutePath)
+            val temps = (0L until dureeMs step 200L).toList()
+            val vignettes = temps.map { vignette(r, it) ?: IntArray(0) }
+            return coupes(temps, vignettes).map { t1 ->
+                val t0 = t1 - 200
+                val fins = (t0..t1 step 40L).toList()
+                val v = fins.map { vignette(r, it) ?: IntArray(0) }
+                (1 until fins.size).maxByOrNull { k -> ecart(v[k - 1], v[k]) }?.let { fins[it] } ?: t1
+            }
+        } finally { runCatching { r.release() } }
+    }
+
+    /** Vignette 32 px de l'image à [ms] (pixels ARGB). */
+    private fun vignette(r: MediaMetadataRetriever, ms: Long): IntArray? {
+        val b = (if (android.os.Build.VERSION.SDK_INT >= 27) r.getScaledFrameAtTime(ms * 1000, MediaMetadataRetriever.OPTION_CLOSEST, 32, 32)
+            else r.getFrameAtTime(ms * 1000, MediaMetadataRetriever.OPTION_CLOSEST)?.let { g ->
+                android.graphics.Bitmap.createScaledBitmap(g, 32, maxOf(1, 32 * g.height / maxOf(1, g.width)), true).also { if (it !== g) g.recycle() }
+            }) ?: return null
+        return IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height); b.recycle() }
+    }
+
+    /** Image de [video] en JPEG ([cote] px au plus) : à [ms], au milieu si -1, la dernière si Long.MAX_VALUE. */
+    private fun imageA(video: File, ms: Long, cote: Int): ByteArray? {
+        val r = MediaMetadataRetriever()
+        try {
+            r.setDataSource(video.absolutePath)
+            val d = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            val t = when (ms) { -1L -> d / 2; Long.MAX_VALUE -> (d - 60).coerceAtLeast(0); else -> ms.coerceIn(0, d) }
+            val b = r.getFrameAtTime(t * 1000, MediaMetadataRetriever.OPTION_CLOSEST) ?: return null
+            val k = cote.toDouble() / maxOf(b.width, b.height)
+            val s = if (k < 1) android.graphics.Bitmap.createScaledBitmap(b, (b.width * k).toInt(), (b.height * k).toInt(), true) else b
+            val o = java.io.ByteArrayOutputStream()
+            s.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, o)
+            if (s !== b) s.recycle()
+            b.recycle()
+            return o.toByteArray()
+        } catch (_: Exception) { return null } finally { runCatching { r.release() } }
     }
 
     /** Un morceau retouché par JoyAI Video Edit (consigne, durée exacte, graine fixe, image de référence éventuelle). */
@@ -302,16 +523,6 @@ Si la demande déshabille quelqu'un, le rend sexuel, le fait ressembler à une p
             ?: Gradio.fichiers(JOYAI, sortie.data).firstOrNull { Regex("(?i)\\.(mp4|webm|mov)(\\?|$)").containsMatchIn(it) }
             ?: throw ApiException(500, "JoyAI n'a rendu aucune vidéo (${Gradio.texte(sortie.data.opt(2)).take(120)})")
         return dest.apply { writeBytes(Gradio.telecharger(url, token)) }
-    }
-
-    private fun imageAuMilieu(video: File, dest: File) {
-        val r = MediaMetadataRetriever()
-        try {
-            r.setDataSource(video.absolutePath)
-            val d = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-            val b = r.getFrameAtTime(d * 1000 / 2, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: return
-            dest.outputStream().use { b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, it) }
-        } catch (_: Exception) {} finally { runCatching { r.release() } }
     }
 
     @OptIn(UnstableApi::class)
