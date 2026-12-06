@@ -1221,12 +1221,12 @@ object Montage {
         val user = buildString {
             append("HISTOIRE DE L'UTILISATEUR (à adapter fidèlement) :\n${d.histoire.take(6000)}\n\n")
             if (d.demande.isNotBlank()) append("SA DEMANDE EXACTE : ${d.demande.take(800)}\n")
-            append("Durée visée : environ ${d.dureeS.coerceIn(20, 120)} s.")
+            append("Durée visée : environ ${d.dureeS.coerceIn(10, 120)} s.")
             if (bible != null) append("\n\nSÉRIE « ${bible.titre} » — « style » imposé, recopie-le tel quel : ${bible.style}\n" +
                 "LIEUX RÉCURRENTS DE LA SÉRIE : écris ces identifiants dans « lieu » (le texte entre crochets les donne) et ne les redécris pas :\n" +
                 bible.lieux.entries.joinToString("\n") { "- ${it.key} : ${it.value}" })
         }
-        val consigne = Histoire.consigne(persos, d.dureeS.coerceIn(20, 120)) + if (d.plansLongs) "\n" + Histoire.REGLES_SCENES_LONGUES else ""
+        val consigne = Histoire.consigne(persos, d.dureeS.coerceIn(10, 120)) + if (d.plansLongs) "\n" + Histoire.REGLES_SCENES_LONGUES else ""
         repeat(2) {
             val r = runCatching { app.llm.agent(consigne, user, temperature = 0.9, maxTokens = 8192) }.getOrDefault("")
             Histoire.lire(sansPersonnagesProteges(r), persos)?.let { lu ->

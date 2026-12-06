@@ -64,6 +64,19 @@ class SerieTest {
         assertEquals(12 to 90, Serie.parametres("30 épisodes de 3 minutes"))
     }
 
+    @Test fun episodesEclairDeDixSecondes() {
+        assertEquals(5 to 10, Serie.parametres("une fruit story en 5 épisodes de 10 secondes"))
+        assertFalse(Serie.scenesLonguesDemandees("5 épisodes de 10 secondes"))           // la durée de l'épisode, pas des scènes
+        assertEquals(10, Serie.parametres("des épisodes de 5 s")?.second)               // 10 s au minimum
+        val b = Serie.lireBible(bibleJson(voix2 = "Kore"), "s1", "idée", 5, 10, false)!!
+        val c = Serie.consigneEpisode(b, 2, false)
+        assertTrue(c, c.contains("ÉPISODE ÉCLAIR d'environ 10 s") && c.contains("2 ou 3 répliques très courtes"))
+        assertFalse(c, c.contains("Change de lieu au moins une fois"))
+        assertTrue(Serie.consigneEpisode(b.copy(scenesLongues = true), 2, false).contains("UNE seule scène continue de 10 s"))
+        assertEquals(2, Histoire.nbPlans(10)); assertEquals(6, Histoire.nbPlans(20)); assertEquals(8, Histoire.nbPlans(30))
+        assertEquals(10, Serie.demandeMontage(b, Serie.Episode(1, "t", "r", "c", "x".repeat(50), false, creeLe = 1)).dureeS)
+    }
+
     @Test fun humanoidesDemandes() {
         val camion = Serie.Membre("Goliath", "humanoïde camion", "Père Noël", "jovial", "an anthropomorphic heavy-duty red semi-truck with a chrome grille and big headlights", "Algenib")
         // Humanoïdes demandés, méta d'un camion sur ses roues : le corps humanoïde passe en tête.

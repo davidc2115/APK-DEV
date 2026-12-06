@@ -128,7 +128,7 @@ object Histoire {
     }
 
     /** Nombre de plans visé pour [dureeS] secondes (un plan toutes les ~3,5 s, de 6 à 20). */
-    fun nbPlans(dureeS: Int) = (dureeS / 3.5).toInt().coerceIn(6, 20)
+    fun nbPlans(dureeS: Int) = (dureeS / 3.5).toInt().coerceIn(if (dureeS < 20) 2 else 6, 20)   // épisode éclair de 10 s : 2 ou 3 plans
 
     /** Voix proposées au scénariste : celles du catalogue de JARVIS, avec leur caractère. */
     private fun catalogueVoix() = VoixNaturelle.PERSONNAGES.joinToString("\n") { "- ${it.voix} : ${it.nom} (${it.groupe.lowercase()})" }

@@ -161,7 +161,7 @@ object Serie {
         val duree = Regex("\\b(\\d{1,3}) ?(s|sec|secondes?|min|minutes?)\\b").find(n)?.let { m ->
             val v = m.groupValues[1].toInt(); if (m.groupValues[2].startsWith("m")) v * 60 else v
         } ?: if (Regex("\\b(une|1) minute( et demie)?\\b").containsMatchIn(n)) (if (n.contains("et demie")) 90 else 60) else null
-        return episodes to duree?.coerceIn(20, 90)
+        return episodes to duree?.coerceIn(10, 90)   // 10 s : épisodes éclair
     }
 
     // ------------------------------------------------------------------ méta-prompts et consignes
@@ -276,11 +276,11 @@ ${b.membres.joinToString("\n") { "- ${it.nom} (${it.espece}) : ${it.role}. ${it.
 Lieux récurrents : ${b.lieux.keys.joinToString(", ").ifBlank { "libres" }}
 
 RÈGLES
-- ${if (b.scenesLongues) "Environ ${b.dureeS} s à l'écran en ${(b.dureeS / 10).coerceIn(3, 9)} SCÈNES CONTINUES d'environ 10 s : chacune dans un seul lieu, une action qui se déroule du début à la fin (entrer, s'approcher, poser un objet, se retourner…) et au plus UNE réplique (jusqu'à 25 mots), en français oral, vivant, plein d'émotion ; la réponse d'un autre personnage est la scène suivante." else "Environ ${b.dureeS} s à l'écran : 8 à ${(b.dureeS / 4).coerceIn(10, 20)} répliques de 3 à 12 mots, en français oral, vivant, plein d'émotion."}
+- ${if (b.dureeS <= 15) "ÉPISODE ÉCLAIR d'environ ${b.dureeS} s : ${if (b.scenesLongues) "UNE seule scène continue de 10 s (une action qui se déroule, au plus une réplique de 25 mots)" else "2 ou 3 répliques très courtes (3 à 8 mots)"}, une seule situation choc dans un seul lieu, et une chute ou un cliffhanger immédiat." else if (b.scenesLongues) "Environ ${b.dureeS} s à l'écran en ${(b.dureeS / 10).coerceIn(3, 9)} SCÈNES CONTINUES d'environ 10 s : chacune dans un seul lieu, une action qui se déroule du début à la fin (entrer, s'approcher, poser un objet, se retourner…) et au plus UNE réplique (jusqu'à 25 mots), en français oral, vivant, plein d'émotion ; la réponse d'un autre personnage est la scène suivante." else "Environ ${b.dureeS} s à l'écran : 8 à ${(b.dureeS / 4).coerceIn(10, 20)} répliques de 3 à 12 mots, en français oral, vivant, plein d'émotion."}
 - ${if (numero == 1) "Ouverture : une accroche forte dès la première réplique, qui pose les personnages et l'enjeu." else "Commence en reprenant EXACTEMENT là où le cliffhanger précédent s'est arrêté."}
 - ${if (finale) "FINAL : résous TOUTES les intrigues ouvertes, une révélation ou un retournement puis une vraie fin, claire et satisfaisante (pas de cliffhanger)." else "Un rebondissement au milieu, et termine sur un CLIFFHANGER (révélation, menace, question brûlante) qui donne envie de voir la suite."}
 - Uniquement les personnages de la bible ; un figurant sans nom (serveur, passant) seulement s'il est indispensable, et il parle peu.
-- Construction de micro-drama (ce qui fait les vues des fruit stories) : on entre EN PLEINE SITUATION (accusation, découverte, arrivée fracassante), puis un déni ou un mensonge qui aggrave tout, une preuve ou une RÉVÉLATION, et la chute. Change de lieu au moins une fois ; un lieu propre à l'intrigue de l'épisode (bijouterie, prison, mariage, hôpital…) est bienvenu, décris-le dans la ligne d'action (« [bijouterie] Vitrines de bagues, lustres dorés, roses rouges. »). Indique les réactions fortes en gros plan : « [villa-salon, gros plan] Nom fond en larmes. »
+- Construction de micro-drama (ce qui fait les vues des fruit stories) : on entre EN PLEINE SITUATION (accusation, découverte, arrivée fracassante), puis un déni ou un mensonge qui aggrave tout, une preuve ou une RÉVÉLATION, et la chute. ${if (b.dureeS > 15) "Change de lieu au moins une fois ; un" else "Un"} lieu propre à l'intrigue de l'épisode (bijouterie, prison, mariage, hôpital…) est bienvenu, décris-le dans la ligne d'action (« [bijouterie] Vitrines de bagues, lustres dorés, roses rouges. »). Indique les réactions fortes en gros plan : « [villa-salon, gros plan] Nom fond en larmes. »
 - Format du « texte » : une ligne par réplique « Nom (ton) : « réplique » », et les actions entre crochets sur leur propre ligne avec le lieu : « [villa-salon] Nom entre en claquant la porte. »
 - Tout public : pas de nudité, pas de contenu sexuel, pas de violence graphique.
 

@@ -164,7 +164,7 @@ fun SerieEcran(app: JarvisApp, onFermer: () -> Unit, onDemander: (String) -> Uni
                     Text("Épisodes", color = HudDim, fontSize = 11.sp, modifier = Modifier.padding(top = 8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf(3, 5, 8).forEach { n -> HudChip("$n", selected = nbEpisodes == n) { nbEpisodes = n } } }
                     Text("Durée d'un épisode", color = HudDim, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf(30, 50, 75).forEach { s -> HudChip("$s s", selected = duree == s) { duree = s } } }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf(10, 30, 50, 75).forEach { s -> HudChip("$s s", selected = duree == s) { duree = s } } }
                     Text((if (sousTitres) "✅" else "⬜") + " Sous-titres", color = HudText, fontSize = 13.sp,
                         modifier = Modifier.padding(top = 8.dp).clickable { sousTitres = !sousTitres })
                     Text((if (scenesLongues) "✅" else "⬜") + " Scènes de 10 s (plans continus, animés sur toute leur durée)", color = HudText, fontSize = 13.sp,
