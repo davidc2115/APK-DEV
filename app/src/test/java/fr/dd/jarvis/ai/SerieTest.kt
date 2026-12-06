@@ -81,7 +81,12 @@ class SerieTest {
         val camion = Serie.Membre("Goliath", "humanoïde camion", "Père Noël", "jovial", "an anthropomorphic heavy-duty red semi-truck with a chrome grille and big headlights", "Algenib")
         // Humanoïdes demandés, méta d'un camion sur ses roues : le corps humanoïde passe en tête.
         val h = Serie.humanoide(camion, "une série de Noël avec des humanoïdes camions")
-        assertTrue(h.meta.startsWith("a humanoid character standing upright on two legs, with two arms and hands"))
+        assertTrue(h.meta, h.meta.startsWith("a living camion come to life as a cartoon creature standing upright on two legs with two arms and hands; its head IS a camion"))
+        // Méta qui dit « humanoid » sans faire de la tête l'objet (dessiné en personne en armure) : corrigée aussi.
+        val armure = camion.copy(meta = "a humanoid truck character with a glossy red metallic body and chrome arms")
+        assertTrue(Serie.humanoide(armure, "humanoïdes camions").meta.contains("its head IS a camion"))
+        val bonne = camion.copy(meta = "a living little red truck come to life; his head IS the front of a small red truck cab")
+        assertEquals(bonne, Serie.humanoide(bonne, "humanoïdes camions"))
         assertTrue(h.meta.endsWith(camion.meta))
         assertEquals(h, Serie.humanoide(h, "humanoïdes camions"))                        // jamais deux fois
         assertEquals(camion, Serie.humanoide(camion, "une série avec des camions"))      // pas demandé : inchangé

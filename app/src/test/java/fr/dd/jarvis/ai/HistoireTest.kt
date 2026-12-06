@@ -98,6 +98,10 @@ class HistoireTest {
         val img = Histoire.prompt(sc, large, persos, vertical = true, decor = Histoire.Decor.AUCUN)
         assertTrue(img, img.contains("Original character designs only") && img.contains("plain unmarked surfaces"))
         assertFalse(img, img.contains("windshield"))
+        // Convoi, foule : les silhouettes du fond sont des figurants différents (pas des clones).
+        val convoi = Histoire.prompt(sc, large.copy(visuel = "Wide shot of the whole convoy behind Vercingérix"), persos, vertical = true, decor = Histoire.Decor.AUCUN)
+        assertTrue(convoi, convoi.contains("generic extra with a clearly different shape"))
+        assertFalse(img.contains("generic extra"))
         // Le scénariste reçoit la formule du micro-drama.
         assertTrue(Histoire.consigne(persos, 40).contains("EN PLEINE SITUATION"))
     }

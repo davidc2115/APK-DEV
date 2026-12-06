@@ -412,6 +412,9 @@ SCÈNES DE 10 SECONDES (prioritaire sur la durée des plans ci-dessus) : chaque 
             figurants.forEach { (n, desc) -> if (desc.isNotBlank()) append("$n: $desc. ") }
             if (noms.isNotEmpty()) append(effectif(noms))
             if (p.parle.isNotBlank() && p.parle != Histoire.NARRATEUR) append("${p.parle} is speaking: face large and clearly visible, mouth CLOSED. ")
+            // Groupe, convoi, foule : les autres silhouettes sont des figurants DIFFÉRENTS (sinon des clones du personnage).
+            if (presents.isNotEmpty() && Regex("(?i)\\b(convoy|crowd|group|army|team|fleet|others|everyone|line of|row of|several|many|convoi|foule|groupe|troupe)\\b").containsMatchIn(p.visuel))
+                append("Any other figure in the background is a generic extra with a clearly different shape, colour and face from the main characters. ")
             if (grosPlan(p)) append("Close-up: the face fills a large part of the frame, extremely detailed eyes and skin texture" +
                 (if (emu(p)) ", glistening tears on the cheeks" else "") + "; background softly out of focus (bokeh). ")
             append(if (vertical) "Vertical 9:16 composition. " else "Horizontal 16:9 composition. ")

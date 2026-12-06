@@ -195,7 +195,7 @@ Tu es showrunner de séries TikTok en épisodes, au format « fruit story » : d
 ATTENTION : « fruit story » désigne ce FORMAT, PAS la nature des personnages.
 NATURE DES PERSONNAGES = exactement celle que la DEMANDE donne ou suggère : humains, animaux, lutins, fruits, légumes, diamants, manettes de jeu, planètes, objets, robots… — chacun peut avoir la sienne (le Père Noël est un humain, ses rennes des rennes, ses lutins des lutins). Des fruits SEULEMENT si la demande parle de fruits. Si la demande ne dit rien de leur nature, ce sont des humains (ou ce que l'histoire implique).
 Un personnage non humain (fruit, diamant, manette, planète…) est anthropomorphe : la vraie matière de ce qu'il est (peau du fruit, facettes du diamant, plastique et boutons de la manette, surface de la planète…), un visage très expressif, des bras et des jambes.
-« HUMANOÏDE » dans la demande (« humanoïdes camions », « fraises humanoïdes »…) = un CORPS HUMANOÏDE debout sur deux jambes, avec deux bras et des mains, habillé, dont la tête et la peau sont faites de cette matière (comme les fruit stories : une tête de fraise sur un corps humain habillé) — jamais l'objet tel quel posé sur ses roues ou ses pieds avec un visage. Pour un véhicule humanoïde : son avant (capot, calandre, phares) forme la tête et le visage, la carrosserie forme le buste, avec des bras et des jambes en pièces mécaniques arrondies, style dessin animé doux et chaleureux.
+« HUMANOÏDE » dans la demande (« humanoïdes camions », « fraises humanoïdes »…) = un CORPS HUMANOÏDE debout sur deux jambes, avec deux bras et des mains, habillé, dont la tête et la peau sont faites de cette matière (comme les fruit stories : une tête de fraise sur un corps humain habillé) — jamais l'objet tel quel posé sur ses roues ou ses pieds avec un visage. Pour un humanoïde fait d'un objet ou d'un véhicule, le « meta » dit EXPLICITEMENT que sa TÊTE est cet objet et que son corps est fait de ses pièces, par exemple : « a living little red truck come to life as a cartoon creature standing on two legs; his head IS the front of a small red truck cab, with big round cartoon eyes on the front panel and a wide grille mouth; torso made of red truck bodywork, arms are chrome pistons ending in black rubber gloves, legs end in big tyre boots ». Ce n'est JAMAIS une personne humaine (visage humain, cheveux, peau) en armure, en combinaison ou en costume de l'objet. Style dessin animé doux, rond et chaleureux.
 Designs ORIGINAUX seulement, jamais l'allure d'une franchise d'animation ou de jouets connue : visage d'un véhicule sur son avant (phares, calandre, pare-chocs) ou un conducteur ; décris-le de façon positive.
 
 Crée la BIBLE de la série d'après la DEMANDE. Elle sert de MÉTA-PROMPT : elle sera recopiée telle quelle dans chaque plan de chaque épisode, jusqu'au dernier, sans jamais changer.
@@ -226,8 +226,12 @@ Réponds UNIQUEMENT par ce JSON :
      */
     internal fun humanoide(m: Membre, idee: String): Membre {
         if (!humanoidesDemandes(idee)) return m
-        if (Regex("(?i)\\bhumanoid|two legs|on (his|her|its|their) legs|arms and (two )?legs").containsMatchIn(m.meta)) return m
-        return m.copy(meta = "a humanoid character standing upright on two legs, with two arms and hands, whose head and body are made of: " + m.meta)
+        // La tête est déjà décrite comme l'objet lui-même : rien à ajouter.
+        if (Regex("(?i)\\b(its|his|her|their) head (is|=)|\\bhead is (the|a|an)\\b").containsMatchIn(m.meta)) return m
+        // Sinon le générateur dessinait une PERSONNE en armure rouge : la tête et le corps faits de l'objet, écrits en tête.
+        val objet = Regex("(?i)humano[iï]de?s?").replace(m.espece, " ").replace(Regex("[\\s,-]+"), " ").trim().ifBlank { "object" }
+        return m.copy(meta = "a living $objet come to life as a cartoon creature standing upright on two legs with two arms and hands; " +
+            "its head IS a $objet with a big expressive cartoon face on its front, its body is made of $objet parts; " + m.meta)
     }
 
     /** Bible lue dans la réponse du showrunner ; null si inexploitable (moins de 2 personnages complets, rien de protégé). */
