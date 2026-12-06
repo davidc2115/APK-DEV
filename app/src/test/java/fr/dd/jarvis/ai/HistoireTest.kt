@@ -83,7 +83,8 @@ class HistoireTest {
         assertTrue(Histoire.emu(gros))
         // Chaque plan reçoit le rendu de cinéma (matières réelles, lumière sur les visages), quel que soit le style.
         val pl = Histoire.prompt(sc, large, persos, vertical = true, decor = Histoire.Decor.VIDE)
-        assertTrue(pl, pl.contains("Pixar / DreamWorks quality") && pl.contains("real texture of what they are made of"))
+        assertTrue(pl, pl.contains("Pixar / Illumination quality") && pl.contains("real material of what they are") && pl.contains("never wet, melted or blotchy") && pl.contains("without any brand or logo"))
+        assertTrue(Histoire.promptDecor(sc, large.lieu, true).contains("full of props"))
         assertFalse(pl, pl.contains("bokeh"))
         val pg = Histoire.prompt(sc, gros, persos, vertical = true, decor = Histoire.Decor.AUCUN)
         assertTrue(pg, pg.contains("Close-up: the face fills") && pg.contains("glistening tears") && pg.contains("bokeh"))

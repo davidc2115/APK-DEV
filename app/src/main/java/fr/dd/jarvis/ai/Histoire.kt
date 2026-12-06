@@ -95,10 +95,12 @@ object Histoire {
      * Rendu des micro-dramas « fruit story » qui marchent (Pixar / DreamWorks, matières réelles, lumière de cinéma), ajouté à
      * CHAQUE plan quel que soit le style du film ou de la série : images moins plastiques et moins sombres.
      */
-    internal const val QUALITE = "High-end 3D animated feature film still (Pixar / DreamWorks quality): hyper-detailed, physically based realistic " +
-        "materials and textures, subsurface scattering, glossy highlights; cinematic lighting with a soft key light on the faces, rim light and " +
-        "volumetric light; rich saturated colours, deep blacks, glowing highlights; subtle film grain. Non-human characters show the real texture " +
-        "of what they are made of (fruit skin and seeds, crystal facets, glass, metal…) on their face and body. "
+    internal const val QUALITE = "Premium 3D animated feature film still (Pixar / Illumination quality): clean, appealing character design with " +
+        "readable faces, large expressive eyes and strong eyebrows; bright, well-exposed image with a soft key light on every face, warm practical " +
+        "lights and volumetric light beams; detailed lived-in set full of story props, depth with foreground and background elements; rich, " +
+        "vivid colours. Non-human characters keep the real material of what they are, visible on face and body with clear human-like features: " +
+        "natural fruit skin texture, cut-gemstone facets (polished low-poly facets, satin finish, subtle sparkle — never wet, melted or blotchy), " +
+        "pearl lustre, glass, metal… Fashionable modern outfits and accessories without any brand or logo. "
 
     /** Gros plan (visage, réaction) : cadré serré, dessiné sans la plaque du décor, qui imposait le plan large du lieu. */
     internal fun grosPlan(p: Plan): Boolean =
@@ -427,5 +429,8 @@ Réponds UNIQUEMENT par ce JSON :
         "Background plate of an animated short film. ${sc.style}. ${sc.lieux[lieu]?.takeIf { it.isNotBlank() } ?: lieu}. " +
             (if (lieuAerien(sc, lieu)) "Seen from mid-air, high in the sky: clouds and the landscape far BELOW, no ground and nothing to stand on in the foreground. " else "") +
             "Empty scene: NO character, no person, no animal, no creature. Wide establishing shot, cinematic lighting. " +
+            "Premium 3D animated feature film set: detailed and lived-in, full of props and set dressing that tell the story, visible light sources " +
+            "(lamps, chandeliers, neon signs, windows with light beams), bright and inviting unless the place is described as dark; depth with " +
+            "foreground, midground and background; no sign with readable text. " +
             (if (vertical) "Vertical 9:16 composition. " else "Horizontal 16:9 composition. ") + "No text, no letters."
 }

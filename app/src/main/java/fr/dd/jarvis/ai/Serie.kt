@@ -141,8 +141,9 @@ object Serie {
     // ------------------------------------------------------------------ méta-prompts et consignes
 
     /** Style visuel par défaut d'une série (méta-prompt du rendu), quelle que soit la nature des personnages. */
-    const val STYLE_DEFAUT = "ultra-detailed 3D animated feature film render, expressive faces with big readable eyes, rich detailed materials and textures, " +
-        "cinematic soft lighting, shallow depth of field, vibrant saturated colours, emotional dramatic mood"
+    const val STYLE_DEFAUT = "premium 3D animated feature film render (Pixar / Illumination quality), clean appealing character design, expressive faces " +
+        "with big readable eyes, detailed real materials and textures, bright warm cinematic lighting with practical lights, detailed lived-in sets " +
+        "full of props, vivid saturated colours, emotional dramatic mood"
 
     /**
      * Le MÉTA-PROMPT complet de la série (anglais) : style, personnages et lieux, tels qu'ils restent jusqu'au dernier
@@ -172,10 +173,11 @@ Un personnage non humain (fruit, diamant, manette, planète…) est anthropomorp
 Crée la BIBLE de la série d'après la DEMANDE. Elle sert de MÉTA-PROMPT : elle sera recopiée telle quelle dans chaque plan de chaque épisode, jusqu'au dernier, sans jamais changer.
 - « titre » : court et accrocheur ; « pitch » : 2 phrases en français.
 - « style » EN ANGLAIS (35 à 50 mots) : le rendu visuel unique de toute la série (matières, lumière, palette, ambiance), assorti à l'univers de la demande, SANS y imposer une nature de personnage. Par défaut : « $STYLE_DEFAUT ».
-- « lieux » : 2 à 4 lieux récurrents ; clé = identifiant court sans espace (ex. "villa-salon"), valeur = décor en anglais (meubles, matières, couleurs, lumière).
+- « lieux » : 2 à 4 lieux récurrents, VARIÉS et propres à l'histoire (bijouterie de luxe, cellule de prison, salle de mariage, hôpital, rooftop de nuit… plutôt que deux salons) ; clé = identifiant court sans espace (ex. "villa-salon"), valeur = décor en anglais, RICHE et précis : 8 à 12 éléments de décor et accessoires qui racontent l'histoire, matières, couleurs, sources de lumière visibles (lustres, lampes, néons, fenêtre et rayons de soleil), ambiance lumineuse.
 - « personnages » : ${if (reprises.isEmpty()) "2 à 5 (ce que la demande impose, sinon 3 ou 4)" else "les personnages REPRIS ci-dessous, plus ceux que la demande ajoute (5 au total au plus)"}. Pour chacun :
   « nom » original et facile à dire (un jeu de mots sur sa nature est bienvenu), « espece » (sa nature en français : humain, renne, lutin, fraise, diamant, manette, planète… — celle de la demande), « role » (en français : qui il est dans l'histoire), « caractere » (en français, 1 phrase), « voix » (une de la liste ci-dessous, assortie à son âge, son genre et son caractère ; deux personnages n'ont jamais la même voix),
   « meta » EN ANGLAIS, 35 à 60 mots, qui COMMENCE par sa nature (« a jolly elderly human man… », « a young reindeer… », « an anthropomorphic diamond… ») : son APPARENCE FIXE pour toute la série — matière ou peau, couleurs exactes, visage (yeux, sourcils, bouche), cheveux ou haut de la tête, silhouette et taille, UNE tenue précise qu'il garde dans tous les épisodes, accessoires distinctifs. Aucune action, aucun décor, aucun nom d'œuvre.
+  Design qui accroche comme les fruit stories à succès : silhouette nette et reconnaissable, visage lisible et expressif (grands yeux, sourcils marqués), la MATIÈRE bien visible sur le visage et le corps (peau de fruit texturée, facettes taillées d'une pierre précieuse façon low-poly poli, nacre d'une perle…), tenue moderne et tendance avec accessoires (bijoux, montre, casquette, baskets, veste…) — sans aucune marque ni logo.
 - « arc » : EXACTEMENT $episodes synopsis en français (2 à 3 phrases chacun), un par épisode, dans l'ordre : mise en place, tensions qui montent, révélations, et le DERNIER dénoue toute l'histoire (fin claire).
 - Tout public : pas de nudité, pas de contenu sexuel, pas de violence graphique.
 - Originalité absolue : aucun personnage, aucune série ni marque existants (ni nom, ni combinaison de traits reconnaissable), aucune personne réelle.
@@ -237,7 +239,7 @@ RÈGLES
 - ${if (numero == 1) "Ouverture : une accroche forte dès la première réplique, qui pose les personnages et l'enjeu." else "Commence en reprenant EXACTEMENT là où le cliffhanger précédent s'est arrêté."}
 - ${if (finale) "FINAL : résous TOUTES les intrigues ouvertes, une révélation ou un retournement puis une vraie fin, claire et satisfaisante (pas de cliffhanger)." else "Un rebondissement au milieu, et termine sur un CLIFFHANGER (révélation, menace, question brûlante) qui donne envie de voir la suite."}
 - Uniquement les personnages de la bible ; un figurant sans nom (serveur, passant) seulement s'il est indispensable, et il parle peu.
-- Construction de micro-drama (ce qui fait les vues des fruit stories) : on entre EN PLEINE SITUATION (accusation, découverte, arrivée fracassante), puis un déni ou un mensonge qui aggrave tout, une preuve ou une RÉVÉLATION, et la chute. Change de lieu au moins une fois. Indique les réactions fortes en gros plan : « [villa-salon, gros plan] Nom fond en larmes. »
+- Construction de micro-drama (ce qui fait les vues des fruit stories) : on entre EN PLEINE SITUATION (accusation, découverte, arrivée fracassante), puis un déni ou un mensonge qui aggrave tout, une preuve ou une RÉVÉLATION, et la chute. Change de lieu au moins une fois ; un lieu propre à l'intrigue de l'épisode (bijouterie, prison, mariage, hôpital…) est bienvenu, décris-le dans la ligne d'action (« [bijouterie] Vitrines de bagues, lustres dorés, roses rouges. »). Indique les réactions fortes en gros plan : « [villa-salon, gros plan] Nom fond en larmes. »
 - Format du « texte » : une ligne par réplique « Nom (ton) : « réplique » », et les actions entre crochets sur leur propre ligne avec le lieu : « [villa-salon] Nom entre en claquant la porte. »
 - Tout public : pas de nudité, pas de contenu sexuel, pas de violence graphique.
 
@@ -283,6 +285,8 @@ Réponds UNIQUEMENT par ce JSON :
     /** Fiche de référence d'un personnage : seul, en pied, de face, dans le style de la série. */
     internal fun promptFiche(b: Bible, m: Membre): String =
         "Character reference sheet for an animated TikTok series. ${b.style}. ${m.nom}: ${m.meta}. " +
+            "Premium 3D animated feature film character (Pixar / Illumination quality): clean appealing design, readable expressive face with large eyes, " +
+            "its material clearly visible on face and body, bright soft studio lighting. " +
             "Full body, standing, front view, friendly neutral expression, mouth closed, plain light studio background, alone, nobody else. " +
             "Vertical 9:16. Original design. No text, no letters, no logo."
 
@@ -420,7 +424,10 @@ Réponds UNIQUEMENT par ce JSON :
     private suspend fun dessinerFiche(app: JarvisApp, b: Bible, m: Membre, dossier: File): Membre {
         val d = File(dossier, "persos/${Personnages.slug(m.nom)}").apply { mkdirs() }
         val prompt = Personnages.remplacerProteges(promptFiche(b, m))
-        val brut = runCatching { ImageGen.generate(app, prompt, "flux-2-klein-4b", 768, 1344, huggingFace = false, coffre = false).first }
+        // La fiche donne son visage au personnage pour TOUTE la série : le modèle le plus fin (klein-9b, ~1 400 neurones Cloudflare)
+        // pour ces quelques images, puis le rapide si le quota du jour ne suffit pas.
+        val brut = runCatching { ImageGen.generate(app, prompt, "flux-2-klein-9b", 768, 1344, huggingFace = false, coffre = false).first }
+            .recoverCatching { ImageGen.generate(app, prompt, "flux-2-klein-4b", 768, 1344, huggingFace = false, coffre = false).first }
             .recoverCatching { ImageGen.generate(app, prompt, "flux-2-klein-4b", 768, 1344, huggingFace = true, coffre = false).first }.getOrThrow()
         val image = File(d, "image.jpg").also { brut.copyTo(it, overwrite = true) }
         val ref = ImageGen.reference(image, File(d, "reference.jpg")) ?: throw IllegalStateException("fiche illisible")
