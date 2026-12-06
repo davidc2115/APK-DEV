@@ -100,7 +100,9 @@ object Histoire {
         "lights and volumetric light beams; detailed lived-in set full of story props, depth with foreground and background elements; rich, " +
         "vivid colours. Non-human characters keep the real material of what they are, visible on face and body with clear human-like features: " +
         "natural fruit skin texture, cut-gemstone facets (polished low-poly facets, satin finish, subtle sparkle — never wet, melted or blotchy), " +
-        "pearl lustre, glass, metal… Fashionable modern outfits and accessories without any brand or logo. "
+        "pearl lustre, glass, metal… Fashionable modern outfits and accessories without any brand or logo. " +
+        "Only original designs, never the look of a famous animated franchise (a vehicle character shows its face on its front grille " +
+        "and bumper, or through a driver — never eyes drawn on the windshield). "
 
     /** Gros plan (visage, réaction) : cadré serré, dessiné sans la plaque du décor, qui imposait le plan large du lieu. */
     internal fun grosPlan(p: Plan): Boolean =
@@ -339,10 +341,24 @@ Réponds UNIQUEMENT par ce JSON :
         // Mouvements écrits plan par plan (ton découpage) : c'est eux que l'animation doit jouer.
         if (p.animation.isNotBlank()) return "Animate this exact image: ${p.animation.trimEnd('.')}. ${if (jeu.startsWith("Lively")) "" else jeu}" +
             "Scene: ${p.visuel.trimEnd('.')}. Smooth, natural, clearly visible body and face movements; keep exactly the same characters, faces, " +
-            "clothes, colours, style and decor; no text."
-        // Gros plan : lente avancée dramatique sur le visage (le geste de caméra des micro-dramas), larmes qui coulent si émotion.
-        val camera = if (grosPlan(p)) "slow dramatic push-in on the face" + (if (emu(p)) ", tears rolling down the cheeks, trembling lips" else "") else "subtle camera movement"
-        return "Animate this exact image: $jeu${p.visuel}. Keep exactly the same characters, faces, colours, style and decor; $camera; no text."
+            "clothes, colours, style and decor; ${camera(p)}. $VIVANT No text."
+        return "Animate this exact image: $jeu${p.visuel}. Keep exactly the same characters, faces, colours, style and decor; ${camera(p)}. $VIVANT No text."
+    }
+
+    /**
+     * Jeu d'acteur de film d'animation, pour TOUS les moteurs (Hugging Face, NVIDIA, Kaggle) : sans lui, les clips restaient
+     * presque figés, comme une photo qui respire.
+     */
+    internal const val VIVANT = "Cinematic animated feature film shot with lifelike acting: characters blink, breathe, shift their weight, " +
+        "move their head and shoulders naturally; hair and clothes react to the motion; the background stays alive (lights flicker, " +
+        "steam, snow, dust or leaves drift when present). Smooth, natural motion, no morphing."
+
+    /** Mouvement de caméra selon le cadrage : avancée sur un gros plan, travelling sur un plan large, suivi sur une action. */
+    internal fun camera(p: Plan): String = when {
+        grosPlan(p) -> "slow dramatic push-in on the face" + (if (emu(p)) ", tears rolling down the cheeks, trembling lips" else "")
+        p.action -> "the camera follows the action smoothly"
+        Regex("(?i)\\b(wide|establishing|plan large|plan d'ensemble|full shot)").containsMatchIn(p.visuel) -> "slow cinematic dolly-in or gentle lateral pan"
+        else -> "gentle handheld drift, as in a live-action film"
     }
 
     /** Référence de décor d'un plan : aucune, le décor VIDE du lieu (dessiné une fois), ou un plan précédent du même lieu. */

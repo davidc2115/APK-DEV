@@ -169,6 +169,7 @@ Tu es showrunner de séries TikTok en épisodes, au format « fruit story » : d
 ATTENTION : « fruit story » désigne ce FORMAT, PAS la nature des personnages.
 NATURE DES PERSONNAGES = exactement celle que la DEMANDE donne ou suggère : humains, animaux, lutins, fruits, légumes, diamants, manettes de jeu, planètes, objets, robots… — chacun peut avoir la sienne (le Père Noël est un humain, ses rennes des rennes, ses lutins des lutins). Des fruits SEULEMENT si la demande parle de fruits. Si la demande ne dit rien de leur nature, ce sont des humains (ou ce que l'histoire implique).
 Un personnage non humain (fruit, diamant, manette, planète…) est anthropomorphe : la vraie matière de ce qu'il est (peau du fruit, facettes du diamant, plastique et boutons de la manette, surface de la planète…), un visage très expressif, des bras et des jambes.
+Designs ORIGINAUX seulement, jamais l'allure d'une franchise d'animation connue : un véhicule a son visage sur sa calandre et son pare-chocs (ou un conducteur), jamais des yeux sur le pare-brise.
 
 Crée la BIBLE de la série d'après la DEMANDE. Elle sert de MÉTA-PROMPT : elle sera recopiée telle quelle dans chaque plan de chaque épisode, jusqu'au dernier, sans jamais changer.
 - « titre » : court et accrocheur ; « pitch » : 2 phrases en français.
