@@ -101,10 +101,9 @@ object Histoire {
         "readable faces, large expressive eyes and strong eyebrows; bright, well-exposed image with a soft key light on every face, warm practical " +
         "lights and volumetric light beams; detailed lived-in set full of story props, depth with foreground and background elements; rich, " +
         "vivid colours. Non-human characters keep the real material of what they are, visible on face and body with clear human-like features: " +
-        "natural fruit skin texture, cut-gemstone facets (polished low-poly facets, satin finish, subtle sparkle — never wet, melted or blotchy), " +
-        "pearl lustre, glass, metal… Fashionable modern outfits and accessories without any brand or logo. " +
-        "Only original designs, never the look of a famous animated franchise (a vehicle character shows its face on its front grille " +
-        "and bumper, or through a driver — never eyes drawn on the windshield). "
+        "natural fruit skin texture, cut-gemstone facets (crisp, clean polished low-poly facets with a dry satin finish and subtle sparkle), " +
+        "pearl lustre, glass, metal… Fashionable modern outfits and accessories, plain unmarked surfaces without writing. " +
+        "Original character designs only. "
 
     /** Gros plan (visage, réaction) : cadré serré, dessiné sans la plaque du décor, qui imposait le plan large du lieu. */
     internal fun grosPlan(p: Plan): Boolean =

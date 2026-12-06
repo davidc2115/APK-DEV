@@ -195,7 +195,8 @@ Tu es showrunner de séries TikTok en épisodes, au format « fruit story » : d
 ATTENTION : « fruit story » désigne ce FORMAT, PAS la nature des personnages.
 NATURE DES PERSONNAGES = exactement celle que la DEMANDE donne ou suggère : humains, animaux, lutins, fruits, légumes, diamants, manettes de jeu, planètes, objets, robots… — chacun peut avoir la sienne (le Père Noël est un humain, ses rennes des rennes, ses lutins des lutins). Des fruits SEULEMENT si la demande parle de fruits. Si la demande ne dit rien de leur nature, ce sont des humains (ou ce que l'histoire implique).
 Un personnage non humain (fruit, diamant, manette, planète…) est anthropomorphe : la vraie matière de ce qu'il est (peau du fruit, facettes du diamant, plastique et boutons de la manette, surface de la planète…), un visage très expressif, des bras et des jambes.
-Designs ORIGINAUX seulement, jamais l'allure d'une franchise d'animation connue : un véhicule a son visage sur sa calandre et son pare-chocs (ou un conducteur), jamais des yeux sur le pare-brise.
+« HUMANOÏDE » dans la demande (« humanoïdes camions », « fraises humanoïdes »…) = un CORPS HUMANOÏDE debout sur deux jambes, avec deux bras et des mains, habillé, dont la tête et la peau sont faites de cette matière (comme les fruit stories : une tête de fraise sur un corps humain habillé) — jamais l'objet tel quel posé sur ses roues ou ses pieds avec un visage. Pour un véhicule humanoïde : son avant (capot, calandre, phares) forme la tête et le visage, la carrosserie forme le buste, avec des bras et des jambes en pièces mécaniques arrondies, style dessin animé doux et chaleureux.
+Designs ORIGINAUX seulement, jamais l'allure d'une franchise d'animation ou de jouets connue : visage d'un véhicule sur son avant (phares, calandre, pare-chocs) ou un conducteur ; décris-le de façon positive.
 
 Crée la BIBLE de la série d'après la DEMANDE. Elle sert de MÉTA-PROMPT : elle sera recopiée telle quelle dans chaque plan de chaque épisode, jusqu'au dernier, sans jamais changer.
 - « titre » : court et accrocheur ; « pitch » : 2 phrases en français.
@@ -203,7 +204,7 @@ Crée la BIBLE de la série d'après la DEMANDE. Elle sert de MÉTA-PROMPT : ell
 - « lieux » : 2 à 4 lieux récurrents, VARIÉS et propres à l'histoire (bijouterie de luxe, cellule de prison, salle de mariage, hôpital, rooftop de nuit… plutôt que deux salons) ; clé = identifiant court sans espace (ex. "villa-salon"), valeur = décor en anglais, RICHE et précis : 8 à 12 éléments de décor et accessoires qui racontent l'histoire, matières, couleurs, sources de lumière visibles (lustres, lampes, néons, fenêtre et rayons de soleil), ambiance lumineuse.
 - « personnages » : ${if (reprises.isEmpty()) "2 à 5 (ce que la demande impose, sinon 3 ou 4)" else "les personnages REPRIS ci-dessous, plus ceux que la demande ajoute (5 au total au plus)"}. Pour chacun :
   « nom » original et facile à dire (un jeu de mots sur sa nature est bienvenu), « espece » (sa nature en français : humain, renne, lutin, fraise, diamant, manette, planète… — celle de la demande), « role » (en français : qui il est dans l'histoire), « caractere » (en français, 1 phrase), « voix » (une de la liste ci-dessous, assortie à son âge, son genre et son caractère ; deux personnages n'ont jamais la même voix),
-  « meta » EN ANGLAIS, 35 à 60 mots, qui COMMENCE par sa nature (« a jolly elderly human man… », « a young reindeer… », « an anthropomorphic diamond… ») : son APPARENCE FIXE pour toute la série — matière ou peau, couleurs exactes, visage (yeux, sourcils, bouche), cheveux ou haut de la tête, silhouette et taille, UNE tenue précise qu'il garde dans tous les épisodes, accessoires distinctifs. Aucune action, aucun décor, aucun nom d'œuvre.
+  « meta » EN ANGLAIS, 35 à 60 mots, qui COMMENCE par sa nature (« a jolly elderly human man… », « a young reindeer… », « an anthropomorphic diamond… », « a humanoid truck character standing upright on two legs… » si la demande dit humanoïde) : son APPARENCE FIXE pour toute la série — matière ou peau, couleurs exactes, visage (yeux, sourcils, bouche), cheveux ou haut de la tête, silhouette et taille, UNE tenue précise qu'il garde dans tous les épisodes, accessoires distinctifs. Aucune action, aucun décor, aucun nom d'œuvre.
   Design qui accroche comme les fruit stories à succès : silhouette nette et reconnaissable, visage lisible et expressif (grands yeux, sourcils marqués), la MATIÈRE bien visible sur le visage et le corps (peau de fruit texturée, facettes taillées d'une pierre précieuse façon low-poly poli, nacre d'une perle…), tenue moderne et tendance avec accessoires (bijoux, montre, casquette, baskets, veste…) — sans aucune marque ni logo.
 - « arc » : EXACTEMENT $episodes synopsis en français (2 à 3 phrases chacun), un par épisode, dans l'ordre : mise en place, tensions qui montent, révélations, et le DERNIER dénoue toute l'histoire (fin claire).
 - Tout public : pas de nudité, pas de contenu sexuel, pas de violence graphique.
@@ -216,6 +217,19 @@ Réponds UNIQUEMENT par ce JSON :
 {"titre": "...", "pitch": "...", "style": "...", "lieux": {"villa-salon": "..."}, "personnages": [{"nom": "...", "espece": "...", "role": "...", "caractere": "...", "voix": "Kore", "meta": "..."}], "arc": ["...", "..."]}
 """.trim()
 
+    /** La demande veut des personnages HUMANOÏDES (« humanoïdes camions », « fraises humanoïdes », « humanoid »). */
+    internal fun humanoidesDemandes(idee: String): Boolean = Regex("(?i)\\bhumano[iï]d").containsMatchIn(idee)
+
+    /**
+     * Filet de sécurité : humanoïdes demandés mais méta-prompt d'un objet posé tel quel (« a red semi-truck with… ») → le
+     * corps humanoïde est écrit en tête, sinon la fiche dessinait un vrai camion sur ses roues.
+     */
+    internal fun humanoide(m: Membre, idee: String): Membre {
+        if (!humanoidesDemandes(idee)) return m
+        if (Regex("(?i)\\bhumanoid|two legs|on (his|her|its|their) legs|arms and (two )?legs").containsMatchIn(m.meta)) return m
+        return m.copy(meta = "a humanoid character standing upright on two legs, with two arms and hands, whose head and body are made of: " + m.meta)
+    }
+
     /** Bible lue dans la réponse du showrunner ; null si inexploitable (moins de 2 personnages complets, rien de protégé). */
     internal fun lireBible(brut: String, id: String, idee: String, episodes: Int, dureeS: Int, sousTitres: Boolean, reprises: List<Membre> = emptyList()): Bible? = runCatching {
         val o = JSONObject(brut.substring(brut.indexOf('{'), brut.lastIndexOf('}') + 1))
@@ -223,7 +237,7 @@ Réponds UNIQUEMENT par ce JSON :
         val lus = (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { Membre.de(it) }
             .filter { it.nom.isNotBlank() && it.meta.length >= 60 && Personnages.proteges("${it.nom} ${it.meta} ${it.role}").isEmpty() }
         // Un personnage repris garde sa bible d'origine (méta-prompt, fiche, voix), quoi qu'ait écrit le showrunner.
-        val membres = (reprises + lus.filter { m -> reprises.none { Personnages.slug(it.nom) == Personnages.slug(m.nom) } })
+        val membres = (reprises + lus.filter { m -> reprises.none { Personnages.slug(it.nom) == Personnages.slug(m.nom) } }.map { humanoide(it, idee) })
             .distinctBy { Personnages.slug(it.nom) }.take(6)
         if (membres.size < 2) return null
         val lieux = o.optJSONObject("lieux")?.let { j -> j.keys().asSequence().associate { Personnages.slug(it) to j.optString(it).trim() } }.orEmpty()
@@ -311,7 +325,8 @@ Réponds UNIQUEMENT par ce JSON :
 
     /** Fiche de référence d'un personnage : seul, en pied, de face, dans le style de la série. */
     internal fun promptFiche(b: Bible, m: Membre): String =
-        "Character reference sheet for an animated TikTok series. ${b.style}. ${m.nom}: ${m.meta}. " +
+        // Sans le NOM du personnage : le générateur l'écrivait sur lui (« PISTON » peint sur la carrosserie).
+        "Character reference sheet for an animated TikTok series. ${b.style}. The character: ${m.meta}. Plain unmarked surfaces without any writing. " +
             "Premium 3D animated feature film character (Pixar / Illumination quality): clean appealing design, readable expressive face with large eyes, " +
             "its material clearly visible on face and body, bright soft studio lighting. " +
             "Full body, standing, front view, friendly neutral expression, mouth closed, plain light studio background, alone, nobody else. " +

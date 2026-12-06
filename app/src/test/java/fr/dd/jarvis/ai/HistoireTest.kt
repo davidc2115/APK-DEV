@@ -83,7 +83,7 @@ class HistoireTest {
         assertTrue(Histoire.emu(gros))
         // Chaque plan reçoit le rendu de cinéma (matières réelles, lumière sur les visages), quel que soit le style.
         val pl = Histoire.prompt(sc, large, persos, vertical = true, decor = Histoire.Decor.VIDE)
-        assertTrue(pl, pl.contains("Pixar / Illumination quality") && pl.contains("real material of what they are") && pl.contains("never wet, melted or blotchy") && pl.contains("without any brand or logo"))
+        assertTrue(pl, pl.contains("Pixar / Illumination quality") && pl.contains("real material of what they are") && pl.contains("crisp, clean polished low-poly facets") && pl.contains("plain unmarked surfaces"))
         assertTrue(Histoire.promptDecor(sc, large.lieu, true).contains("full of props"))
         assertFalse(pl, pl.contains("bokeh"))
         val pg = Histoire.prompt(sc, gros, persos, vertical = true, decor = Histoire.Decor.AUCUN)
@@ -94,7 +94,10 @@ class HistoireTest {
         assertTrue(anim, anim.contains("slow cinematic dolly-in") && anim.contains("characters blink, breathe"))
         assertTrue(Histoire.promptAnimation(large.copy(visuel = "Medium shot of Vercingérix", ton = "")).contains("gentle handheld drift"))
         assertTrue(Histoire.promptAnimation(large.copy(visuel = "Vercingérix runs", action = true)).contains("camera follows the action"))
-        assertTrue(Histoire.prompt(sc, large, persos, vertical = true, decor = Histoire.Decor.AUCUN).contains("never eyes drawn on the windshield"))
+        // Consignes d'image POSITIVES : une négation (« jamais des yeux sur le pare-brise ») faisait dessiner ce qu'elle interdit.
+        val img = Histoire.prompt(sc, large, persos, vertical = true, decor = Histoire.Decor.AUCUN)
+        assertTrue(img, img.contains("Original character designs only") && img.contains("plain unmarked surfaces"))
+        assertFalse(img, img.contains("windshield"))
         // Le scénariste reçoit la formule du micro-drama.
         assertTrue(Histoire.consigne(persos, 40).contains("EN PLEINE SITUATION"))
     }

@@ -64,6 +64,22 @@ class SerieTest {
         assertEquals(12 to 90, Serie.parametres("30 épisodes de 3 minutes"))
     }
 
+    @Test fun humanoidesDemandes() {
+        val camion = Serie.Membre("Goliath", "humanoïde camion", "Père Noël", "jovial", "an anthropomorphic heavy-duty red semi-truck with a chrome grille and big headlights", "Algenib")
+        // Humanoïdes demandés, méta d'un camion sur ses roues : le corps humanoïde passe en tête.
+        val h = Serie.humanoide(camion, "une série de Noël avec des humanoïdes camions")
+        assertTrue(h.meta.startsWith("a humanoid character standing upright on two legs, with two arms and hands"))
+        assertTrue(h.meta.endsWith(camion.meta))
+        assertEquals(h, Serie.humanoide(h, "humanoïdes camions"))                        // jamais deux fois
+        assertEquals(camion, Serie.humanoide(camion, "une série avec des camions"))      // pas demandé : inchangé
+        // La consigne du showrunner explique ce qu'est un humanoïde, et la fiche ne porte plus le nom (écrit sur le camion).
+        assertTrue(Serie.consigneBible(3, emptyList()).contains("CORPS HUMANOÏDE debout sur deux jambes"))
+        val b = Serie.lireBible(bibleJson(voix2 = "Kore"), "s1", "idée", 5, 50, false)!!
+        val fiche = Serie.promptFiche(b, b.membres[0])
+        assertFalse(fiche, fiche.contains(b.membres[0].nom))
+        assertTrue(fiche.contains("Plain unmarked surfaces without any writing"))
+    }
+
     @Test fun scenesDeDixSecondes() {
         // L'option se lit dans la demande, sans être prise pour la durée de l'épisode.
         assertTrue(Serie.scenesLonguesDemandees("Crée une fruit story — en 5 épisodes de 50 s, avec des scènes de 10 secondes"))
