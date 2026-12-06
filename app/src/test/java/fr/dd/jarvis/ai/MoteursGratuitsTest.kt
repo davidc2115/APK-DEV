@@ -38,6 +38,22 @@ class MoteursGratuitsTest {
             assertFalse(p, MoteursVideo.demandeEtat(p))
     }
 
+    @Test fun kaggleSlugEtComptesHf() {
+        assertEquals("jarvis-video", Kaggle.slugDe("/code/jarvis2135/jarvis-video"))
+        assertEquals("jarvis-video-2", Kaggle.slugDe("jarvis2135/jarvis-video-2"))
+        assertEquals("jarvis-video", Kaggle.slugDe(null))
+        assertEquals("jarvis-video", Kaggle.slugDe("null"))
+        // Jetons regroupés par compte : 3 jetons d'un même compte ne font qu'un quota.
+        val g = HfJetons.parCompte(listOf("a" to "dd1", "b" to "dd1", "c" to "dd2", "d" to null, "e" to "dd1"))
+        assertEquals(listOf(1, 2, 5), g["dd1"])
+        assertEquals(listOf(3), g["dd2"])
+        assertEquals(listOf(4), g["jeton 4 (compte non lu)"])
+        // « État des moteurs » aussi pour les comptes Hugging Face.
+        for (p in listOf("teste mes comptes Hugging Face", "il reste du quota Hugging Face ?", "état des moteurs"))
+            assertTrue(p, MoteursVideo.demandeEtat(p))
+        assertFalse(MoteursVideo.demandeEtat("fais une image avec Hugging Face"))
+    }
+
     @Test fun demandeDeReanimation() {
         for (p in listOf("Réanime les plans", "réanime l'épisode avec Kaggle", "Tu peux ré-animer les images fixes ?", "réanimation des plans de la vidéo"))
             assertTrue(p, ProjetsVideo.demandeReanimer(p))

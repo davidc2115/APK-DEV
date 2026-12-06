@@ -34,7 +34,68 @@ object HfJetons {
         (h.toInt() + if (mn.toInt() > 0 || sec.toInt() > 0) 1 else 0).coerceIn(1, 24)
     }
 
-    private fun mettreDeCote(jeton: String, heures: Int) { pauses[jeton] = System.currentTimeMillis() + heures * 3_600_000L }
+    private fun mettreDeCote(jeton: String, heures: Int, raison: String) {
+        pauses[jeton] = System.currentTimeMillis() + heures * 3_600_000L
+        refus[jeton] = raison.replace(Regex("\\s+"), " ").trim().take(200)
+    }
+
+    /** Dernier refus de Hugging Face pour chaque jeton (affiché dans « état des moteurs »). */
+    private val refus = ConcurrentHashMap<String, String>()
+    /** Jeton → nom du compte Hugging Face (plusieurs jetons d'un même compte partagent SON quota). */
+    private val comptes = ConcurrentHashMap<String, String>()
+
+    /** Remet tous les comptes en service (« remets en service les moteurs vidéo »). */
+    fun reprendre() { pauses.clear(); refus.clear() }
+
+    private val http by lazy {
+        okhttp3.OkHttpClient.Builder().connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(15, java.util.concurrent.TimeUnit.SECONDS).build()
+    }
+
+    /** Nom du compte d'un jeton (api/whoami-v2), gardé en mémoire ; « refusé » si le jeton est invalide, null si injoignable. */
+    internal fun compte(jeton: String): String? = comptes[jeton] ?: runCatching {
+        http.newCall(okhttp3.Request.Builder().url("https://huggingface.co/api/whoami-v2").header("Authorization", "Bearer $jeton").build()).execute().use { r ->
+            if (r.code == 401 || r.code == 403) "refusé"
+            else if (!r.isSuccessful) null
+            else org.json.JSONObject(r.body?.string().orEmpty()).optString("name").takeIf { it.isNotBlank() }
+        }
+    }.getOrNull()?.also { if (it != "refusé") comptes[jeton] = it }
+
+    /** Jetons regroupés par compte (ordre des jetons gardé) ; les jetons injoignables restent à part. */
+    internal fun parCompte(noms: List<Pair<String, String?>>): LinkedHashMap<String, MutableList<Int>> {
+        val g = LinkedHashMap<String, MutableList<Int>>()
+        noms.forEachIndexed { i, (_, nom) -> g.getOrPut(nom ?: "jeton ${i + 1} (compte non lu)") { mutableListOf() } += i + 1 }
+        return g
+    }
+
+    /**
+     * État des comptes Hugging Face pour le rapport des moteurs : à quel compte appartient chaque jeton (deux jetons du
+     * même compte ne doublent pas le quota), lesquels sont en pause et jusqu'à quand, avec le dernier refus de HF mot pour mot.
+     */
+    fun etat(app: JarvisApp): String {
+        val tous = tous(app)
+        if (tous.isEmpty()) return "Hugging Face : aucun jeton enregistré."
+        val noms = tous.map { it to compte(it) }
+        val groupes = parCompte(noms)
+        val heure = java.text.SimpleDateFormat("HH:mm", java.util.Locale.FRANCE)
+        val maintenant = System.currentTimeMillis()
+        val lignes = mutableListOf<String>()
+        val reels = groupes.keys.count { !it.startsWith("jeton ") && it != "refusé" }
+        lignes += "Hugging Face : ${tous.size} jeton${if (tous.size > 1) "s" else ""} → $reels compte${if (reels > 1) "s" else ""} différent${if (reels > 1) "s" else ""}" +
+            " (chaque compte gratuit : ≈ 5 min de GPU et quelques générations par jour, rechargées 24 h après la première utilisation)"
+        for ((nom, idx) in groupes) {
+            val jetons = idx.map { tous[it - 1] }
+            val pause = jetons.mapNotNull { pauses[it] }.filter { it > maintenant }.maxOrNull()
+            val etat = when {
+                nom == "refusé" -> "❌ jeton refusé par Hugging Face (supprimé ou expiré) : remplace-le"
+                pause != null -> "⏳ en pause jusqu'à ${heure.format(java.util.Date(pause))}" + (jetons.firstNotNullOfOrNull { refus[it] }?.let { " — HF : « $it »" } ?: "")
+                else -> "✅ disponible"
+            }
+            val doublon = if (idx.size > 1 && nom != "refusé" && !nom.startsWith("jeton ")) " ⚠️ ${idx.size} jetons du MÊME compte (un seul quota)" else ""
+            lignes += "• ${if (nom.startsWith("jeton ") || nom == "refusé") "jeton ${idx.joinToString(", ")}" else "$nom (jeton ${idx.joinToString(", ")})"} : $etat$doublon"
+        }
+        return lignes.joinToString("\n")
+    }
 
     /**
      * Exécute [bloc] avec chaque compte disponible tour à tour jusqu'à un succès. Un refus pour quota ou jeton passe au
@@ -54,9 +115,9 @@ object HfJetons {
                 derniere = e
                 val m = e.message.orEmpty()
                 when {
-                    e is ApiException && (e.code == 401 || e.code == 403) -> mettreDeCote(j, 24)
+                    e is ApiException && (e.code == 401 || e.code == 403) -> mettreDeCote(j, 24, m)
                     // « 120s requested vs. 45s left » : le compte garde du quota pour un appel plus court (pas mis de côté).
-                    e is HfImage.QuotaEpuise || refusDuCompte(m) -> if ((secondesRestantes(m) ?: 0) < 20) mettreDeCote(j, heuresAvantRetour(m) ?: 6)
+                    e is HfImage.QuotaEpuise || refusDuCompte(m) -> if ((secondesRestantes(m) ?: 0) < 20) mettreDeCote(j, heuresAvantRetour(m) ?: 6, m)
                     else -> throw e
                 }
             }

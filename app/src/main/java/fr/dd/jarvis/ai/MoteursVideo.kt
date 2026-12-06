@@ -394,7 +394,7 @@ object MoteursVideo {
     /** La phrase demande l'état des moteurs vidéo ou un test des clés Kaggle (« teste mes clés Kaggle », « Kaggle marche ? »…). */
     internal fun demandeEtat(texte: String): Boolean {
         val n = fr.dd.jarvis.societe.core.normaliser(texte)
-        val sujet = Regex("\\b(kaggle|moteurs? (video|gratuits?)|cles? (video|kaggle|des moteurs)|cosmos)\\b").containsMatchIn(n) ||
+        val sujet = Regex("\\b(kaggle|moteurs? (video|gratuits?)|cles? (video|kaggle|des moteurs|hugging ?face)|cosmos|(comptes?|jetons?|quota) (de |d )?hugging ?face|hugging ?face)\\b").containsMatchIn(n) ||
             Regex("\\betat des moteurs\\b").containsMatchIn(n) || remiseEnService(texte)
         val verbe = Regex("\\b(teste[rsz]?|test|verifie[rsz]?|etat|marche(nt)?|fonctionne(nt)?|quota|restant(es)?|reste|statut|dispo(nible)?s?|valide[s]?)\\b").containsMatchIn(n)
         return sujet && verbe
@@ -412,9 +412,12 @@ object MoteursVideo {
         val direct = if (configure(app, KAGGLE))
             withContext(Dispatchers.IO) { runCatching { verifier(app) }.getOrElse { "❌ ${it.message ?: it.javaClass.simpleName}" } }
             else "Aucun compte Kaggle enregistré (Réglages › IA › Médias › Vidéo IA)."
-        return (if (remettre) "♻️ Moteurs vidéo remis en service.\n" else "") + "🎥 Moteurs vidéo — JARVIS $version\n\n$local\n\n🔎 Vérification en direct :\n$direct"
+        // Comptes Hugging Face : à qui appartient chaque jeton, lesquels sont en pause et le dernier refus de HF mot pour mot.
+        val hf = withContext(Dispatchers.IO) { runCatching { HfJetons.etat(app) }.getOrElse { "Hugging Face : ❌ ${it.message ?: it.javaClass.simpleName}" } }
+        return (if (remettre) "♻️ Moteurs vidéo remis en service.\n" else "") + "🎥 Moteurs vidéo — JARVIS $version\n\n$local\n\n🔎 Vérification en direct :\n$direct\n\n$hf\n" +
+            "(Le quota Hugging Face sert aussi à la musique des montages, aux images de secours et aux retouches.)"
     }
 
     /** Remet tous les moteurs en service (après avoir ajouté une clé, par exemple). */
-    fun reprendre() { pauses.clear(); derniersRefus.clear() }
+    fun reprendre() { pauses.clear(); derniersRefus.clear(); HfJetons.reprendre() }
 }

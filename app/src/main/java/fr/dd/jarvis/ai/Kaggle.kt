@@ -303,6 +303,48 @@ except Exception as e:
         return java.util.Base64.getEncoder().encodeToString(o.toByteArray())
     }
 
+    /** Slug réel du notebook d'après la réponse de SaveKernel (« /code/utilisateur/slug » ou « utilisateur/slug »). */
+    internal fun slugDe(ref: String?, defaut: String = SLUG): String =
+        ref?.trim()?.trimEnd('/')?.substringAfterLast('/')?.takeIf { it.isNotBlank() && it != "null" } ?: defaut
+
+    /**
+     * Supprime le notebook [slug] : c'est le seul moyen, par l'API, d'arrêter ses versions restées en file ou en cours
+     * (sinon une file bloquée finit parfois par démarrer des heures plus tard et consomme le quota GPU pour rien).
+     */
+    private suspend fun supprimer(id: Identifiants, slug: String): Boolean = runCatching {
+        appel(id, "DeleteKernel", JSONObject().put("userName", id.utilisateur).put("kernelSlug", slug)); true
+    }.getOrDefault(false)
+
+    /** Une session d'un essai abandonné est encore en file ou en cours : on l'arrête avant d'en lancer une nouvelle. */
+    private suspend fun nettoyer(id: Identifiants) {
+        for (slug in listOf(SLUG, "$SLUG-2")) {
+            val s = runCatching { appel(id, "GetKernelSessionStatus", JSONObject().put("userName", id.utilisateur).put("kernelSlug", slug)) }.getOrNull() ?: continue
+            val st = s.optString("status").uppercase()
+            if (st.isBlank() || st.contains("QUEUED") || st.contains("RUNNING")) { if (supprimer(id, slug)) delay(10_000) }
+        }
+    }
+
+    /** Envoi, avec un autre nom si « jarvis-video » est encore réservé (notebook supprimé il y a peu). */
+    private suspend fun pousserOuAutreNom(id: Identifiants, corps: JSONObject): String = try { pousser(id, corps) }
+        catch (e: ApiException) {
+            if (e.code == 401 || e.code == 403 || e.code == 429) throw e
+            pousser(id, JSONObject(corps.toString()).put("slug", "${id.utilisateur}/$SLUG-2").put("newTitle", "$SLUG-2"))
+        }
+
+    /** Envoie le notebook (nouvelle version, lancée aussitôt) ; rend son slug réel. */
+    private suspend fun pousser(id: Identifiants, corps: JSONObject): String {
+        val rep = appel(id, "SaveKernel", corps)
+        rep.optString("error").takeIf { it.isNotBlank() && it != "null" }?.let { err ->
+            val c = when {
+                Regex("(?i)phone|verif").containsMatchIn(err) -> 403
+                Regex("(?i)quota|limit|exceed").containsMatchIn(err) -> 429
+                else -> 500
+            }
+            throw ApiException(c, "Kaggle : " + if (c == 403) "vérifie ton numéro de téléphone sur kaggle.com (obligatoire pour le GPU et Internet) — $err" else err)
+        }
+        return slugDe(rep.optString("ref"))
+    }
+
     /** Fin du journal du notebook (texte lisible), pour expliquer un échec. */
     internal fun finJournal(log: String?, max: Int = 260): String {
         if (log.isNullOrBlank()) return ""
@@ -320,6 +362,7 @@ except Exception as e:
     suspend fun animer(id0: Identifiants, plans: List<Plan>, vertical: Boolean, suivi: (String) -> Unit = {}): Map<Int, ByteArray> = verrou.withLock {
         val id = id0.copy(utilisateur = utilisateur(id0))
         val out = LinkedHashMap<Int, ByteArray>()
+        nettoyer(id)
         for ((k, lot) in plans.chunked(PAR_LOT).withIndex()) {
             val jeton = java.util.UUID.randomUUID().toString()
             val texte = script(lot.map { Triple(it.id, imageB64(it.image), it.prompt to images(it.secondes)) }, vertical, jeton)
@@ -329,18 +372,11 @@ except Exception as e:
                 .put("language", "python").put("kernelType", "script").put("isPrivate", true).put("enableGpu", true).put("enableTpu", false)
                 .put("enableInternet", true).put("machineShape", "NvidiaTeslaT4").put("dockerImagePinningType", "latest").put("datasetDataSources", JSONArray()).put("kernelDataSources", JSONArray())
                 .put("competitionDataSources", JSONArray()).put("modelDataSources", JSONArray()).put("categoryIds", JSONArray())
-            val rep = appel(id, "SaveKernel", corps)
-            rep.optString("error").takeIf { it.isNotBlank() && it != "null" }?.let { err ->
-                val c = when {
-                    Regex("(?i)phone|verif").containsMatchIn(err) -> 403
-                    Regex("(?i)quota|limit|exceed").containsMatchIn(err) -> 429
-                    else -> 500
-                }
-                throw ApiException(c, "Kaggle : " + if (c == 403) "vérifie ton numéro de téléphone sur kaggle.com (obligatoire pour le GPU et Internet) — $err" else err)
-            }
+            var slug = pousserOuAutreNom(id, corps)
             // Attente : file d'attente GPU (souvent quelques minutes), chargement du modèle, puis 2 à 5 min par plan.
-            // La durée d'exécution n'est comptée qu'une fois la session démarrée ; une file bloquée est renvoyée une fois,
-            // puis abandonnée (le montage n'attend plus une heure pour rien).
+            // La durée d'exécution n'est comptée qu'une fois la session démarrée. Une file bloquée (souci connu chez Kaggle) :
+            // le notebook est supprimé puis recréé une fois (un simple renvoi restait coincé derrière l'ancienne version),
+            // puis abandonné — et supprimé, pour qu'il ne démarre pas des heures plus tard en consommant le quota.
             val debut = System.currentTimeMillis()
             var debutFile = debut
             var demarre = 0L
@@ -349,21 +385,28 @@ except Exception as e:
             var fini = false
             while (true) {
                 val maintenant = System.currentTimeMillis()
-                if (demarre > 0 && maintenant > demarre + (20 + lot.size * 7) * 60_000L)
+                if (demarre > 0 && maintenant > demarre + (20 + lot.size * 7) * 60_000L) {
+                    supprimer(id, slug)
                     throw ApiException(503, "Kaggle : notebook trop long (plus de ${(maintenant - demarre) / 60_000} min d'exécution)")
+                }
                 if (demarre == 0L) when (decisionFile((maintenant - debutFile) / 60_000, relance)) {
                     "relancer" -> {
                         relance = true
-                        suivi("Kaggle : file bloquée depuis $FILE_MAX_MIN min, notebook renvoyé$etiquette…")
-                        runCatching { appel(id, "SaveKernel", corps) }
+                        suivi("Kaggle : file bloquée depuis $FILE_MAX_MIN min, nouveau notebook$etiquette…")
+                        supprimer(id, slug)
+                        delay(15_000)
+                        slug = runCatching { pousserOuAutreNom(id, corps) }.getOrNull() ?: slug
                         debutFile = System.currentTimeMillis()
                         delay(30_000)
                         continue
                     }
-                    "abandonner" -> throw ApiException(503, "Kaggle : GPU en file d'attente depuis ${(maintenant - debut) / 60_000} min, " +
-                        "file bloquée côté Kaggle (même après un renvoi) — réessaie plus tard")
+                    "abandonner" -> {
+                        supprimer(id, slug)
+                        throw ApiException(503, "Kaggle : GPU en file d'attente depuis ${(maintenant - debut) / 60_000} min, " +
+                            "file bloquée côté Kaggle (même avec un nouveau notebook) — réessaie plus tard")
+                    }
                 }
-                val essai = runCatching { appel(id, "GetKernelSessionStatus", JSONObject().put("userName", id.utilisateur).put("kernelSlug", SLUG)) }
+                val essai = runCatching { appel(id, "GetKernelSessionStatus", JSONObject().put("userName", id.utilisateur).put("kernelSlug", slug)) }
                 essai.exceptionOrNull()?.let { e -> if (e is ApiException && (e.code == 401 || e.code == 403)) throw e }
                 val s = essai.getOrNull()
                 if (s == null) { delay(20_000); continue }
@@ -375,12 +418,12 @@ except Exception as e:
                     // Juste après un renvoi, l'ancienne version bloquée peut apparaître annulée : ce n'est pas un échec.
                     statut.contains("CANCEL") && relance && System.currentTimeMillis() - debutFile < 3 * 60_000L -> {}
                     statut.contains("ERROR") || statut.contains("CANCEL") -> {
-                        val sortie = runCatching { appel(id, "ListKernelSessionOutput", JSONObject().put("userName", id.utilisateur).put("kernelSlug", SLUG)) }.getOrNull()
+                        val sortie = runCatching { appel(id, "ListKernelSessionOutput", JSONObject().put("userName", id.utilisateur).put("kernelSlug", slug)) }.getOrNull()
                         val raison = (s.optString("failureMessage").takeIf { it.isNotBlank() && it != "null" } ?: "") + finJournal(sortie?.optString("log")).let { if (it.isBlank()) "" else " — $it" }
                         throw ApiException(if (Regex("(?i)quota|exceed").containsMatchIn(raison)) 429 else 500, "Kaggle : le notebook a échoué${if (raison.isBlank()) "" else " ($raison)"}")
                     }
                     statut.contains("COMPLETE") -> {
-                        val sortie = appel(id, "ListKernelSessionOutput", JSONObject().put("userName", id.utilisateur).put("kernelSlug", SLUG))
+                        val sortie = appel(id, "ListKernelSessionOutput", JSONObject().put("userName", id.utilisateur).put("kernelSlug", slug))
                         val fichiers = sortie.optJSONArray("files") ?: JSONArray()
                         val liens = (0 until fichiers.length()).mapNotNull { fichiers.optJSONObject(it) }.associate { it.optString("fileName") to it.optString("url") }
                         val resultat = liens["resultat.json"]?.let { runCatching { JSONObject(String(telecharger(it))) }.getOrNull() }
