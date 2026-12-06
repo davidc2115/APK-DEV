@@ -151,7 +151,7 @@ JETON = "$jeton"
 MODELE = "$MODELE"
 VERTICAL = ${if (vertical) "True" else "False"}
 PLANS = json.loads(base64.b64decode("$paquet").decode("utf-8"))
-NEG = "worst quality, inconsistent motion, blurry, jittery, distorted, deformed face, extra limbs, text, watermark"
+NEG = "worst quality, inconsistent motion, blurry, jittery, distorted, deformed face, extra limbs, morphing, melting body, warped shapes, motion blur smear, text, watermark"
 OUT = "/kaggle/working"
 resultat = {"jeton": JETON, "ok": [], "erreurs": {}}
 def log(*a):

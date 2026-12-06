@@ -45,7 +45,9 @@ object VideoGen {
     private const val HF_SPACE = "https://zerogpu-aoti-wan2-2-fp8da-aoti-faster.hf.space"
     /** Prompt négatif par défaut du Space (modèle Wan, rédigé en chinois). */
     private const val NEGATIF = "色调艳丽, 过曝, 静态, 细节模糊不清, 字幕, 风格, 作品, 画作, 画面, 静止, 整体发灰, 最差质量, 低质量, JPEG压缩残留, 丑陋的, 残缺的, 多余的手指, " +
-        "画得不好的手部, 画得不好的脸部, 畸形的, 毁容的, 形态畸形的肢体, 手指融合, 静止不动的画面, 杂乱的背景, 三条腿, 背景人很多, 倒着走"
+        "画得不好的手部, 画得不好的脸部, 畸形的, 毁容的, 形态畸形的肢体, 手指融合, 静止不动的画面, 杂乱的背景, 三条腿, 背景人很多, 倒着走, " +
+        // Déformations des actions amples : corps qui fond, se change en tache floue ou se transforme.
+        "身体变形, 融化, 运动模糊, 物体变形, 角色变形, morphing, melting, motion blur, warped body"
     private val http = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(320, TimeUnit.SECONDS).callTimeout(360, TimeUnit.SECONDS).build()
 
     fun dossier(app: JarvisApp) = File(app.filesDir, "videos_ia").apply { mkdirs() }

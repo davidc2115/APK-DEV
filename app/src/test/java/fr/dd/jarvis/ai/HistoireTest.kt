@@ -91,8 +91,8 @@ class HistoireTest {
         // Animation : lente avancée sur le visage et larmes en gros plan ; mouvement discret sinon.
         assertTrue(Histoire.promptAnimation(gros).contains("slow dramatic push-in on the face, tears rolling down"))
         val anim = Histoire.promptAnimation(large.copy(visuel = "Wide shot of the village", ton = ""))
-        assertTrue(anim, anim.contains("slow cinematic dolly-in") && anim.contains("big readable body movements") && anim.contains("bodies and faces keep their exact shape"))
-        assertTrue(Histoire.consigne(persos, 40).contains("UNE GRANDE ACTION DU CORPS"))
+        assertTrue(anim, anim.contains("slow cinematic dolly-in") && anim.contains("controlled body movements at a moderate, deliberate pace") && anim.contains("keep their exact shape and proportions"))
+        assertTrue(Histoire.consigne(persos, 40).contains("ACTION DU CORPS bien visible mais MESURÉE"))
         assertTrue(Histoire.promptAnimation(large.copy(visuel = "Medium shot of Vercingérix", ton = "")).contains("gentle handheld drift"))
         assertTrue(Histoire.promptAnimation(large.copy(visuel = "Vercingérix runs", action = true)).contains("camera follows the action"))
         // Consignes d'image POSITIVES : une négation (« jamais des yeux sur le pare-brise ») faisait dessiner ce qu'elle interdit.
