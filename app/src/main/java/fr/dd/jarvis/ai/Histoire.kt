@@ -149,6 +149,7 @@ RÈGLES
 - Découpage de VRAI film : alterne plans larges (action, les deux personnages), plans moyens et champ / contrechamp pendant un dialogue (celui qui parle cadré en plan rapproché, l'autre de dos ou de profil au bord de l'image, ou absent).
 - Rythme de micro-drama TikTok (fruit story) : on entre EN PLEINE SITUATION (accusation, découverte, arrivée fracassante), puis déni ou mensonge qui aggrave tout, preuve ou RÉVÉLATION, et chute ou cliffhanger. Au moins un plan sur trois est un GROS PLAN (« close-up » dans le visuel) sur une réaction forte : choc, larmes, colère, sourire en coin ; varie les angles (plongée, contre-plongée, par-dessus l'épaule). Si l'histoire le permet, au moins 2 lieux pour 30 s ou plus.
 - « visuel » EN ANGLAIS : qui est dans le plan (par son nom), ce qu'il fait, son expression, le cadrage (close-up, medium shot, wide shot), l'angle et un mouvement visible (gestes, marche, vent dans les cheveux…). Chaque personnage n'apparaît qu'UNE fois dans l'image. Celui qui parle est tourné vers la caméra ou de trois quarts, visage bien visible et grand, BOUCHE FERMÉE (sa bouche est animée ensuite). Jamais de texte dans l'image.
+- « animation » EN ANGLAIS : ce qui bouge PENDANT le plan, dans l'ordre et concrètement (« he storms in, slams the box on the table and points at her; she jumps back »), mouvement de caméra compris. Au moins UNE GRANDE ACTION DU CORPS bien visible par plan (marcher vers quelqu'un, se retourner d'un coup, se pencher, saisir / ouvrir / lancer un objet, sauter, reculer) — jamais seulement une expression du visage ou un personnage planté qui parle.
 - « personnages » : les personnages ENREGISTRÉS visibles dans le plan.
 - « lieu » : identifiant court ; tous les plans d'un même lieu ont le même identifiant (même décor). Décris chaque lieu une seule fois dans « lieux », en anglais (décor, époque, lumière, couleurs).
 - « style » EN ANGLAIS : un seul rendu pour tout le film (ex. « $STYLE_DEFAUT »).
@@ -161,7 +162,7 @@ ${catalogueVoix()}
 
 Réponds UNIQUEMENT par ce JSON :
 {"titre": "...", "legende": "légende TikTok accrocheuse + 3 à 5 hashtags", "style": "...", "lieux": {"rue": "..."}, "figurants": {"Le serveur": "..."},
- "voix": {"Nom": "Puck"}, "plans": [{"lieu": "rue", "visuel": "...", "personnages": ["Nom"], "parle": "Nom", "replique": "...", "ton": "...", "action": false, "duree": 3, "ecran": ""}]}
+ "voix": {"Nom": "Puck"}, "plans": [{"lieu": "rue", "visuel": "...", "animation": "...", "personnages": ["Nom"], "parle": "Nom", "replique": "...", "ton": "...", "action": false, "duree": 3, "ecran": ""}]}
 """.trim()
 
     private fun cle(s: String) = Personnages.slug(s)
@@ -228,7 +229,7 @@ RÈGLES ABSOLUES
 - EXACTEMENT $n plans, dans le même ordre, avec SON numéro (« n ») : n'en ajoute, n'en retire, n'en fusionne aucun. Le dernier plan est aussi important que le premier.
 - Rien d'inventé : aucune réplique, aucune narration, aucun personnage, objet, lieu ou péripétie qu'il n'a pas écrits. ${if (avecRepliques) "« parle » / « replique » : seulement les répliques qu'il a écrites entre guillemets, MOT POUR MOT, dans le plan où il les a mises ; sinon vides." else "« parle » et « replique » restent VIDES partout (il n'a écrit aucune réplique)."}
 - « visuel » EN ANGLAIS : l'image de DÉBUT du plan avec TOUT ce qu'il décrit : décor, qui est où, posture, gestes, expression du visage, objets, cadrage (close-up, medium shot, wide shot) et angle de caméra. Nomme chaque personnage à chaque fois (son nom enregistré, ou toujours le même nom court de figurant).
-- « animation » EN ANGLAIS : ce qui bouge PENDANT le plan, dans l'ordre et concrètement (« she turns around quickly, frowns and points the wooden spoon at him; he steps back and raises both hands »), y compris le mouvement de caméra. C'est ce que l'animateur IA va jouer : rien d'abstrait.
+- « animation » EN ANGLAIS : ce qui bouge PENDANT le plan, dans l'ordre et concrètement (« she turns around quickly, frowns and points the wooden spoon at him; he steps back and raises both hands »), y compris le mouvement de caméra. C'est ce que l'animateur IA va jouer : rien d'abstrait. Chaque plan contient au moins UNE GRANDE ACTION DU CORPS bien visible (marcher vers quelqu'un, se retourner d'un coup, se pencher, saisir / ouvrir / lancer un objet, sauter, reculer, tomber assis) — jamais seulement une expression du visage ou un personnage planté qui parle.
 - « personnages » : les personnages ENREGISTRÉS visibles dans le plan. Ses personnages enregistrés jouent les rôles qu'il leur donne dans sa demande (ex. « l'homme, c'est David ; le chien, c'est Athos ») ; un rôle sans personnage enregistré devient un figurant.
 - « figurants » : chaque personnage NON enregistré (la femme, l'homme, un animal…) avec UNE apparence fixe en anglais d'après son texte (âge, cheveux, yeux, morphologie, race de l'animal, couleurs) et une tenue précise que tu choisis si elle n'est pas décrite — identique dans TOUS les plans. Exemple : {"Emma": "young woman, long wavy blond hair, blue eyes, slim, light green cardigan over a white t-shirt, jeans"}.
 - « lieu » : un identifiant par décor (le même pour tous les plans de ce décor) ; « lieux » : chaque décor décrit en anglais d'après son texte (couleurs, meubles, matières, lumière).
@@ -349,7 +350,7 @@ SCÈNES DE 10 SECONDES (prioritaire sur la durée des plans ci-dessus) : chaque 
         val autres = p.personnages.filter { it != p.parle }
         val jeu = if (p.parle.isNotBlank() && p.parle != NARRATEUR)
             "${p.parle} is talking${if (autres.isNotEmpty()) " to ${autres.joinToString(" and ")}" else ""}: mouth opening and closing naturally as if speaking, " +
-                "expressive face${if (p.ton.isNotBlank()) " (${p.ton})" else ""}, natural hand gestures and head movements" +
+                "expressive face${if (p.ton.isNotBlank()) " (${p.ton})" else ""}, broad expressive hand gestures, leaning and turning the whole body while talking" +
                 (if (autres.isNotEmpty()) ", ${autres.joinToString(" and ")} listening and reacting" else "") + ". "
         else "Lively natural motion of the characters. "
         // Mouvements écrits plan par plan (ton découpage) : c'est eux que l'animation doit jouer.
@@ -363,9 +364,10 @@ SCÈNES DE 10 SECONDES (prioritaire sur la durée des plans ci-dessus) : chaque 
      * Jeu d'acteur de film d'animation, pour TOUS les moteurs (Hugging Face, NVIDIA, Kaggle) : sans lui, les clips restaient
      * presque figés, comme une photo qui respire.
      */
-    internal const val VIVANT = "Cinematic animated feature film shot with lifelike acting: characters blink, breathe, shift their weight, " +
-        "move their head and shoulders naturally; hair and clothes react to the motion; the background stays alive (lights flicker, " +
-        "steam, snow, dust or leaves drift when present). Smooth, natural motion, no morphing."
+    internal const val VIVANT = "Cinematic animated feature film shot with Pixar-style acting: the characters perform the action fully and clearly, " +
+        "with big readable body movements and strong key poses (stepping, turning, leaning, reaching, grabbing), plus natural secondary motion " +
+        "(blinks, breathing, hair and clothes reacting); the background stays alive (lights flicker, steam, snow, dust or leaves drift when present). " +
+        "Smooth, coherent motion; bodies and faces keep their exact shape."
 
     /** Mouvement de caméra selon le cadrage : avancée sur un gros plan, travelling sur un plan large, suivi sur une action. */
     internal fun camera(p: Plan): String = when {
