@@ -342,15 +342,19 @@ class Brain(
         // Itinéraire : TOUJOURS lancé directement, sans question ni passage par l'IA — même quand une consigne demande
         // d'ajouter une information à la réponse (avant, la demande partait alors à l'IA, qui demandait « veux-tu que je
         // lance l'itinéraire ? », et le « oui » ne lançait rien). « Oui » à une telle question : le guidage part.
+        // Navigation : priorité absolue au chemin déterministe, y compris lorsque la demande est routée vers Hermès.
+        // Sinon Hermès peut demander une confirmation conversationnelle ; le « oui » repart alors au modèle au lieu
+        // d'exécuter l'itinéraire. Une demande explicite et un « oui » qui valide une question d'itinéraire déclenchent
+        // directement le même outil, sans étape de confirmation supplémentaire.
+        CommandesDirectes.suiteNavigation(texteUser, history)?.let { dest ->
+            onStatus("🧭 Navigation…")
+            return reflexe(tools.execute("naviguer", JSONObject().put("destination", dest)).text)
+        }
+        CommandesDirectes.intention(texteUser)?.takeIf { it.outil == "naviguer" }?.let { i ->
+            onStatus(i.statut)
+            executerDirecte(i)?.let { return reflexe(it) }
+        }
         if (!pourHermes) {
-            CommandesDirectes.suiteNavigation(texteUser, history)?.let { dest ->
-                onStatus("🧭 Navigation…")
-                return reflexe(tools.execute("naviguer", JSONObject().put("destination", dest)).text)
-            }
-            CommandesDirectes.intention(texteUser)?.takeIf { it.outil == "naviguer" }?.let { i ->
-                onStatus(i.statut)
-                executerDirecte(i)?.let { return reflexe(it) }
-            }
             // « Lance la navigation vers mon (1er) rendez-vous / chez Dupont / de 14 h » : le bon rendez-vous de l'agenda,
             // puis le guidage vers son adresse — jamais seulement le planning.
             if (NavigationRdv.demande(texteUser) != null) {

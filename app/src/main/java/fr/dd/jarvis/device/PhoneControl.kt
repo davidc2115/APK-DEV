@@ -618,8 +618,11 @@ class PhoneControl(private val ctx: Context) {
     /** Lance une URI GPS vers le paquet choisi, sans passer par am start qui pouvait annoncer un faux succès. */
     private fun ouvrirNavigation(uri: String, paquet: String, nom: String, destination: String): String {
         if (!installed(paquet)) return "❌ $nom n'est pas installé sur ce téléphone."
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uri)).setPackage(paquet)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        // Waze peut déjà être au premier plan / dans sa tâche existante : CLEAR_TOP peut réafficher
+        // son écran d'accueil au lieu de traiter le nouveau deep link. On conserve ce drapeau pour les autres GPS.
+        val flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+            (if (paquet == "com.waze") 0 else Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uri)).setPackage(paquet).addFlags(flags)
         val resolu = runCatching {
             ctx.packageManager.resolveActivity(intent, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY) != null
         }.getOrDefault(false)
@@ -637,7 +640,14 @@ class PhoneControl(private val ctx: Context) {
         val m = when (mode.trim().lowercase()) { "marche", "a pied", "à pied", "walking", "w" -> "w"; "velo", "vélo", "bicycling", "b" -> "b"; else -> "d" }
         val a = appli.trim().lowercase()
         if (a.contains("waze")) {
-            val uri = if (point != null) "waze://?ll=${point.first},${point.second}&navigate=yes" else "waze://?q=" + Uri.encode(dest) + "&navigate=yes"
+            // Waze documente deux formes distinctes : q pour une adresse, ll pour un point GPS.
+            // Ne pas mélanger q et ll : le paramètre de recherche peut prendre le dessus et faire perdre
+            // la destination GPS, ce qui ouvre Waze sans charger le trajet.
+            val uri = if (point != null) {
+                "https://waze.com/ul?ll=${point.first}%2C${point.second}&navigate=yes&utm_source=fr.dd.jarvis"
+            } else {
+                "https://waze.com/ul?q=${Uri.encode(dest)}&navigate=yes&utm_source=fr.dd.jarvis"
+            }
             return ouvrirNavigation(uri, "com.waze", "Waze", dest)
         }
         if (a.isNotBlank() && !a.contains("google") && !a.contains("maps")) {
