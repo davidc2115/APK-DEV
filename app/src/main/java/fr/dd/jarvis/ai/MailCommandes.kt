@@ -72,6 +72,8 @@ object MailCommandes {
         val l = mutableListOf<String>()
         if (!a.optString("partout").equals("true", true)) l += "in:inbox"
         l += when (action) { "non_lu" -> "is:read"; "lu" -> "is:unread"; else -> "-label:" + gmailLabel(prefixe + "Traité") }
+        // « Traité » ne touche JAMAIS les non lus (ils restent dans la boîte de réception), sauf demande explicite.
+        if (action == "traite" && !a.optString("inclure_non_lus").equals("true", true)) l += "-is:unread"
         a.optString("expediteur").trim().takeIf { it.isNotBlank() }?.let { l += "from:(${it.replace(Regex("[()\"]"), "")})" }
         a.optString("recherche").trim().takeIf { it.isNotBlank() && it.lowercase() !in setOf("tous", "tout", "toutes") }?.let { r ->
             l += if (Regex("\\b(from|subject|to|older_than|newer_than|label|has|is|in|after|before):").containsMatchIn(r)) r

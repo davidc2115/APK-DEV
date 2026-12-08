@@ -39,6 +39,8 @@ class MailCommandesTest {
         val q = MailCommandes.requeteGmail("lu", JSONObject().put("libelle", "Super U/Pubs").put("expediteur", "magasins-u.com"), "")
         assertTrue(q, q.contains("in:inbox") && q.contains("is:unread") && q.contains("label:super-u-pubs") && q.contains("from:(magasins-u.com)"))
         assertTrue(MailCommandes.requeteGmail("traite", JSONObject(), "").contains("-label:traité"))
+        assertTrue(MailCommandes.requeteGmail("traite", JSONObject(), "").contains("-is:unread"))
+        assertFalse(MailCommandes.requeteGmail("traite", JSONObject().put("inclure_non_lus", "true"), "").contains("-is:unread"))
     }
 }
 

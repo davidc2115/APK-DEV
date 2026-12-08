@@ -181,11 +181,12 @@ class ToolBox(
                 "restants" to prop("« true » (défaut) pour ne garder que les rendez-vous restants aujourd'hui, « false » pour toute la journée."),
                 "calendar" to prop("Nom d'un agenda précis (optionnel).")
             )))
-        put(tool("marquer_mails_traites", "Marque des mails comme LUS, NON LUS ou TRAITÉS (lus + libellé « Traité ») : TOUS (toute la boîte de réception, sans limite de nombre) ou seulement ceux demandés (expéditeur, mots, libellé/catégorie, période, identifiants). Une seule confirmation. Compte Google requis.",
+        put(tool("marquer_mails_traites", "Marque des mails comme LUS, NON LUS ou TRAITÉS (lus + libellé « Traité ») : TOUS (toute la boîte de réception, sans limite de nombre) ou seulement ceux demandés (expéditeur, mots, libellé/catégorie, période, identifiants). Une seule confirmation. Compte Google requis. « Traité » ne touche jamais les mails NON LUS (sauf inclure_non_lus=true sur demande expresse).",
             mapOf(
                 "action" to prop("lu | non_lu | traite (défaut : traite ; « marque comme lu » = lu)."),
                 "traite" to prop("Ancien paramètre : « false » = action lu."),
                 "tous" to prop("« true » : tous les mails concernés de la boîte de réception (sinon les filtres ci-dessous ; sans filtre = tous)."),
+                "inclure_non_lus" to prop("« true » UNIQUEMENT si l'utilisateur demande expressément de marquer aussi les NON LUS comme traités (par défaut, les non lus ne sont jamais touchés)."),
                 "expediteur" to prop("Expéditeur (nom, adresse ou domaine)."),
                 "recherche" to prop("Mots à retrouver dans l'expéditeur ou l'objet (ou requête Gmail : from:, subject:, older_than:…)."),
                 "libelle" to prop("Libellé / catégorie de l'utilisateur, ex. « Pubs », « Impôts », « Super U/Tickets de caisse »."),
@@ -2392,12 +2393,21 @@ class ToolBox(
         val filtreCompte = a.optString("compte").trim().lowercase()
         val comptes = store.gmailAccounts.filter { if (filtreCompte.isBlank()) store.mailActive(it) else it.lowercase().contains(filtreCompte) }
         if (comptes.isEmpty()) return ToolResult("Aucun compte Google ne correspond à « ${a.optString("compte")} ».", direct = true)
+        // Tri automatique désactivé : un automatisme (Hermès, tâche de fond) ne range plus rien ; en conversation, on demande.
+        if (action == "traite" && !triAutoriseMalgreDesactivation("Le tri automatique des mails est désactivé. Marquer quand même ces mails comme traités ?"))
+            return ToolResult("⏸️ Tri des mails désactivé : rien n'a été marqué comme traité.", direct = true)
+        val inclureNonLus = a.optString("inclure_non_lus").equals("true", true)
         // 1) Ce qui est concerné, compte par compte.
         val cibles = mutableMapOf<String, Pair<String, List<String>>>()   // compte → (jeton, ids)
         val erreurs = mutableListOf<String>()
         for (c in comptes) runCatching {
             val token = fr.dd.jarvis.device.GmailApi.jeton(app, c)
-            val l = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { if (ids.isNotEmpty()) ids else fr.dd.jarvis.device.GmailApi.idsRecherche(token, q, 20_000) }
+            val l = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                if (ids.isEmpty()) fr.dd.jarvis.device.GmailApi.idsRecherche(token, q, 20_000)
+                // Identifiants donnés : les non lus sont écartés de « traité » (ils restent dans la boîte de réception).
+                else if (action == "traite" && !inclureNonLus) ids.filter { id -> runCatching { "UNREAD" !in fr.dd.jarvis.device.GmailApi.entetes(token, id).third }.getOrDefault(false) }
+                else ids
+            }
             if (l.isNotEmpty()) cibles[c] = token to l
         }.onFailure { erreurs += "$c : ${it.message}" }
         val total = cibles.values.sumOf { it.second.size }
@@ -2555,8 +2565,18 @@ class ToolBox(
     private fun reglerTriMails(a: JSONObject): ToolResult =
         ToolResult("📧 Le tri ne concerne que les mails LUS : chacun rejoint son libellé et sort de la boîte principale. Les mails non lus restent dans la boîte de réception, sans être touchés, et seront triés une fois lus.", direct = true)
 
+    /**
+     * Tri désactivé (agent courrier en pause ou puce « Tri désactivé ») : demande une confirmation FORCÉE, sans passer par
+     * « Toujours autoriser ». En conversation, l'utilisateur peut accepter ; un automatisme d'arrière-plan (cronjob Hermès,
+     * tâche de fond) est refusé : plus aucun tri ne se fait tout seul quand il est désactivé.
+     */
+    private suspend fun triAutoriseMalgreDesactivation(question: String): Boolean =
+        (store.agentMails.value && store.agentRanger.value) || confirmBrut(question, true)
+
     private suspend fun trierMails(a: JSONObject): ToolResult {
         if (!store.mailConfigured()) return ToolResult("Les mails ne sont pas configurés (Réglages › Comptes › Mails).")
+        if (!triAutoriseMalgreDesactivation("Le tri automatique des mails est désactivé. Trier quand même les mails lus maintenant ?"))
+            return ToolResult("⏸️ Tri des mails désactivé : rien n'a été rangé. Réactive-le dans Réglages › Agents › Agent courrier.", direct = true)
         val count = (a.optString("count").toIntOrNull() ?: 150).coerceIn(5, 500)
         val (classes, ranges) = try {
             fr.dd.jarvis.ai.MailTri.trierLus(app, count, a.optString("compte").ifBlank { null })

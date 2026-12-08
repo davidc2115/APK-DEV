@@ -28,9 +28,12 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
 
-/** Politique de déclenchement du rangement : indépendant de l'analyse des nouveaux mails. */
-internal fun gmailOrganizerEnabled(agentRanger: Boolean, only: String?): Boolean =
-    agentRanger && (only == null || only == "mails")
+/**
+ * Politique de déclenchement du rangement : il faut l'agent courrier ACTIF et le tri ACTIVÉ. Mettre l'agent courrier en
+ * pause arrête donc aussi le tri automatique (avant, le tri continuait tant que la puce « Tri activé » restait allumée).
+ */
+internal fun gmailOrganizerEnabled(agentRanger: Boolean, only: String?, agentMails: Boolean = true): Boolean =
+    agentMails && agentRanger && (only == null || only == "mails")
 
 
 object AgentsScheduler {
@@ -129,7 +132,7 @@ class AgentsWorker(private val ctx: Context, params: WorkerParameters) : Corouti
                 }
             },
             "Rangement Gmail" to {
-                if (gmailOrganizerEnabled(store.agentRanger.value, only)) {
+                if (gmailOrganizerEnabled(store.agentRanger.value, only, store.agentMails.value)) {
                     if (enLigne) mailsLus() else journal.append("- ⏸️ Rangement Gmail : reporté, connexion Internet indisponible.\n")
                 }
             },
@@ -148,7 +151,7 @@ class AgentsWorker(private val ctx: Context, params: WorkerParameters) : Corouti
             val journalStart = journal.length
             val active = when (nom) {
                 "Mails" -> store.agentMails.value && (only == null || only == "mails")
-                "Rangement Gmail" -> gmailOrganizerEnabled(store.agentRanger.value, only)
+                "Rangement Gmail" -> gmailOrganizerEnabled(store.agentRanger.value, only, store.agentMails.value)
                 "Factures" -> store.agentFactures.value && only == null
                 "Planning", "Tâches personnelles" -> store.agentPlanning.value && only == null
                 "Notifications" -> store.agentNotifs.value && (only == null || only == "notifs")
@@ -224,7 +227,7 @@ class AgentsWorker(private val ctx: Context, params: WorkerParameters) : Corouti
 
     /** Tri des mails LUS : ceux que tu as lus depuis le dernier passage rejoignent leur libellé (hors boîte principale). */
     private suspend fun mailsLus() {
-        if (!store.agentRanger.value || store.gmailAccounts.isEmpty()) return
+        if (!store.agentMails.value || !store.agentRanger.value || store.gmailAccounts.isEmpty()) return
         val deja = readSet("agent_tri_lus.txt")
         val (classes, ranges) = MailTri.trierLus(app, 60, deja = deja, archiver = store.agentArchiver.value)
         if (classes.isEmpty()) return

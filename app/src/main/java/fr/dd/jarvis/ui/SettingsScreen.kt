@@ -1553,7 +1553,7 @@ fun SettingsScreen(app: JarvisApp, onAsk: (String) -> Unit = {}) {
                             HudChip(if (store.agentMails.value) "Désactiver" else "Activer", store.agentMails.value) { store.agentMails.set(!store.agentMails.value) }
                         }
                         HudDivider()
-                        Text("Options de rangement Gmail", color = HudDim, fontSize = 10.sp)
+                        Text("Options de rangement Gmail" + if (!store.agentMails.value) " — en pause avec l'agent courrier (aucun tri automatique)" else " — seuls les mails LUS sont triés", color = HudDim, fontSize = 10.sp)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             HudChip(if (store.agentRanger.value) "🏷️ Tri activé" else "🏷️ Tri désactivé", store.agentRanger.value) { store.agentRanger.set(!store.agentRanger.value) }
                             HudChip(if (store.agentArchiver.value) "📥 Archivage activé" else "📥 Archivage désactivé", store.agentArchiver.value) { store.agentArchiver.set(!store.agentArchiver.value) }
