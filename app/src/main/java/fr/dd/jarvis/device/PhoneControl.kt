@@ -637,7 +637,14 @@ class PhoneControl(private val ctx: Context) {
         val m = when (mode.trim().lowercase()) { "marche", "a pied", "à pied", "walking", "w" -> "w"; "velo", "vélo", "bicycling", "b" -> "b"; else -> "d" }
         val a = appli.trim().lowercase()
         if (a.contains("waze")) {
-            val uri = if (point != null) "waze://?ll=${point.first},${point.second}&navigate=yes" else "waze://?q=" + Uri.encode(dest) + "&navigate=yes"
+            // Utiliser le lien HTTPS officiel Waze sur Android. Le schéma propriétaire waze:// peut ouvrir
+            // l'accueil (itinéraires récents) sans appliquer la destination sur certains lancements en arrière-plan.
+            // Le lien universel /ul transmet explicitement la destination et demande le démarrage du guidage.
+            val uri = if (point != null) {
+                "https://waze.com/ul?ll=${point.first},${point.second}&navigate=yes"
+            } else {
+                "https://waze.com/ul?q=" + Uri.encode(dest) + "&navigate=yes"
+            }
             return ouvrirNavigation(uri, "com.waze", "Waze", dest)
         }
         if (a.isNotBlank() && !a.contains("google") && !a.contains("maps")) {
