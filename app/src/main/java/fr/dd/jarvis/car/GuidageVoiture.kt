@@ -207,33 +207,16 @@ object GuidageVoiture {
 
         // 1. Android Auto lance lui-même son GPS (JARVIS ouvert dans Android Auto pendant le trajet).
         if (NavigationVoiture.contexte != null) {
-            val t0 = System.currentTimeMillis()
+            // Le retour d'Android Auto confirme seulement que l'intent a été transmis, pas que Waze
+            // a validé son écran « Y aller ». L'état du GPS projeté n'est pas exposé au téléphone :
+            // attendre 5 s ne peut donc pas améliorer la confirmation et ralentit inutilement la réponse.
             val accepte = NavigationVoiture.lancer(destination, point)
-            journal.noter("voiture", "Android Auto ${if (accepte) "a accepté la demande (pas une preuve de guidage)" else "a refusé"} ${geo(destination, point)}")
+            journal.noter("voiture", "Android Auto ${if (accepte) "a accepté la demande (guidage non vérifiable depuis le téléphone)" else "a refusé"} ${geo(destination, point)}")
             if (!accepte) {
-                // Le contexte Android Auto existe : ne pas lancer une seconde navigation sur le téléphone en arrière-plan.
                 journal.noter("voiture", "Android Auto a refusé la demande ; aucun lancement de secours sur le téléphone")
                 return "⚠️ Android Auto a refusé la demande d'itinéraire vers $nom. Le guidage n'a pas été confirmé et je n'ai pas lancé une deuxième application sur le téléphone."
             }
-            // Android Auto pilote le GPS de l'écran de voiture. Ses API ne renvoient pas l'état du calcul
-            // d'itinéraire à l'application téléphone : les notifications et l'audio du téléphone ne sont que
-            // des indices facultatifs et peuvent être absents même quand l'écran voiture a bien démarré.
-            // On conserve une courte fenêtre pour une confirmation positive, mais son absence ne doit plus
-            // être présentée comme un échec du lancement ni déclencher un second lancement sur le téléphone.
-            when (attendre(t0, 5_000, app)) {
-                true -> {
-                    journal.noter("voiture", "guidage confirmé par un signal disponible après transmission Android Auto vers $nom")
-                    return "🧭 Android Auto a reçu l'itinéraire vers $nom et le guidage est confirmé."
-                }
-                false -> {
-                    journal.noter("voiture", "itinéraire transmis à Android Auto vers $nom ; aucun signal de confirmation remonté au téléphone (état écran voiture non exposé)")
-                    return "🧭 Itinéraire transmis à Android Auto vers $nom. L'état du guidage sur l'écran de la voiture ne remonte pas à JARVIS sur cet appareil ; vérifie que Waze ou Google Maps affiche bien la destination. Je ne relance pas une deuxième navigation sur le téléphone."
-                }
-                null -> {
-                    journal.noter("voiture", "itinéraire transmis à Android Auto vers $nom ; confirmation non exposée par le système")
-                    return "🧭 Itinéraire transmis à Android Auto vers $nom. Android Auto ne communique pas à JARVIS l'état du guidage sur l'écran de la voiture ; vérifie simplement que la destination s'affiche. Je ne lance pas de deuxième navigation sur le téléphone."
-                }
-            }
+            return "🧭 Itinéraire transmis à Android Auto vers $nom. Si Waze affiche l'aperçu, valide « Y aller » sur l'écran de la voiture : Android Auto ne permet pas à JARVIS de confirmer ce bouton à distance."
         } else echecs += "JARVIS n'a pas de contexte écran Android Auto ; tentative via le téléphone"
 
         // 2. L'appli de navigation du téléphone (Waze de préférence) : son guidage s'affiche dans la voiture.
