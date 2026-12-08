@@ -93,6 +93,18 @@ object Routines {
 
     internal fun norm(s: String) = fr.dd.jarvis.societe.core.normaliser(s).replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
 
+    /**
+     * Capture une erreur d'action sans jamais avaler l'annulation de la routine.
+     * Une routine interrompue (service arrêté, tâche annulée) ne doit pas lancer l'action suivante.
+     */
+    internal suspend fun <T> sansMasquerAnnulation(action: suspend () -> T): T? = try {
+        action()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (_: Throwable) {
+        null
+    }
+
     /** Texte réduit à l'essentiel (« Jarvis, je pars s'il te plaît ! » → « je pars »). */
     internal fun essentiel(texte: String): String = norm(texte)
         .replace(Regex("^(ok |hey |dis |bon )?jarvis "), "")
@@ -275,12 +287,17 @@ object Routines {
                 if (poele && poeleAvant) kotlinx.coroutines.delay(4000)
                 poeleAvant = poele
                 val t0 = System.currentTimeMillis()
-                val direct = runCatching { brain.reflexeSeul(a) }.getOrNull()
+                val direct = sansMasquerAnnulation { brain.reflexeSeul(a) }
                 // L'action seule : avec la conversation, l'IA voyait « passe en mode coucher » et RELANÇAIT la routine en
                 // cours, imbriquée (très long, actions mélangées). Tes consignes et notes, elles, sont lues dans tous les cas.
-                val rep = direct ?: runCatching {
+                // Une annulation arrête immédiatement la routine ; seule une vraie erreur ordinaire déclenche le repli IA.
+                val rep = direct ?: try {
                     brain.reply(listOf(ChatMsg(true, a)), apprendre = false, vocal = CanalDemande.vocal) { }
-                }.getOrElse { "❌ ${it.message ?: it.javaClass.simpleName}" }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    "❌ ${e.message ?: e.javaClass.simpleName}"
+                }
                 fr.dd.jarvis.voice.JournalVoix.noter("routine", "« ${a.take(60)} » ${if (direct != null) "sans IA" else "comme une demande normale"} en ${System.currentTimeMillis() - t0} ms : ${rep.lineSequence().firstOrNull().orEmpty().take(80)}")
                 lignes += ligne(a, rep)
             }

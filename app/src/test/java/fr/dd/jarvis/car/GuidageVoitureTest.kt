@@ -27,6 +27,25 @@ class GuidageVoitureTest {
         GuidageVoiture.reinitialiserPourTests()
     }
 
+    @Test fun unGuidageSansBoutonNestJamaisSupposeSurTelephoneVerrouille() {
+        assertTrue(GuidageVoiture.peutSupposerGuidageSansBouton(verrouille = false, accessibiliteActive = true))
+        assertTrue(!GuidageVoiture.peutSupposerGuidageSansBouton(verrouille = true, accessibiliteActive = true))
+        assertTrue(!GuidageVoiture.peutSupposerGuidageSansBouton(verrouille = false, accessibiliteActive = false))
+        assertTrue(!GuidageVoiture.peutSupposerGuidageSansBouton(verrouille = true, accessibiliteActive = false))
+    }
+
+    @Test fun notificationAndroidAutoEviteDeDemanderLeDeverrouillageDuTelephone() {
+        val conseil = GuidageVoiture.conseilApresOuvertureSansConfirmation(verrouille = true, notificationVoiture = true)
+        assertTrue(conseil.contains("Android Auto est connecté"))
+        assertTrue(conseil.contains("Tu n'as pas besoin de déverrouiller"))
+        assertTrue(!conseil.contains("déverrouille-le"))
+    }
+
+    @Test fun sansNotificationVoitureLeConseilRestePrudent() {
+        val conseil = GuidageVoiture.conseilApresOuvertureSansConfirmation(verrouille = true, notificationVoiture = false)
+        assertTrue(conseil.contains("déverrouille-le"))
+    }
+
     @Test fun ouvertureDeWazeSeuleNeConfirmePasLeGuidage() {
         GuidageVoiture.reinitialiserPourTests()
         val t = System.currentTimeMillis() - 100

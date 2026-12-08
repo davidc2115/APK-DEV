@@ -79,7 +79,7 @@ object Chanson {
         AudioOutils.ecrireWav(utile, frequence, 1, voix(ctx))
         val h = AudioOutils.hauteurMediane(utile, frequence)
         return "✅ Ta voix est enregistrée ($s s utiles" + (h?.let { ", voix ${if (it < 165) "grave / masculine" else "aiguë / féminine"} vers ${it.toInt()} Hz" } ?: "") + ")." +
-            (if (s < 12) " Pour une ressemblance optimale, refais-la avec 15 à 25 s de voix." else "") +
+            (if (s < 20) " Pour une meilleure ressemblance chantée, enregistre 20 à 30 s en chantant plusieurs notes, sans musique." else "") +
             "\nDemande-moi par exemple : « fais-moi une chanson pop sur l'été avec ma voix »."
     }
 
@@ -588,7 +588,7 @@ RÈGLES
         fun essai(pas: Int): File {
             val data = Gradio.donnees(ps, mapOf("source_audio_path" to Gradio.envoyer(SEED_VC, token, source, mime(source)),
                 "target_audio_path" to Gradio.envoyer(SEED_VC, token, reference, "audio/wav"), "diffusion_steps" to pas, "length_adjust" to 1.0,
-                "inference_cfg_rate" to 0.7, "f0_condition" to true, "auto_f0_adjust" to false, "pitch_shift" to octave))
+                "inference_cfg_rate" to 0.7, "f0_condition" to true, "auto_f0_adjust" to true, "pitch_shift" to octave))
             val s = Gradio.appeler(SEED_VC, point, data, token)
             // La version complète (n° 1) : le flux (n° 0) et les morceaux vus pendant le calcul sont partiels.
             val url = s.son(SEED_VC, 1..1) ?: s.son(SEED_VC, 0..0) ?: throw ApiException(0, "Seed-VC n'a rendu aucune voix")

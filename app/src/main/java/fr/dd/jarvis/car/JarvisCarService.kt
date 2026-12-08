@@ -96,15 +96,25 @@ object NavigationVoiture {
     suspend fun lancer(destination: String, point: Pair<Double, Double>? = null): Boolean {
         val c = contexte ?: return false
         if (destination.isBlank() && point == null) return false
-        // Formats documentés par Android Auto : « geo:lat,lon » (point précis : fiche client, GPS) ou « geo:0,0?q=mots+séparés+par+des+plus »
-        // (l'adresse encodée en %20 / %2C n'était pas toujours comprise : recherche vide, aucun itinéraire).
+        // Depuis Android Auto, il faut passer par CarContext.startCarApp(ACTION_NAVIGATE).
+        // Un ACTION_VIEW Waze lancé avec applicationContext ouvre l'application téléphone et ne garantit
+        // pas que la session de navigation projetée reçoive la demande (notamment écran verrouillé).
+        // Android Auto ne permet ici que l'intent de navigation standard en geo: ; l'application GPS
+        // choisit ensuite son écran et peut demander une confirmation « Y aller ».
         val geo = GuidageVoiture.geo(destination, point)
         return withContext(Dispatchers.Main) {
-            runCatching { c.startCarApp(Intent(CarContext.ACTION_NAVIGATE).setData(Uri.parse(geo))); true }
-                .recoverCatching {
-                    // Certaines applis de navigation refusent le format avec coordonnées : nouvel essai avec l'adresse seule.
-                    if (point != null && destination.isNotBlank()) { c.startCarApp(Intent(CarContext.ACTION_NAVIGATE).setData(Uri.parse(GuidageVoiture.geo(destination, null)))); true } else false
-                }.getOrDefault(false)
+            runCatching {
+                c.startCarApp(Intent(CarContext.ACTION_NAVIGATE).setData(Uri.parse(geo)))
+                fr.dd.jarvis.voice.JournalVoix.noter("voiture", "Android Auto : ACTION_NAVIGATE transmis via CarContext ($geo)")
+                true
+            }.recoverCatching {
+                if (point != null && destination.isNotBlank()) {
+                    val adresse = GuidageVoiture.geo(destination, null)
+                    c.startCarApp(Intent(CarContext.ACTION_NAVIGATE).setData(Uri.parse(adresse)))
+                    fr.dd.jarvis.voice.JournalVoix.noter("voiture", "Android Auto : nouvel essai ACTION_NAVIGATE avec adresse ($adresse)")
+                    true
+                } else false
+            }.getOrDefault(false)
         }
     }
 }

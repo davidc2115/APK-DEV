@@ -630,14 +630,14 @@ class PhoneControl(private val ctx: Context) {
     }
 
     /** Waze vers son favori « Domicile » (quand JARVIS ne connaît pas l'adresse de la maison). */
-    fun wazeDomicile(): String = ouvrirNavigation("waze://?favorite=home&navigate=yes", "com.waze", "Waze", "ton domicile (favori Waze)")
+    fun wazeDomicile(): String = ouvrirNavigation("https://waze.com/ul?favorite=home&navigate=yes", "com.waze", "Waze", "ton domicile (favori Waze)")
 
     /** Lance la navigation vers une destination dans l'application [appli] (Waze, Google Maps ou autre ; vide = Google Maps). */
     fun navigate(dest: String, mode: String, appli: String = "", point: Pair<Double, Double>? = null): String {
         val m = when (mode.trim().lowercase()) { "marche", "a pied", "à pied", "walking", "w" -> "w"; "velo", "vélo", "bicycling", "b" -> "b"; else -> "d" }
         val a = appli.trim().lowercase()
         if (a.contains("waze")) {
-            val uri = if (point != null) "waze://?ll=${point.first},${point.second}&navigate=yes" else "waze://?q=" + Uri.encode(dest) + "&navigate=yes"
+            val uri = if (point != null) "https://waze.com/ul?ll=${point.first},${point.second}&navigate=yes" else "https://waze.com/ul?q=" + Uri.encode(dest) + "&navigate=yes"
             return ouvrirNavigation(uri, "com.waze", "Waze", dest)
         }
         if (a.isNotBlank() && !a.contains("google") && !a.contains("maps")) {
