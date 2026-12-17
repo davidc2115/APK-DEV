@@ -2414,8 +2414,10 @@ class ToolBox(
         val quoi = when (action) { "lu" -> "lus"; "non_lu" -> "non lus"; else -> "traités (lus + libellé « Traité »)" }
         if (total == 0) return ToolResult("📭 Aucun mail à marquer comme $quoi" + (if (erreurs.isEmpty()) "." else " — " + erreurs.joinToString("; ")), direct = true)
         val archiver = a.optString("archiver").equals("true", true)
-        if (!confirm("Marquer $total mail(s) comme $quoi" + (if (archiver) " et les retirer de la boîte de réception" else "") + " ?\n" +
-                cibles.entries.joinToString("\n") { "• ${it.key} : ${it.value.second.size}" } + "\n(recherche : $q)", false))
+        // Confirmation FORCÉE et sans « Toujours autoriser » : seul l'utilisateur, dans la conversation, peut marquer des
+        // mails (lus, non lus, traités). Un automatisme (cronjob Hermès, routine, tâche de fond) est toujours refusé.
+        if (!confirmBrut("Marquer $total mail(s) comme $quoi" + (if (archiver) " et les retirer de la boîte de réception" else "") + " ?\n" +
+                cibles.entries.joinToString("\n") { "• ${it.key} : ${it.value.second.size}" } + "\n(recherche : $q)", true))
             return ToolResult("Rien n'a été modifié.", direct = true)
         // 2) Marquage par lots.
         var faits = 0
@@ -2429,6 +2431,8 @@ class ToolBox(
             }
             faits += v.second.size
         }.onFailure { erreurs += "$c : ${it.message}" }
+        // Trace dans le journal Obsidian : on voit quand et combien de mails ont été marqués.
+        runCatching { app.obsidian.writeNote("JARVIS/Journal/${java.time.LocalDate.now()}.md", "## ${java.time.LocalTime.now().toString().take(5)}\n- 📧 $faits mail(s) marqués comme $quoi (recherche : $q)\n", true) }
         return ToolResult("✅ $faits mail(s) marqués comme $quoi" + (if (archiver) ", retirés de la boîte de réception" else "") + "." +
             (if (erreurs.isEmpty()) "" else "\n⚠️ " + erreurs.joinToString("\n⚠️ ")), direct = true)
     }
