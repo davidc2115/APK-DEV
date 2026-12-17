@@ -1558,6 +1558,9 @@ fun SettingsScreen(app: JarvisApp, onAsk: (String) -> Unit = {}) {
                             HudChip(if (store.agentRanger.value) "🏷️ Tri activé" else "🏷️ Tri désactivé", store.agentRanger.value) { store.agentRanger.set(!store.agentRanger.value) }
                             HudChip(if (store.agentArchiver.value) "📥 Archivage activé" else "📥 Archivage désactivé", store.agentArchiver.value) { store.agentArchiver.set(!store.agentArchiver.value) }
                         }
+                        HudChip(if (store.agentMarquage.value) "✉️ Marquage auto activé" else "✉️ Marquage auto désactivé", store.agentMarquage.value) { store.agentMarquage.set(!store.agentMarquage.value) }
+                        Text(if (store.agentMarquage.value) "Les mails sont marqués lus / non lus / traités sans confirmation, y compris par les automatismes (Hermès, routines)."
+                            else "Les mails ne sont marqués lus / traités que quand tu le demandes, après confirmation. Aucun automatisme ne peut le faire.", color = HudDim, fontSize = 10.sp)
                     }
                     HudPanel(Modifier.fillMaxWidth(), title = "💶 Agent entreprise & photovoltaïque") {
                         Text("Repère les factures en retard ou bientôt échues, les devis sans réponse depuis plus de 10 jours et les maintenances photovoltaïques en retard ou prévues sous 14 jours. Préserve les données réelles des clients et installations.", color = HudText, fontSize = 12.sp)

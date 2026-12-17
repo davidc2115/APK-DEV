@@ -1695,7 +1695,7 @@ class ToolBox(
         val raw = a.optString("valeur").trim().lowercase()
         val bool = when(raw) { "true", "oui", "on", "active", "activé", "activer" -> true; "false", "non", "off", "désactive", "désactivé", "desactive", "desactivé" -> false; else -> null }
         val s = app.store
-        val labels = mapOf("confirmations" to "confirmation des actions sensibles", "analyse_gemini" to "analyse Gemini", "conversation" to "mode conversation", "reponses_vocales" to "réponses vocales", "ecoute_continue" to "écoute continue", "annonces" to "annonces vocales", "agents" to "agents autonomes", "agents_mails" to "agent mails", "agents_factures" to "agent factures/devis", "agents_planning" to "agent planning", "agents_notifications" to "agent notifications", "agents_rangement_gmail" to "rangement Gmail", "agents_archivage_gmail" to "archivage Gmail", "notifications_banniere" to "bannières de notification", "bips" to "bips d'écoute")
+        val labels = mapOf("confirmations" to "confirmation des actions sensibles", "analyse_gemini" to "analyse Gemini", "conversation" to "mode conversation", "reponses_vocales" to "réponses vocales", "ecoute_continue" to "écoute continue", "annonces" to "annonces vocales", "agents" to "agents autonomes", "agents_mails" to "agent mails", "agents_factures" to "agent factures/devis", "agents_planning" to "agent planning", "agents_notifications" to "agent notifications", "agents_rangement_gmail" to "rangement Gmail", "agents_archivage_gmail" to "archivage Gmail", "agents_marquage_mails" to "marquage automatique des mails (lus / traités)", "notifications_banniere" to "bannières de notification", "bips" to "bips d'écoute")
         fun current(): Boolean? = when(key) {
             "confirmations" -> s.confirmSensitive.value
             "analyse_gemini" -> s.analyseGemini.value
@@ -1710,6 +1710,7 @@ class ToolBox(
             "agents_notifications" -> s.agentNotifs.value
             "agents_rangement_gmail" -> s.agentRanger.value
             "agents_archivage_gmail" -> s.agentArchiver.value
+            "agents_marquage_mails" -> s.agentMarquage.value
             "notifications_banniere" -> s.notifLive.value
             "bips" -> !s.muteBeeps.value
             else -> null
@@ -1737,6 +1738,7 @@ class ToolBox(
             "agents_notifications" -> s.agentNotifs.set(bool)
             "agents_rangement_gmail" -> s.agentRanger.set(bool)
             "agents_archivage_gmail" -> s.agentArchiver.set(bool)
+            "agents_marquage_mails" -> s.agentMarquage.set(bool)
             "notifications_banniere" -> s.notifLive.set(bool)
             "bips" -> s.muteBeeps.set(!bool)
         }
@@ -1811,7 +1813,8 @@ class ToolBox(
                 "Planning/tâches" to store.agentPlanning.value,
                 "Notifications" to store.agentNotifs.value,
                 "Rangement Gmail" to store.agentRanger.value,
-                "Archivage Gmail" to store.agentArchiver.value
+                "Archivage Gmail" to store.agentArchiver.value,
+                "Marquage auto des mails (lus / traités)" to store.agentMarquage.value
             )
             val lastRun = store.agentLastRunAt.value.toLongOrNull()?.let { millis ->
                 runCatching { LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(millis), ZoneId.systemDefault())
@@ -2394,7 +2397,7 @@ class ToolBox(
         val comptes = store.gmailAccounts.filter { if (filtreCompte.isBlank()) store.mailActive(it) else it.lowercase().contains(filtreCompte) }
         if (comptes.isEmpty()) return ToolResult("Aucun compte Google ne correspond à « ${a.optString("compte")} ».", direct = true)
         // Tri automatique désactivé : un automatisme (Hermès, tâche de fond) ne range plus rien ; en conversation, on demande.
-        if (action == "traite" && !triAutoriseMalgreDesactivation("Le tri automatique des mails est désactivé. Marquer quand même ces mails comme traités ?"))
+        if (action == "traite" && !store.agentMarquage.value && !triAutoriseMalgreDesactivation("Le tri automatique des mails est désactivé. Marquer quand même ces mails comme traités ?"))
             return ToolResult("⏸️ Tri des mails désactivé : rien n'a été marqué comme traité.", direct = true)
         val inclureNonLus = a.optString("inclure_non_lus").equals("true", true)
         // 1) Ce qui est concerné, compte par compte.
@@ -2414,11 +2417,12 @@ class ToolBox(
         val quoi = when (action) { "lu" -> "lus"; "non_lu" -> "non lus"; else -> "traités (lus + libellé « Traité »)" }
         if (total == 0) return ToolResult("📭 Aucun mail à marquer comme $quoi" + (if (erreurs.isEmpty()) "." else " — " + erreurs.joinToString("; ")), direct = true)
         val archiver = a.optString("archiver").equals("true", true)
-        // Confirmation FORCÉE et sans « Toujours autoriser » : seul l'utilisateur, dans la conversation, peut marquer des
-        // mails (lus, non lus, traités). Un automatisme (cronjob Hermès, routine, tâche de fond) est toujours refusé.
-        if (!confirmBrut("Marquer $total mail(s) comme $quoi" + (if (archiver) " et les retirer de la boîte de réception" else "") + " ?\n" +
+        // Option « Marquage auto » ACTIVÉE : marquage sans confirmation, y compris par un automatisme.
+        // DÉSACTIVÉE (défaut) : confirmation FORCÉE et sans « Toujours autoriser » : seul l'utilisateur, dans la
+        // conversation, peut marquer des mails ; un automatisme (cronjob Hermès, routine, tâche de fond) est refusé.
+        if (!store.agentMarquage.value && !confirmBrut("Marquer $total mail(s) comme $quoi" + (if (archiver) " et les retirer de la boîte de réception" else "") + " ?\n" +
                 cibles.entries.joinToString("\n") { "• ${it.key} : ${it.value.second.size}" } + "\n(recherche : $q)", true))
-            return ToolResult("Rien n'a été modifié.", direct = true)
+            return ToolResult("Rien n'a été modifié" + (if (!store.agentMarquage.value) " (marquage automatique des mails désactivé : seulement à ta demande, avec confirmation)." else "."), direct = true)
         // 2) Marquage par lots.
         var faits = 0
         for ((c, v) in cibles) runCatching {

@@ -737,6 +737,9 @@ class Store(context: Context) {
     fun annSon(c: String) = annSons[c] ?: "default"
     fun setAnnSon(c: String, v: String) { annSons[c] = v; prefs.edit().putString("annSon_$c", v).apply() }
     val agentArchiver = BPref("agentArchiver", false)
+    /** Marquage automatique des mails (lus / non lus / traités) : activé = sans confirmation, même par un automatisme ;
+     *  désactivé (défaut) = uniquement à la demande de l'utilisateur, avec confirmation, jamais par un automatisme. */
+    val agentMarquage = BPref("agentMarquage", false)
 
     // ---- Mails (IMAP)
     val mailHost = SPref("mailHost", "imap.gmail.com")
